@@ -22,11 +22,12 @@ dock tabs, splitters, keys). A picker seeded with --seed chooses weighted action
 item, or left open), rows and their context menus, typed fields, scrubbed numbers, clicks, Alt + left-button orbits
 and wheel turns in the scene view (no flying), gizmo drags (select, F, drag near the centre), dock tab and splitter
 drags, and key chords (undo, redo, save, play and stop, the gizmo's keys, Delete, F). Menu items that leave the run
-(Quit, New project, Open project, Recent projects), that reach outside it (Import, Export) or that touch the user's
-clipboard (Copy UUID) are marked "avoid" in the map and never chosen; a row's context menu holds only the items every
-row's menu has in the same place. An item that opens a dialog is closed with Escapes, never typed into. Typed text never
-holds a path, and no chord copies, cuts or pastes (clipboard_chord). --focus keeps the targets of the areas it names
-("menu" names every menu: area, "dock" every dock: area) and refuses an unknown one before the editor starts.
+(Quit, New project, Open project, Recent projects, Show Start Screen) or that reach outside it (Import, Export) are
+marked "avoid" in the map and never chosen; a row's context menu holds only the items every row's menu has in the same
+place, and one that the map only opens ("opensMenu": an asset row's, whose items open Windows' Explorer or write the
+user's clipboard) has none of them pressed. An item that opens a dialog is closed with Escapes, never typed into. Typed
+text never holds a path, and no chord copies, cuts or pastes (clipboard_chord). --focus keeps the targets of the areas
+it names ("menu" names every menu: area, "dock" every dock: area) and refuses an unknown one before the editor starts.
 
 --scenario runs a list of entries first, each built by the driver into one action from names of the map, never from raw
 points (a raw point could land on a menu the driver did not open, or on a panel a drag moved): "click" a target's point
@@ -233,6 +234,8 @@ def load_layout(path: pathlib.Path) -> list[dict]:
         problems += [f"{where}: then must be escape, not {then!r}" for then in thens if then not in (None, "escape")]
         if target.get("context"):
             problems += menu_problems(target, where)
+        if "opensMenu" in target and (target.get("kind") != "rows" or target.get("context")):
+            problems.append(f"{where}: opensMenu is for a rows target whose menu's items the map does not list")
     if not problems:
         # A click in a view lands anywhere in its rectangle, so none may come near what a press there opens.
         openers = [point for target in data["targets"] for point in opener_points(target)]
@@ -274,7 +277,7 @@ def menu_problems(target: dict, where: str) -> list[str]:
 
 def clipboard_chord(keys: list[str]) -> bool:
     """Whether a chord copies, cuts or pastes in a text field (ImGui's InputText: Ctrl+C, Ctrl+X, Ctrl+V, and Shift+
-    Delete, which cuts): the user's clipboard is theirs, which is why Copy UUID is avoided too."""
+    Delete, which cuts): the user's clipboard is theirs, which is why an asset row's menu is only opened."""
     *modifiers, last = keys
     return ("ctrl" in modifiers and last in ("c", "x", "v")) or ("shift" in modifiers and last == "delete")
 
@@ -402,10 +405,10 @@ def menu_steps(rng: random.Random, target: dict) -> list[dict]:
 def rows_steps(rng: random.Random, target: dict) -> list[dict]:
     point = row_point(target, rng.randrange(target["count"]))
     items = [item for item in target.get("context", []) if not item.get("avoid")]
-    if not items or rng.random() >= CONTEXT_CHANCE:
+    if not (items or target.get("opensMenu")) or rng.random() >= CONTEXT_CHANCE:
         return [click(point)]
     steps = [click(point, "right"), wait(STEP_WAIT_FRAMES)]
-    if rng.random() < ESCAPE_CHANCE:
+    if not items or rng.random() < ESCAPE_CHANCE:
         return steps  # left open: the action's normalise closes it
     item = rng.choice(items)
     steps.append(click([point[0] + item["offset"][0], point[1] + item["offset"][1]]))
@@ -623,7 +626,7 @@ def open_entry(entry: dict, targets: dict, where: str, problems: list[str]) -> l
         steps = [click(target["at"]), wait(STEP_WAIT_FRAMES)]
         if item is not None:
             steps += [{"do": "move", "at": list(item["at"])}, wait(STEP_WAIT_FRAMES)]
-    elif target.get("context") and item is None:
+    elif (target.get("context") or target.get("opensMenu")) and item is None:
         steps = [click(found["row"], "right"), wait(STEP_WAIT_FRAMES)]
     else:
         problems.append(f"{where}: open names a menu, an item of a submenu (to open the submenu) or a row with a "

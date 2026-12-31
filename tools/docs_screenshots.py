@@ -863,6 +863,7 @@ def editor_arguments(editor: pathlib.Path, root: pathlib.Path, project: pathlib.
         "--trust-store", str(run / "trust.json"),
         "--width", str(WINDOW_SIZE[0]), "--height", str(WINDOW_SIZE[1]),
         "--fixed-frame-delta", FRAME_DELTA_SECONDS,
+        "--audio", "off",  # a run plays nothing on the computer it borrows
     ]
     if project is not None:
         arguments += ["--project", str(project), "--trust-project"]

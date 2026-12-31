@@ -42,6 +42,10 @@ FRONT_INTERVAL_SECONDS = 0.05
 # SendInput queues its input: the pointer may reach the point a moment after the call returns.
 MOVE_SECONDS = 0.25
 MOVE_INTERVAL_SECONDS = 0.005
+# While a button is down the editor may hold the pointer itself (a drag of a number field, a look around the Scene
+# view): it hides the pointer and keeps bringing it back to the middle of its window, so the drag never ends at the
+# screen's edge. Once the button is up it has this long to put the pointer back where the press found it.
+GIVE_BACK_SECONDS = 1.0
 # The dwExtraInfo of every input this run sends through SendInput, by which its input watch counts its own input: the
 # tool's mark with this process's id folded in, so the input of another run, even of this tool, counts as someone
 # else's. Folded, not shifted above it: the low-level hooks get only dwExtraInfo's low 32 bits (seen on Windows 11
@@ -349,12 +353,29 @@ class Guard:
     (where it was when the run began, at first), and the window in front is the page's editor or, before the page
     brought that to the front, a window of the editor's process, none, or the window the run last left in front (the
     one in front when the run began, then the one Windows chose as each page's editor closed). Anything else is the
-    user, or another program, taking the desktop back: Interrupted."""
+    user, or another program, taking the desktop back: Interrupted.
 
-    def __init__(self, desk):
+    A pointer the editor holds is no pointer the user moved: from a press of the run until the editor gave the pointer
+    back, at most GIVE_BACK_SECONDS after the last button came up, it may be hidden inside the editor's window
+    (WindowsDesk.holds_pointer) instead of where the run put it. The input watch sees the user's own mouse all that
+    time."""
+
+    def __init__(self, desk, clock=time.monotonic):
         self.desk = desk
+        self.clock = clock
         self.placed = desk.cursor()
         self.front = desk.foreground()
+        self.lent = False  # from a press of the run until the editor gave the pointer back
+        self.up: float | None = None  # when the editor was first seen to hold the pointer with every button up
+
+    def lend(self) -> None:
+        """The run pressed a button: the editor may take the pointer until the button is up."""
+        self.lent = True
+        self.up = None
+
+    def holds(self, window: int) -> bool:
+        """Whether the editor holds the pointer now."""
+        return self.lent and self.desk.holds_pointer(window)
 
     def check(self, window: int, fronted: bool) -> None:
         reason = self.desk.interruption()
@@ -364,8 +385,35 @@ class Guard:
         expected = front in (self.front, 0) or self.desk.same_process(front, window)
         if front != window and (fronted or not expected):
             raise Interrupted("another window came to the front: the run stopped and released the pointer")
-        if self.desk.cursor() != self.placed:
+        self.check_pointer(window)
+
+    def check_pointer(self, window: int) -> None:
+        """Interrupted unless the pointer is where the run put it, or the editor holds it for a button that is down, or
+        came up less than GIVE_BACK_SECONDS ago."""
+        if self.desk.cursor() == self.placed:
+            return
+        if self.holds(window):
+            if self.desk.buttons_down():
+                self.up = None
+                return
+            if self.up is None:
+                self.up = self.clock()
+            if self.clock() - self.up < GIVE_BACK_SECONDS:
+                return
+            raise Interrupted(f"the editor still held the pointer {GIVE_BACK_SECONDS:g} s after the button came up: "
+                              "the run stopped and released it")
+        # The editor may have given it back between the two looks.
+        if not self.lent or self.desk.cursor() != self.placed:
             raise Interrupted("the pointer was moved: the run stopped and released it")
+
+    def given_back(self, window: int) -> None:
+        """Before the run's next input with every button up: waits until the pointer is where the press found it, at
+        most GIVE_BACK_SECONDS, and ends the loan."""
+        while self.lent and self.desk.cursor() != self.placed:
+            self.check_pointer(window)
+            time.sleep(MOVE_INTERVAL_SECONDS)
+        self.lent = False
+        self.up = None
 
     def leave(self) -> None:
         """Notes the window in front once a page's editor closed: Windows chose it, not the user."""
@@ -384,9 +432,10 @@ class Pointer:
     step brings the window to the front, and it must come there. Every point must lie inside the client area and on the
     editor's window (no other window over it), and every press must land on the editor's window with no mouse button
     down. park puts the pointer on the window's title bar, off the pictures; let_go releases any button still held,
-    whatever happened, and only those Windows took the press of. A press's sending and its noting in 'held', and a
-    release's sending and its removal from 'held', happen under the desk's lock, so a console handler's let_go never
-    comes between them."""
+    whatever happened, and only those Windows took the press of. While the editor holds the pointer (Guard), a move
+    goes as the distance from the last point, as a mouse's would, and the next point counts from there. A press's
+    sending and its noting in 'held', and a release's sending and its removal from 'held', happen under the desk's
+    lock, so a console handler's let_go never comes between them."""
 
     def __init__(self, desk, window: int, guard: Guard):
         self.desk = desk
@@ -394,6 +443,7 @@ class Pointer:
         self.guard = guard
         self.fronted = False
         self.moved = False
+        self.at = (0, 0)  # the last client point asked for, which a held pointer's distances count from
         self.held: list[str] = []
 
     def check(self) -> None:
@@ -411,7 +461,11 @@ class Pointer:
         if not (0 <= x < width and 0 <= y < height):
             raise CaptureError(f"({x}, {y}) lies outside the editor's {width}x{height} client area")
         self.front()
-        self.put(self.desk.to_screen(self.window, x, y))
+        if self.held and self.guard.holds(self.window):
+            self.desk.nudge(x - self.at[0], y - self.at[1])
+        else:
+            self.put(self.desk.to_screen(self.window, x, y))
+        self.at = (x, y)
         self.moved = True
 
     def press(self, button: str) -> None:
@@ -425,6 +479,8 @@ class Pointer:
         antivirus may scan) lies between the last check and the press. A press refused before it went (the guard,
         someone's input, a stopped run, the marker or Windows refusing it) holds nothing and drops its marker: let_go
         never releases a button the run did not press, which may be the user's own."""
+        if not self.held:
+            self.guard.given_back(self.window)
         self.desk.mark_press(button)
         pressed = False
         try:
@@ -440,6 +496,7 @@ class Pointer:
                 seen = self.desk.press(button, self.guard.placed)
                 self.held.append(button)  # Windows took the press: from here on let_go releases it
                 pressed = True
+                self.guard.lend()
         finally:
             if not pressed and button not in self.held:
                 self.desk.unmark(button)
@@ -532,6 +589,8 @@ class Pointer:
                               f"window of {name} held it): the run stopped")
 
     def put(self, point: tuple[int, int]) -> None:
+        if not self.held:
+            self.guard.given_back(self.window)
         if self.desk.window_at(point) != self.window:
             raise Interrupted("another window lies over the editor where the pointer would go: the run stopped")
         self.desk.move(point)
@@ -971,6 +1030,28 @@ class WindowsDesk:
         point = self.api.wintypes.POINT()
         self.api.user32.GetCursorPos(self.api.ctypes.byref(point))
         return point.x, point.y
+
+    def holds_pointer(self, window: int) -> bool:
+        """Whether the window's program holds the pointer: hidden (GLFW's disabled cursor sets none, which Windows may
+        still call showing), and inside the window's client area."""
+        CURSOR_SHOWING = 0x0001
+        info = self.api.CURSORINFO()
+        info.cbSize = self.api.ctypes.sizeof(self.api.CURSORINFO)
+        if not self.api.user32.GetCursorInfo(self.api.ctypes.byref(info)):
+            return False
+        if info.flags & CURSOR_SHOWING and info.hCursor:
+            return False
+        width, height = self.client_size(window)
+        left, top = self.to_screen(window, 0, 0)
+        return left <= info.ptScreenPos.x < left + width and top <= info.ptScreenPos.y < top + height
+
+    def nudge(self, dx: int, dy: int) -> None:
+        """A move by a distance, for a pointer the editor holds: it brings the pointer back to the middle after each
+        one, so there is no point to wait for. None goes for no distance: Windows makes no event of it, which the watch
+        would wait for."""
+        MOUSEEVENTF_MOVE = 0x0001
+        if dx or dy:
+            self.send(dx, dy, MOUSEEVENTF_MOVE)
 
     def to_screen(self, window: int, x: int, y: int) -> tuple[int, int]:
         point = self.api.wintypes.POINT(x, y)

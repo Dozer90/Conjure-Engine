@@ -1371,9 +1371,10 @@ The automated suites prove behaviour; they do not show how the editor feels and 
    editor as the screenshot tool does, on a copy of a project in a run root apart from the repository, which it
    empties at the end. The copy's scenes lose the scripts that reach outside the editor at Play (feature_test's
    InputProbe writes the clipboard), since a soak presses Play over and over. The driver acts on the points of a
-   hand-measured map of the default layout (`tools/editor_soak_layout.json`). Menu items that would leave the run,
-   reach outside it or touch the clipboard are never chosen, no key chord copies, cuts or pastes, and a dialog that an
-   item opens is closed with Escape, never typed into. Its docstring lists every option.
+   hand-measured map of the default layout (`tools/editor_soak_layout.json`). Menu items that would leave the run or
+   reach outside it are never chosen, an asset row's menu, whose items open Explorer or write the clipboard, is only
+   opened, no key chord copies, cuts or pastes, and a dialog that an item opens is closed with Escape, never typed
+   into. A run's editor plays no sound. Its docstring lists every option.
    - A check round runs `python tools/editor_soak.py --editor <conjure_editor> --minutes N --focus AREA[,AREA]` on
      the areas the wave changed (`--areas` lists them), or `--scenario FILE` for a set of steps, which may end in
      random actions on areas of its own.

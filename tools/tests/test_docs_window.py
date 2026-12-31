@@ -179,7 +179,8 @@ class FakeDesk:
     holds what reached the held-button marker, which cannot be written while 'unmarkable'; 'blind' keeps the watch from
     seeing the run's input. 'hidden' names the windows nobody can see, with why; window 5 is a window of another
     program, 'program' (its name and elevation), and 'fronted_by_click' makes a press on the title bar's point bring
-    the editor to the front. 'said' holds the lines for the run's log; 'move_refused' makes Windows refuse moves."""
+    the editor to the front. 'said' holds the lines for the run's log; 'move_refused' makes Windows refuse moves.
+    'taken' is the pointer hidden and held by the editor."""
 
     PROCESSES = {3: 300, 4: 400, 5: 500, 7: 700, 8: 700}
     TITLE = (1025, 185)
@@ -206,6 +207,22 @@ class FakeDesk:
         self.fronted_by_click = False
         self.said = []
         self.move_refused = False
+        self.taken = False
+
+    def holds_pointer(self, window: int) -> bool:
+        return self.taken
+
+    def nudge(self, dx: int, dy: int) -> None:
+        self.actions.append(("nudge", dx, dy))
+
+    def take(self) -> None:
+        """The editor takes the pointer: hidden, at the middle of its client area."""
+        self.taken = True
+        self.pointer = (1050, 225)
+
+    def give_back(self, point: tuple[int, int]) -> None:
+        self.taken = False
+        self.pointer = point
 
     def client_size(self, window: int) -> tuple[int, int]:
         return 100, 50
@@ -448,6 +465,100 @@ class PointerTests(unittest.TestCase):
             with self.subTest(step=name), self.assertRaisesRegex(docs_window.Interrupted, "the pointer was moved"):
                 step()
         self.assertEqual(self.desk.actions, [("front", 7), ("move", (1010, 220)), ("left", True)])
+
+    def test_a_drag_goes_on_while_the_editor_holds_the_pointer(self) -> None:
+        # A press on a number field, or the right button in the Scene view, hides the pointer and keeps it at the
+        # middle.
+        self.pointer.move(10, 20)
+        self.pointer.press("left")
+        self.desk.take()
+        self.pointer.check()
+        self.pointer.move(30, 25)
+        self.pointer.move(25, 20)
+        self.pointer.release("left")
+        self.pointer.check()  # the editor gives it back at its next frame
+        self.desk.give_back((1010, 220))
+        self.pointer.check()
+        self.pointer.move(40, 30)
+        self.assertEqual(self.desk.actions[1:], [("move", (1010, 220)), ("left", True), ("nudge", 20, 5),
+                                                 ("nudge", -5, -5), ("left", False), ("move", (1040, 230))])
+
+    def test_a_press_without_a_hold_moves_to_points(self) -> None:
+        self.pointer.move(10, 20)
+        self.pointer.press("left")
+        self.pointer.move(30, 25)
+        self.assertEqual(self.desk.actions[-1], ("move", (1030, 225)))
+
+    def test_the_user_s_mouse_stops_a_drag_whose_pointer_the_editor_holds(self) -> None:
+        self.pointer.move(10, 20)
+        self.pointer.press("left")
+        self.desk.take()
+        self.desk.foreign = True
+        with self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse or the keyboard"):
+            self.pointer.check()
+
+    def test_a_pointer_hidden_without_a_press_of_the_run_counts_as_moved(self) -> None:
+        self.pointer.move(10, 20)
+        self.desk.take()
+        with self.assertRaisesRegex(docs_window.Interrupted, "the pointer was moved"):
+            self.pointer.check()
+
+    def test_the_next_step_waits_until_the_editor_gave_the_pointer_back(self) -> None:
+        for name, step in (("move", lambda: self.pointer.move(40, 30)), ("press", lambda: self.pointer.press("left"))):
+            with self.subTest(step=name):
+                self.setUp()
+                self.pointer.move(10, 20)
+                self.pointer.press("right")
+                self.desk.take()
+                self.pointer.release("right")
+                looks = []
+
+                def cursor() -> tuple[int, int]:
+                    looks.append(len(self.desk.actions))
+                    if len(looks) == 6:
+                        self.desk.give_back((1010, 220))
+                    return self.desk.pointer
+
+                self.desk.cursor = cursor
+                before = len(self.desk.actions)
+                step()
+                self.assertGreaterEqual(looks.count(before), 6)  # nothing went while the editor held it
+                self.assertNotIn("nudge", [action[0] for action in self.desk.actions])
+                self.assertFalse(self.guard.lent and name == "move")
+
+    def test_an_editor_that_keeps_the_pointer_after_the_button_came_up_stops_the_run(self) -> None:
+        now = [100.0]
+        self.guard.clock = lambda: now[0]
+        self.pointer.move(10, 20)
+        self.pointer.press("left")
+        self.desk.take()
+        now[0] += 60.0  # a long drag is no reason
+        self.pointer.check()
+        self.pointer.release("left")
+        self.pointer.check()
+        now[0] += docs_window.GIVE_BACK_SECONDS - 0.01
+        self.pointer.check()
+        now[0] += 0.02
+        for step in (self.pointer.check, lambda: self.pointer.move(40, 30)):
+            with self.subTest(step=step), \
+                    self.assertRaisesRegex(docs_window.Interrupted, "still held the pointer 1 s after the button"):
+                step()
+
+    def test_a_pointer_given_back_elsewhere_counts_as_moved(self) -> None:
+        self.pointer.move(10, 20)
+        self.pointer.press("left")
+        self.desk.take()
+        self.pointer.release("left")
+        self.desk.give_back((1050, 225))
+        with self.assertRaisesRegex(docs_window.Interrupted, "the pointer was moved"):
+            self.pointer.check()
+
+    def test_a_pointer_given_back_between_two_looks_is_where_it_was_put(self) -> None:
+        self.pointer.move(10, 20)
+        self.pointer.press("left")
+        self.desk.pointer = (1050, 225)
+        self.desk.holds_pointer = lambda window: self.desk.give_back((1010, 220))
+        self.pointer.check()
 
     def test_another_window_in_front_stops_every_next_step(self) -> None:
         self.pointer.move(10, 20)
@@ -1030,6 +1141,46 @@ class DesktopTests(unittest.TestCase):
         x, y = docs_window.absolute(-5, -1920, 3840), docs_window.absolute(1079, 0, 1080)
         self.assertEqual(api.user32.calls, [("send", 1, 0, x, y, 0x0001 | 0x4000 | 0x8000, docs_window.RUN_TAG)])
         self.assertEqual(api.user32.cursor, (-5, 1079))
+
+    def test_a_window_holds_a_pointer_that_is_hidden_inside_its_client_area(self) -> None:
+        # The client area of window 7 is 100x50 from (1000, 200).
+        for flags, cursor, x, y, held in ((0, 55, 1050, 225, True), (1, None, 1050, 225, True),
+                                          (1, 55, 1050, 225, False),
+                                          (0, 55, 1000, 200, True), (0, 55, 1099, 249, True), (0, 55, 999, 225, False),
+                                          (0, 55, 1100, 225, False), (0, 55, 1050, 199, False),
+                                          (0, 55, 1050, 250, False)):
+            with self.subTest(flags=flags, cursor=cursor, x=x, y=y):
+                api = desktop_api()
+
+                def info_of(info, flags=flags, cursor=cursor, x=x, y=y) -> int:
+                    info.flags, info.hCursor, info.ptScreenPos = flags, cursor, Point(x, y)
+                    return 1
+
+                api.user32.GetCursorInfo = info_of
+                self.assertEqual(self.desk_of(api).holds_pointer(7), held)
+
+    def test_a_pointer_windows_cannot_tell_about_is_not_held(self) -> None:
+        api = desktop_api()
+        api.user32.GetCursorInfo = lambda info: 0
+        self.assertFalse(self.desk_of(api).holds_pointer(7))
+
+    def test_a_nudge_is_one_relative_send_input_nothing_waits_for(self) -> None:
+        api = desktop_api(lands=False)
+        self.desk_of(api).nudge(-7, 3)
+        self.assertEqual(api.user32.calls, [("send", 1, 0, -7, 3, 0x0001, docs_window.RUN_TAG)])
+
+    def test_a_nudge_of_no_distance_sends_nothing(self) -> None:
+        api = desktop_api()
+        self.desk_of(api).nudge(0, 0)
+        self.assertEqual(api.user32.calls, [])
+
+    def test_a_nudge_after_someone_s_input_is_not_sent(self) -> None:
+        api = desktop_api()
+        desk = self.desk_of(api)
+        api.user32.watch.saw_mouse(docs_window.WM_MOUSEMOVE, False, 0)
+        with self.assertRaisesRegex(docs_window.Interrupted, "used the mouse"):
+            desk.nudge(1, 1)
+        self.assertEqual(api.user32.calls, [])
 
     def test_a_move_that_lands_late_is_waited_for_and_not_put_right(self) -> None:
         api = desktop_api(late=5)

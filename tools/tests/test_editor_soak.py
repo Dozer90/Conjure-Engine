@@ -405,7 +405,7 @@ def wait_action(frames: int = 1) -> dict:
 
 
 def click_action() -> dict:
-    """A click on the toolbar's Play button, [990, 47]."""
+    """A click on the toolbar's Play button, [984, 47]."""
     return built({"click": "toolbar:play"}, "t")
 
 
@@ -492,17 +492,24 @@ class LayoutTests(unittest.TestCase):
             with self.subTest(rect=rect), self.assertRaisesRegex(soak.UsageError, re.escape("reaches [287, 13]")):
                 soak.load_layout(self.write(targets))
 
+    def test_a_menu_that_is_only_opened_is_a_row_s_and_lists_no_items(self) -> None:
+        for wrong in ({"kind": "click", "points": [[1, 1]]},
+                      {"kind": "rows", "at": [100, 200], "pitch": 22, "count": 2, "menu": [200, 120],
+                       "context": [{"label": "A", "offset": [40, 14]}]}):
+            targets = [{"name": "r", "area": "x", "opensMenu": True, **wrong}]
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(soak.UsageError, "opensMenu is for a rows target"):
+                soak.load_layout(self.write(targets))
+
     def test_every_row_with_a_context_menu_has_room_for_it(self) -> None:
         # The map measures a context menu's items below and right of the pointer, where ImGui opens it if it fits:
         # each rows target gives the size of the largest menu its rows open, which every row has room for. A child
-        # entity's has seven items and a separator (4 + 7 * 22 + 9 + 4 px tall), a scene's or prefab's asset four.
+        # entity's has seven items and a separator (4 + 7 * 22 + 9 + 4 px tall).
         menus = {target["name"]: target["menu"] for target in map_targets() if target.get("context")}
-        self.assertEqual(set(menus), {"hierarchy:rows", "assets:rows"})
+        self.assertEqual(set(menus), {"hierarchy:rows"})
         self.assertGreaterEqual(menus["hierarchy:rows"][1], 4 + 7 * 22 + 9 + 4)
-        self.assertGreaterEqual(menus["assets:rows"][1], 4 + 4 * 22 + 9 + 4)
         layout = json.loads(soak.LAYOUT_FILE.read_text(encoding="utf-8"))
-        next(target for target in layout["targets"] if target["name"] == "assets:rows")["menu"] = [200, 200]
-        with self.assertRaisesRegex(soak.UsageError, r"assets:rows\): the row at \[300, 922\] is too near"):
+        next(target for target in layout["targets"] if target["name"] == "hierarchy:rows")["menu"] = [240, 300]
+        with self.assertRaisesRegex(soak.UsageError, r"hierarchy:rows\): the row at \[100, 787\] is too near"):
             soak.load_layout(self.write(layout["targets"], layout["window"]))
         targets = [{"name": "r", "area": "x", "kind": "rows", "at": [100, 940], "pitch": 22, "count": 2,
                     "menu": [200, 120], "context": [{"label": "A", "offset": [40, 14]}]}]
@@ -581,18 +588,21 @@ class PickerTests(unittest.TestCase):
                    for item in target.get("items", []) + target.get("context", []) if item.get("avoid")}
         self.assertEqual(avoided, {("menu:File", "New project..."), ("menu:File", "Open project..."),
                                    ("menu:File", "Recent projects"), ("menu:File", "Export..."),
-                                   ("menu:File", "Quit"), ("menu:Assets", "Import..."), ("menu:Window", "Export"),
-                                   ("assets:rows", "Copy UUID"), ("assets:rows", "Copy UUID (scene and prefab rows)")})
+                                   ("menu:File", "Show Start Screen"), ("menu:File", "Quit"),
+                                   ("menu:Assets", "Import..."), ("menu:Window", "Export")})
 
     def test_a_row_s_menu_holds_only_the_items_every_row_s_menu_has_in_the_same_place(self) -> None:
-        # The scene row offers Create empty. A child adds Move to root above Delete in entity_menu.cpp.
-        # asset_browser_panel.cpp: Open scene or Instantiate before Copy UUID on a scene's or a prefab's row.
+        # The scene row offers Create empty. In entity_menu.cpp a camera adds Set Game Camera to This View, and a
+        # child Move to root, above Delete.
         by_name = {target["name"]: target for target in self.targets}
         self.assertEqual([entry["label"] for entry in by_name["hierarchy:rows"]["context"]],
                          ["Create", "Duplicate", "Rename", "Focus"])
-        assets = by_name["assets:rows"]["context"]
-        self.assertEqual([entry["label"] for entry in assets if not entry.get("avoid")], ["Reimport"])
-        self.assertEqual([entry["offset"][1] for entry in assets if entry.get("avoid")], [37, 59])
+
+    def test_an_asset_row_s_menu_is_opened_and_nothing_in_it_is_pressed(self) -> None:
+        # Its items open Windows' Explorer, write the clipboard, or copy the project's files.
+        actions = [action for action in self.actions(7, 6000) if action["target"] == "assets:rows"]
+        clicks = [[step["button"] for step in action["steps"] if step["do"] == "click"] for action in actions]
+        self.assertEqual({tuple(buttons) for buttons in clicks}, {("left",), ("right",)})
 
     def test_hierarchy_focus_is_on_the_fourth_row_before_move_or_delete(self) -> None:
         hierarchy = next(target for target in self.targets if target["name"] == "hierarchy:rows")
@@ -751,10 +761,10 @@ class ScenarioTests(unittest.TestCase):
             {"shot": "after"},
             {"waitFrames": 9}], "tail": {"minutes": 1, "focus": ["hierarchy"]}})
         steps = [action["steps"] for action in actions]
-        self.assertEqual(steps[0], [soak.click([990, 47]), soak.wait(5)])
-        self.assertEqual(steps[1], [soak.click([1026, 47], "right"), soak.wait(3)])
+        self.assertEqual(steps[0], [soak.click([984, 47]), soak.wait(5)])
+        self.assertEqual(steps[1], [soak.click([1020, 47], "right"), soak.wait(3)])
         # An item through its menu's title; a submenu's through its parent's row; a context item through its row.
-        self.assertEqual(steps[2], [soak.click([26, 13]), soak.wait(4), soak.click([60, 161]), soak.wait(5)])
+        self.assertEqual(steps[2], [soak.click([26, 13]), soak.wait(4), soak.click([60, 183]), soak.wait(5)])
         self.assertEqual(steps[3], [soak.click([121, 13]), soak.wait(4), {"do": "move", "at": [140, 42]},
                                     soak.wait(4), soak.click([270, 64]), soak.wait(5),
                                     *soak.escape_unknown()])  # New Material's dialog
@@ -796,6 +806,10 @@ class ScenarioTests(unittest.TestCase):
                          [[[100, 215], [147, 251]], [[100, 787], [147, 823]], [[100, 193]]])
         with self.assertRaisesRegex(soak.UsageError, "'hierarchy:rows#30/Duplicate' names no row"):
             self.load({"steps": [{"click": "hierarchy:rows#30/Duplicate"}]})
+
+    def test_an_asset_row_s_menu_can_be_opened_by_name(self) -> None:
+        opened, _ = self.load({"steps": [{"open": "assets:rows#2", "shot": "menu"}]})
+        self.assertEqual([step["at"] for step in opened[0]["steps"] if step["do"] == "click"], [[300, 952]])
 
     def test_the_map_check_opens_every_menu_and_clicks_no_item(self) -> None:
         actions, tail = soak.load_scenario(soak.MAP_CHECK_FILE, self.targets)
@@ -857,7 +871,7 @@ class ScenarioTests(unittest.TestCase):
         raw = "is no name of the layout map; a scenario names every point it reaches"
         focus = "presses or moves to whatever has the keyboard's focus"
         cases = {"named": ([{"click": "menu:File/Quit"}], "'menu:File/Quit' is an item the map avoids"),
-                 "named context item": ([{"click": "assets:rows#2/Copy UUID"}], "is an item the map avoids"),
+                 "named context item": ([{"click": "menu:File/Show Start Screen"}], "is an item the map avoids"),
                  "named, Window's Export": ([{"click": "menu:Window/Export"}], "is an item the map avoids"),
                  "A1 a title's edge, then a point": ([{"click": [316, 13]}, {"click": [300, 305]}], raw),
                  "A2 Assets' edge, then Import": ([{"click": [148, 13]}, {"click": [140, 42]}], raw),
@@ -914,7 +928,7 @@ class ScenarioTests(unittest.TestCase):
                 self.assertNotIn(reset, steps)
                 self.assertNotEqual(steps[-len(soak.close_menus()):], soak.close_menus())
         twice = built({"repeat": 1, "steps": [{"repeat": 2, "steps": [{"click": "toolbar:play"}]}]})["steps"]
-        self.assertEqual(twice, [soak.click([990, 47]), soak.wait(5), *between, soak.click([990, 47]), soak.wait(5)])
+        self.assertEqual(twice, [soak.click([984, 47]), soak.wait(5), *between, soak.click([984, 47]), soak.wait(5)])
 
     def test_no_entry_presses_moves_the_focus_or_scrolls_a_panel(self) -> None:
         # Literal names, so that a shorter FOCUS_KEYS fails: each as a key and as a chord's last key, with "at" and
@@ -1163,7 +1177,7 @@ class RunTests(SoakCase):
         code = self.run_soak("--replay", str(self.replay(actions)))
         self.assertEqual(code, 0)
         given = self.capture.given
-        self.assertEqual(given[:4], [("park",), ("move", 990, 47), ("press", "left"), ("release", "left")])
+        self.assertEqual(given[:4], [("park",), ("move", 984, 47), ("press", "left"), ("release", "left")])
         self.assertIn(("chord", "ctrl", "z"), given)
         self.assertIn(("wheel", 2), given)
         self.assertIn(("type", "Rock"), given)
@@ -1221,7 +1235,7 @@ class RunTests(SoakCase):
         self.assertEqual(code, 0)
         self.assertIn("its 1 minutes ran out", self.report())
         targets = {json.loads(line)["target"] for line in (self.out / "actions.jsonl").read_text().splitlines()}
-        self.assertTrue(targets <= {"keys", "toolbar:tools", "toolbar:snap", "toolbar:play"})
+        self.assertTrue(targets <= {"keys", "toolbar:tools", "toolbar:snap", "toolbar:play", "toolbar:layout"})
 
     def test_the_stop_file_ends_the_run_with_its_report(self) -> None:
         capture = FakeCapture(stop_at=30, stop_file=self.out / soak.STOP_FILE)

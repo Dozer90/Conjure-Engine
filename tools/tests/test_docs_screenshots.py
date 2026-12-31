@@ -711,6 +711,7 @@ class PlanTests(TestCase):
         self.assertEqual(arguments[arguments.index("--width") + 1], "1920")
         self.assertEqual(arguments[arguments.index("--height") + 1], "1080")
         self.assertEqual(arguments[arguments.index("--fixed-frame-delta") + 1], shots.FRAME_DELTA_SECONDS)
+        self.assertEqual(arguments[arguments.index("--audio") + 1], "off")
         self.assertEqual(arguments[-3:], ["--project", str(copy), "--trust-project"])
 
     def test_the_status_bar_and_the_ignored_rectangles_follow_the_crop(self) -> None:
