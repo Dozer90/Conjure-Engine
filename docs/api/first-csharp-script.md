@@ -382,9 +382,8 @@ its old mesh or material while the replacement loads. Use material slots 0 to 7.
 cancels a waiting replacement.
 
 > [!WARNING]
-> An exported game holds only what your startup scene and your scripts use. A whole path in your code, like the coin's
-> above, brings its prefab along. A path that your code puts together while the game runs can be missed, so list such a
-> prefab in **Always include** ([What goes into the pack](exporting.md#what-goes-into-the-pack)).
+> A complete path like the coin's above brings its prefab into the export. If your script builds the path
+> while the game runs, add each prefab it can load to [Always Export](project-settings.md#assets).
 
 ### Switching scripts and components off
 
@@ -602,7 +601,7 @@ when the game needs it, and check `IsLoaded` before using it. A change during pl
 A scene reference is different. Even in a list or inside a prefab it waits for a scene load request.
 
 The [export](exporting.md#what-goes-into-the-pack) can include a file even when it loads later. If you construct
-its path at run time, add it to **Always include** in Project Settings.
+its path at run time, add it to **Project Settings > Assets > Always Export**.
 
 ### When the Inspector shows them
 
