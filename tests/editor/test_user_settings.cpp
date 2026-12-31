@@ -634,6 +634,26 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("user_settings - compiling the scripts after Generate UI defaults on and persists just this preference") {
+        CHECK(editor_user_settings{}.recompileScriptsAfterUi);
+        CHECK(serialise_user_settings({}).find("recompileScriptsAfterUi") == std::string::npos);
+        const auto unknown = parse_user_settings(R"({"recompileScriptsAfterUi":"future"})");
+        CONJURE_REQUIRE_OK(unknown);
+        CHECK(unknown.value().recompileScriptsAfterUi);
+        const testing::temp_directory directory = {};
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &settings) {
+            settings.checkGameStartup = false;
+        }));
+        for (const bool compile : {false, true}) {
+            CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [compile](editor_user_settings &settings) {
+                settings.recompileScriptsAfterUi = compile;
+            }));
+            const auto settings = load_user_settings(directory.path()).settings;
+            CHECK(settings.recompileScriptsAfterUi == compile);
+            CHECK_FALSE(settings.checkGameStartup);
+        }
+    }
+
     TEST_CASE("regression - #435 matching the game exposure is on unless explicitly turned off") {
         const editor_user_settings defaults = {};
         CHECK(defaults.matchGameExposure);

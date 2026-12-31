@@ -137,6 +137,12 @@ namespace conjure::editor::ui {
             void show_page(std::string_view key);
 
             /// <summary>
+            /// Whether the scripts are to be compiled now because Generate UI has written new names, once. The
+            /// workspace then compiles as its Assets menu does.
+            /// </summary>
+            [[nodiscard]] bool take_compile_request(editor_context &context);
+
+            /// <summary>
             /// Whether this panel's draft takes Undo before the global history while it has focus.
             /// </summary>
             [[nodiscard]] bool lists_focused() const noexcept;

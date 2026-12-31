@@ -388,9 +388,10 @@ namespace conjure::editor::ui {
             [[nodiscard]] static f32 steps_height(usize steps, f32 logHeight);
 
             /// <summary>
-            /// Widgets the caller draws at the layout cursor. Not inside a content box.
+            /// Widgets the caller draws at the layout cursor. Not inside a content box. When they are the rows of a
+            /// 'form', the checkboxes and label lines of the prompt start where its fields do.
             /// </summary>
-            void add_widgets(std::function<void()> draw);
+            void add_widgets(std::function<void()> draw, bool form = false);
 
             /// <summary>
             /// Everything added until end_content_box() goes into one darker box. Boxes do not nest.

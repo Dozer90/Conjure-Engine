@@ -294,6 +294,7 @@ namespace conjure::editor {
             }
             settings.groupDuplicates = root["groupDuplicates"].as_bool(true);
             settings.checkGameStartup = root["checkGameStartup"].as_bool(true);
+            settings.recompileScriptsAfterUi = root["recompileScriptsAfterUi"].as_bool(true);
             settings.showOnPlay = root["showOnPlay"].as_bool(true);
             settings.smoothViewChange = root["smoothViewChange"].as_bool(true);
             settings.orthoOnAxisSelect = root["orthoOnAxisSelect"].as_bool(true);
@@ -428,6 +429,9 @@ namespace conjure::editor {
             }
             if (!settings.checkGameStartup || document.root().contains("checkGameStartup")) {
                 document.set("checkGameStartup", settings.checkGameStartup);
+            }
+            if (!settings.recompileScriptsAfterUi || document.root().contains("recompileScriptsAfterUi")) {
+                document.set("recompileScriptsAfterUi", settings.recompileScriptsAfterUi);
             }
             // Rebuilding an unchanged list would lose shapes and keys only a newer editor knows.
             if (settings.previews != originalPreviews) {

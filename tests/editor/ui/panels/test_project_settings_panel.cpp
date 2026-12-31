@@ -10,6 +10,7 @@
 #include "ui/panel_test_support.h"
 
 #include "editor/core/property_help.h"
+#include "editor/core/script_build.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/typography.h"
 #include "editor/kit/widget_look.h"
@@ -23,6 +24,7 @@
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/containers.h"
+#include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/record.h"
@@ -31,6 +33,7 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/project_settings_panel.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/editor/user_settings.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/engine/project.h"
@@ -60,6 +63,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -85,6 +89,12 @@ using editor_test::rendering_on_disk;
 #endif
 
 namespace {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    constexpr bool COMPILES_SCRIPTS = true;
+#else
+    constexpr bool COMPILES_SCRIPTS = false;
+#endif
+
     // The window's search field as the frame record names it: a text field's key is its hidden label.
     constexpr std::string_view SEARCH_FIELD = "##search";
 
@@ -180,6 +190,23 @@ namespace {
             }
         }
         return nullptr;
+    }
+
+    /// <summary>
+    /// The bounds of the field that names the UI registry, the only asset slot in its row; REQUIREd to be drawn.
+    /// </summary>
+    [[nodiscard]] kit::rect registry_field() {
+        const std::span<const kit::record_item> items = record().items();
+        for (usize index = row_index("/ui/registry") + 1; index < items.size(); ++index) {
+            if (items[index].kind == kit::widget_kind::ASSET_SLOT) {
+                return items[index].bounds;
+            }
+            if (items[index].kind == kit::widget_kind::PROPERTY_ROW) {
+                break;
+            }
+        }
+        FAIL("no asset slot in the registry's row");
+        return {};
     }
 
     /// <summary>
@@ -1467,7 +1494,12 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
                 CAPTURE(record().text_of(item));
                 const f32 label = uiKit.kit().metrics().measure(kit::type_role::BODY, record().text_of(item)).x;
                 CHECK(label <= kit::PAGE_LABEL);
-                CHECK(item.bounds.height() == doctest::Approx(kit::PAGE_ROW));
+                // The registry's row has a second line, for the checkbox under its field.
+                const bool second = COMPILES_SCRIPTS && record().key_of(item) == "/ui/registry";
+                CHECK(
+                  item.bounds.height() ==
+                  doctest::Approx(kit::PAGE_ROW + (second ? kit::PAGE_ROW + kit::PAGE_ROW_GAP : 0.0f))
+                );
             }
         }
     }
@@ -2085,7 +2117,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(note(kit::colour_token::WARNING) == "Your UI names are out of date. Generate them for your scripts.");
         const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find("generate_ui"));
         CHECK(record().text_of(button) == "Generate UI");
-        CHECK(button.bounds.min.x > CONJURE_REQUIRE_NOT_NULL(field_in("/ui/registry")).bounds.max.x);
+        CHECK(button.bounds.min.x > registry_field().max.x);
         const auto count = editor.context().undo().size();
         const auto file = editor.project_directory() / "assets/scripts/Generated/UI/UiInstances.g.cs";
         ImGui::ActivateItemByID(button.id);
@@ -2096,7 +2128,10 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(note(kit::colour_token::MUTED) == "Writing C# names for the screens in this registry.");
         CHECK_FALSE(std::filesystem::exists(file));
         frames(editor, panel, scope, 2);
-        CHECK(note(kit::colour_token::PLAY) == "UI names updated. Compile your scripts to use them.");
+        // The workspace starts the build the checkbox asks for. Here nothing does, so it is left to the person.
+        (void) panel.take_compile_request(editor.context());
+        draw_pinned(editor, panel, scope);
+        CHECK(note(kit::colour_token::ONLINE) == "UI names updated. Compile your scripts to use them.");
         CHECK(note(kit::colour_token::WARNING).empty());
         CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(record().find("generate_ui")).has(kit::item_state_flags::DISABLED));
         REQUIRE(std::filesystem::is_regular_file(file));
@@ -2141,6 +2176,175 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(editor.context().undo().size() == count);
         CHECK(editor_test::capture_snapshot(editor) == before);
     }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("project_settings_panel - Generate UI asks once for a build of the scripts, and says how they are") {
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        editor_test::headless_editor editor(options);
+        const testing::temp_directory tools("project_settings_generate_ui");
+        editor_test::use_building_dotnet(editor, tools);
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/hud"}, {"kind", "SCREEN"}, {"register", true}
+        }));
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        show_row(editor, panel, scope, "/ui/registry");
+        const auto note = [](kit::colour_token colour) {
+            return joined(note_lines(row_index("/ui/registry"), colour));
+        };
+        const auto generate = [&]() {
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("generate_ui")).id);
+            frames(editor, panel, scope, 4);
+        };
+        const auto ticked = []() {
+            return CONJURE_REQUIRE_NOT_NULL(record().find("recompile_scripts")).fill != kit::colour_token::SUNKEN;
+        };
+        // The page finds the scripts compiled at its next frames.
+        const auto compiled = [&]() {
+            editor_test::write_script_build(editor.project_directory());
+            CONJURE_REQUIRE_OK(editor.context().scripts()->require_current());
+            frames(editor, panel, scope, 2);
+        };
+        CHECK_FALSE(panel.take_compile_request(editor.context()));
+
+        SUBCASE("ticked, as it is at first") {
+            CHECK(editor.context().user_settings().recompileScriptsAfterUi);
+            CHECK(ticked());
+            generate();
+            CHECK(note(kit::colour_token::MUTED) == "UI names updated. Compiling your scripts.");
+            // A build that runs may have begun before the names were written, so the request waits for its end.
+            std::shared_ptr<void> token = std::make_shared<int>(0);
+            editor.context().set_script_compile_token(token);
+            CHECK_FALSE(panel.take_compile_request(editor.context()));
+            token.reset();
+            CHECK(panel.take_compile_request(editor.context()));
+            CHECK_FALSE(panel.take_compile_request(editor.context()));
+            compiled();
+            CHECK(note(kit::colour_token::ONLINE) == "UI names updated, and your scripts are compiled.");
+            CHECK(note(kit::colour_token::MUTED).empty());
+            CHECK_FALSE(panel.take_compile_request(editor.context()));
+        }
+        SUBCASE("unticked") {
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("recompile_scripts")).id);
+            frames(editor, panel, scope, 2);
+            CHECK_FALSE(editor.context().user_settings().recompileScriptsAfterUi);
+            CHECK_FALSE(ticked());
+            generate();
+            CHECK(note(kit::colour_token::ONLINE) == "UI names updated. Compile your scripts to use them.");
+            CHECK(note(kit::colour_token::MUTED).empty());
+            CHECK_FALSE(panel.take_compile_request(editor.context()));
+            compiled();
+            CHECK(note(kit::colour_token::ONLINE) == "UI names updated, and your scripts are compiled.");
+        }
+        SUBCASE("a generation that fails") {
+            REQUIRE(std::filesystem::remove(editor.project_directory() / "assets/ui/hud.ui.json"));
+            generate();
+            CHECK_FALSE(note(kit::colour_token::ERR).empty());
+            CHECK_FALSE(panel.take_compile_request(editor.context()));
+        }
+    }
+
+    TEST_CASE("project_settings_panel - Generate UI asks for no build in Safe Mode") {
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.safeMode = true;
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().safe_mode());
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/hud"}, {"kind", "SCREEN"}, {"register", true}
+        }));
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        show_row(editor, panel, scope, "/ui/registry");
+        ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("generate_ui")).id);
+        frames(editor, panel, scope, 4);
+        const auto registry = row_index("/ui/registry");
+        CHECK(
+          joined(note_lines(registry, kit::colour_token::ONLINE)) ==
+          "UI names updated. Compile your scripts to use them."
+        );
+        CHECK_FALSE(panel.take_compile_request(editor.context()));
+    }
+
+    TEST_CASE("project_settings_panel - the checkbox under Generate UI is kept for each person") {
+        editor_test::headless_editor editor = {};
+        editor.context().set_keeps_column_widths(true);
+        const auto stored = [&editor]() {
+            return load_user_settings(editor.user_config_directory()).settings.recompileScriptsAfterUi;
+        };
+        CONJURE_REQUIRE_OK(update_user_settings(editor.user_config_directory(), [](editor_user_settings &settings) {
+            settings.checkGameStartup = false;
+        }));
+        const auto project = editor_test::read_text_file(editor.context().project()->file_path());
+        const auto count = editor.context().undo().size();
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        show_row(editor, panel, scope, "/ui/registry");
+        const auto press = [&]() {
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record().find("recompile_scripts")).id);
+            frames(editor, panel, scope, 2);
+        };
+        press();
+        CHECK_FALSE(stored());
+        CHECK_FALSE(load_user_settings(editor.user_config_directory()).settings.checkGameStartup);
+        press();
+        CHECK(stored());
+        // It is no setting of the project, and nothing to undo.
+        CHECK(editor_test::read_text_file(editor.context().project()->file_path()) == project);
+        CHECK(editor.context().undo().size() == count);
+    }
+
+    TEST_CASE("project_settings_panel - the checkbox under Generate UI is whole at the window's own and least size") {
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        REQUIRE(uiKit.kit().applied_theme().has_value());
+        CONJURE_REQUIRE_OK(uiKit.kit().type().try_rebuild(*uiKit.kit().applied_theme(), 1.0f, folders));
+        uiKit.kit().set_metrics(nullptr);
+        panel.show_page("ui");
+        for (const f32 width : {900.0f, kit::OWN_WINDOW_LEAST.x}) {
+            CAPTURE(width);
+            frames_at(editor, panel, scope, width, 2);
+            const kit::rect row = record().items()[row_index("/ui/registry")].bounds;
+            const kit::rect field = registry_field();
+            const kit::rect button = CONJURE_REQUIRE_NOT_NULL(record().find("generate_ui")).bounds;
+            const auto &box = CONJURE_REQUIRE_NOT_NULL(record().find("recompile_scripts"));
+            CHECK(record().text_of(box) == "Recompile scripts after UI regeneration");
+            // The checkbox is under the field. The button is beside both with room for it, and between them without.
+            CHECK(field.height() == doctest::Approx(kit::PAGE_ROW));
+            CHECK(box.bounds.min.y >= field.max.y);
+            if (width == 900.0f) {
+                CHECK(button.min.x >= std::max(field.max.x, box.bounds.max.x));
+                CHECK(button.min.y == doctest::Approx(field.min.y));
+                CHECK(button.max.y == doctest::Approx(box.bounds.max.y));
+            } else {
+                CHECK(button.min.y >= field.max.y);
+                CHECK(box.bounds.min.y >= button.max.y);
+            }
+            CHECK(box.bounds.max.y <= row.max.y + 0.5f);
+            CHECK(box.bounds.max.x <= row.max.x + 0.5f);
+            const kit::checkbox_props props = {.label = record().text_of(box)};
+            const f32 whole = kit::measure(props, uiKit.kit().metrics(), uiKit.kit().tokens()).x;
+            CHECK(box.bounds.width() >= whole);
+        }
+    }
+#else
+    TEST_CASE("project_settings_panel - an editor without scripting has no checkbox under Generate UI") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        show_row(editor, panel, scope, "/ui/registry");
+        CHECK(record().find("generate_ui") != nullptr);
+        CHECK(record().find("recompile_scripts") == nullptr);
+    }
+#endif
 
     TEST_CASE("project_settings_panel - Start screen lists registered screens and None with one Undo per choice") {
         editor_test::headless_editor editor = {};

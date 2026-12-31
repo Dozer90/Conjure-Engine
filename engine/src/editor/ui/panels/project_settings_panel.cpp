@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/core/property_help.h"
+#include "editor/core/script_build.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
@@ -735,7 +736,19 @@ namespace conjure::editor::ui {
 #endif
 
     struct project_settings_panel::ui_settings {
+        static constexpr std::string_view RECOMPILE = "Recompile scripts after UI regeneration";
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        static constexpr bool RECOMPILES = true;
+#else
+        static constexpr bool RECOMPILES = false;
+#endif
+        static constexpr f32 BUTTON_WIDTH = 105.0f;     // at 100 %, as LEAST_FIELD_WIDTH
+        static constexpr f32 LEAST_FIELD_WIDTH = 120.0f;
+
         enum class phase : u8 { CURRENT, STALE, REQUESTED, WORKING, FINISHED, FAILED };
+
+        // What a build of the project's scripts would do, or did. NONE where there is nothing to compile.
+        enum class build : u8 { NONE, CURRENT, OUTDATED, COMPILING, FAILED };
 
         phase state = phase::CURRENT;
         std::filesystem::path project = {};
@@ -748,6 +761,57 @@ namespace conjure::editor::ui {
         std::string problem = {};
         std::string choiceProblem = {};
         f32 left = 0.0f;
+        bool compileWanted = false;     // the names were written, and the workspace has not started the build yet
+        bool warned = false;            // that the checkbox could not be saved
+
+        // The registry's row holds its field, the checkbox under it, and Generate UI beside both. Where the button
+        // would leave no room for the registry's name, it stands on a line between the two.
+        [[nodiscard]] static bool button_below(f32 width) {
+            const auto &tokens = kit::require_kit().tokens();
+            return width < (LEAST_FIELD_WIDTH + BUTTON_WIDTH) * tokens.scale + tokens.px(kit::metric::GAP_ROW);
+        }
+
+        [[nodiscard]] static u32 lines_of(f32 width) {
+            return 1u + (button_below(width) ? 1u : 0u) + (RECOMPILES ? 1u : 0u);
+        }
+
+        // Draws what belongs to the registry's field, which ends at 'fieldRight'.
+        void beside(editor_context &context, const kit::property_row &row, f32 fieldRight) {
+            const auto &tokens = kit::require_kit().tokens();
+            const kit::rect &first = row.values();
+            const bool below = button_below(first.width());
+            const kit::rect line = below ? row.line(1) : first;
+            const math::vec2 at(below ? left : fieldRight + tokens.px(kit::metric::GAP_ROW), line.min.y);
+            generate(kit::rect::at(at, math::vec2(BUTTON_WIDTH * tokens.scale, line.height())));
+            if constexpr (RECOMPILES) {
+                // The label's column is free here.
+                const kit::rect last = row.line(below ? 2 : 1);
+                recompile(context, {math::vec2(row.bounds().min.x, last.min.y), last.max});
+            }
+        }
+
+        [[nodiscard]] static build build_of(editor_context &context) {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (const script_build *scripts = context.scripts(); scripts != nullptr && !context.safe_mode()) {
+                switch (scripts->state()) {
+                    case script_build_state::CURRENT: return build::CURRENT;
+                    case script_build_state::OUTDATED: return build::OUTDATED;
+                    case script_build_state::COMPILING: return build::COMPILING;
+                    case script_build_state::FAILED: return build::FAILED;
+                    case script_build_state::UNAVAILABLE:
+                    case script_build_state::NO_SCRIPTS: break;
+                }
+            }
+#else
+            (void) context;
+#endif
+            return build::NONE;
+        }
+
+        // A build that runs already may have started before the names were written.
+        [[nodiscard]] static constexpr bool to_compile(build scripts) noexcept {
+            return scripts == build::OUTDATED || scripts == build::COMPILING || scripts == build::FAILED;
+        }
 
         void read(editor_context &context) {
             seen = true;
@@ -761,6 +825,8 @@ namespace conjure::editor::ui {
             if (!refresh && revision == context.revision() && assets == latest && path == configured) {
                 return;
             }
+            // Compiling changes the assets too. What the page said about the last generation stays true through it.
+            const bool finished = state == phase::FINISHED && !refresh && path == configured;
             refresh = false;
             revision = context.revision();
             assets = latest;
@@ -770,7 +836,7 @@ namespace conjure::editor::ui {
             const auto view = editor::support::read_ui_registry(context);
             registry = view.has_value() ? *view : editor::support::ui_registry_view{};
             const bool stale = !path.empty() && !editor::support::ui_names_current(context);
-            state = stale ? phase::STALE : phase::CURRENT;
+            state = stale ? phase::STALE : (finished ? phase::FINISHED : phase::CURRENT);
         }
 
         void advance(editor_context &context) {
@@ -796,6 +862,13 @@ namespace conjure::editor::ui {
             read(context);
             if (result.has_value()) {
                 state = phase::FINISHED;
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                // Check the scripts now, or the page would call them compiled until the editor notices the new names.
+                if (script_build *scripts = context.scripts(); scripts != nullptr) {
+                    (void) scripts->require_current();
+                    compileWanted = context.user_settings().recompileScriptsAfterUi && to_compile(build_of(context));
+                }
+#endif
             } else {
                 state = phase::FAILED;
                 if (!registry.missing.empty()) {
@@ -816,9 +889,65 @@ namespace conjure::editor::ui {
             const kit::button_props props = {
               .label = busy() ? "Generating..." : "Generate UI",
               .look = primary ? kit::button_look::PRIMARY : kit::button_look::FRAMED,
+              .fill = true,
             };
             if (kit::button("generate_ui", props, area)) {
                 state = phase::REQUESTED;
+            }
+        }
+
+        // Starts under the registry's field, or as far left of it as the label needs to end within 'line'.
+        void recompile(editor_context &context, const kit::rect &line) {
+            const auto &kit = kit::require_kit();
+            bool &chosen = context.user_settings().recompileScriptsAfterUi;
+            const kit::checkbox_props props = {.label = RECOMPILE, .checked = chosen};
+            const f32 width = std::ceil(kit::measure(props, kit.metrics(), kit.tokens()).x);
+            const math::vec2 at(std::max(line.min.x, std::min(left, line.max.x - width)), line.min.y);
+            const kit::rect area = kit::rect::at(at, math::vec2(std::min(width, line.width()), line.height()));
+            const bool pressed = kit::checkbox("recompile_scripts", props, area);
+            (void) kit::tooltip(
+              "Compiles your scripts as soon as Generate UI has written the new names. With Hot Reload on, changed "
+              "scripts always compile by themselves."
+            );
+            if (!pressed) {
+                return;
+            }
+            chosen = !chosen;
+            if (!context.keeps_column_widths()) {
+                return;
+            }
+            const auto &folder = context.user_config_directory();
+            const auto saved = update_user_settings(folder, [chosen](editor_user_settings &settings) {
+                settings.recompileScriptsAfterUi = chosen;
+            });
+            if (!saved.has_value() && !folder.empty() && !std::exchange(warned, true)) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "{}",
+                  support::failure_text(
+                    std::format("Couldn't save {}.", RECOMPILE), saved.get_error().message(), support::SESSION_CHOICE
+                  )
+                );
+            }
+        }
+
+        void finished_note(kit::property_section &section, build scripts) const {
+            using colour = kit::colour_token;
+            if (compileWanted || scripts == build::COMPILING) {
+                support::section_note(
+                  section, "UI names updated. Compiling your scripts.", colour::MUTED, "view.info", left
+                );
+            } else if (scripts == build::FAILED) {
+                support::section_note(
+                  section, "UI names updated, but your scripts have errors.", colour::ERR, "asset.problem", left
+                );
+            } else if (scripts == build::CURRENT) {
+                support::section_note(
+                  section, "UI names updated, and your scripts are compiled.", colour::ONLINE, "check.tick", left
+                );
+            } else {
+                support::section_note(
+                  section, "UI names updated. Compile your scripts to use them.", colour::ONLINE, "check.tick", left
+                );
             }
         }
 
@@ -834,9 +963,7 @@ namespace conjure::editor::ui {
                   section, "Writing C# names for the screens in this registry.", colour::MUTED, "view.info", left
                 );
             } else if (state == phase::FINISHED) {
-                support::section_note(
-                  section, "UI names updated. Compile your scripts to use them.", colour::PLAY, "check.tick", left
-                );
+                finished_note(section, build_of(context));
             } else if (state == phase::FAILED) {
                 support::section_note(section, problem, colour::ERR, "asset.problem", left);
             }
@@ -889,6 +1016,14 @@ namespace conjure::editor::ui {
     void project_settings_panel::show_page(std::string_view key) {
         mWindow->select(key);
         mWindow->set_query({});
+    }
+
+    bool project_settings_panel::take_compile_request(editor_context &context) {
+        if (!mUi->compileWanted || context.script_compile_pending()) {
+            return false;
+        }
+        mUi->compileWanted = false;
+        return ui_settings::to_compile(ui_settings::build_of(context));
     }
 
     bool project_settings_panel::lists_focused() const noexcept {
@@ -1099,7 +1234,8 @@ namespace conjure::editor::ui {
     settings_match project_settings_panel::match_member(std::string_view section, std::string_view key) const {
         if (section == "ui" && key == "registry") {
             return mWindow->match_row(
-              {"Registry", "ui.registry", "Generate UI", "Start screen"}, help::setting_text(section, key)
+              {"Registry", "ui.registry", "Generate UI", ui_settings::RECOMPILE, "Start screen"},
+              help::setting_text(section, key)
             );
         }
         return mWindow->match_row(
@@ -1692,7 +1828,12 @@ namespace conjure::editor::ui {
             if (editable && !asset_setting_of(sectionKey, key).type.empty() && !stored.as_string().empty()) {
                 valueHint = std::format("{}\n{}", stored.as_string(), hint);
             }
-            kit::property_row row(section, pointer, {.label = label, .hint = hint, .valuesHint = valueHint});
+            kit::property_row row(section, pointer, {
+              .label = label,
+              .hint = hint,
+              .valuesHint = valueHint,
+              .lines = sectionKey == "ui" && key == "registry" ? ui_settings::lines_of(section.values_width()) : 1,
+            });
             if (editable) {
                 draw_field(context, row, sectionKey, key, label, stored);
             } else {
@@ -1753,13 +1894,12 @@ namespace conjure::editor::ui {
             const bool isShort = section.empty() && key == "version";
             kit::rect field = setting_slot(row, isShort ? SHORT_TEXT_WIDTH : TEXT_WIDTH);
             const bool registry = section == "ui" && key == "registry";
-            f32 gap = 0.0f;
-            f32 button = 0.0f;
             if (registry) {
                 const auto &tokens = kit::require_kit().tokens();
-                gap = std::min(tokens.px(kit::metric::GAP_ROW), slot.width());
-                button = std::min(105.0f * tokens.scale, (slot.width() - gap) * 0.5f);
-                field.max.x = std::min(field.max.x, slot.max.x - gap - button);
+                if (!ui_settings::button_below(slot.width())) {
+                    const f32 button = ui_settings::BUTTON_WIDTH * tokens.scale + tokens.px(kit::metric::GAP_ROW);
+                    field.max.x = std::min(field.max.x, slot.max.x - button);
+                }
                 mUi->left = field.min.x;
             }
             if (!asset.type.empty()) {
@@ -1776,8 +1916,7 @@ namespace conjure::editor::ui {
                 );
                 committed = edit != asset_picker::change::NONE;
                 if (registry) {
-                    const math::vec2 at(field.max.x + gap, slot.min.y);
-                    mUi->generate(kit::rect::at(at, math::vec2(button, slot.height())));
+                    mUi->beside(context, row, field.max.x);
                 }
             } else {
                 committed = kit::text_field(VALUE_KEY, text, {}, field).committed;

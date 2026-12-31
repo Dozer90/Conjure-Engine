@@ -1828,13 +1828,14 @@ namespace conjure::editor::ui {
                       context, dialog, open_assets_folder(context), item, mDialogField, mDialogProblem
                     );
                     question.set_button_enabled("Create", valid);
-                });
+                }, screen);
                 if (screen) {
                     question.add_checkbox("Show this screen when the game starts", mShowUiOnStart, [this](bool show) {
                         mShowUiOnStart = show;
                     });
                     if (mShowUiOnStart && !mPreviousStartScreen.empty()) {
-                        question.add_text_line(std::format("Replaces {} as the start screen.", mPreviousStartScreen));
+                        const auto replaced = std::format("Replaces {} as the start screen.", mPreviousStartScreen);
+                        question.add_label_line({}, string_builder(replaced));
                     }
                 }
                 question.add_button("Create", button_look::PRIMARY, [&] {

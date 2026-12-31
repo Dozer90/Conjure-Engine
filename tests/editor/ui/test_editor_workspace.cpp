@@ -68,6 +68,7 @@
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
 #include "conjure/editor/ui/panels/preferences_panel.h"
+#include "conjure/editor/ui/panels/project_settings_panel.h"
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 #include "conjure/editor/ui/panels/toolbar_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
@@ -5840,12 +5841,15 @@ TEST_SUITE("editor/ui/editor_workspace") {
         editor_test::ui_kit uiKit;
         draw_frame(editor, workspace, scope);
         const auto file = editor.project_directory() / "assets/ui/project.uiregistry.json";
-        const auto create = [&](const char *name, bool tick, std::string_view expected) {
+        const usize first = editor.context().undo().size();
+        const auto create = [&](const char *name, bool tick, std::string_view expected, usize steps) {
             click_menu(editor, workspace, scope, "Assets", "Create > UI...");
             type_into_dialog(editor, workspace, scope, "new_ui", "path", name, false);
             const auto &record = uiKit.kit().record();
             const auto &box = CONJURE_REQUIRE_NOT_NULL(record.find("check"));
             CHECK(record.text_of(box) == "Show this screen when the game starts");
+            const auto &field = CONJURE_REQUIRE_NOT_NULL(record.find_id(dialog_item("new_ui", "##path")));
+            CHECK(box.bounds.min.x == field.bounds.min.x);
             if (tick) {
                 click_dialog_item(editor, workspace, scope, box.id);
             }
@@ -5860,10 +5864,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
                     CHECK(label_contains("Replaces Hud as the start screen.") == shown);
                 }
             }
-            const auto count = editor.context().undo().size();
             click_dialog_button(editor, workspace, scope, "new_ui", "confirm");
             CHECK_FALSE(popup_open(editor, workspace, scope, "new_ui"));
-            CHECK(editor.context().undo().size() == count + 1);
+            CHECK(editor.context().undo().size() == first + steps);
             const auto registry = core::json::document::parse(editor_test::read_text_file(file));
             CONJURE_REQUIRE_OK(registry);
             const auto entries = registry->root()["instances"];
@@ -5873,13 +5876,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(last["asset"].as_string() == std::format("assets://ui/{}.ui.json", name));
             CHECK(registry->root()["startScreen"].as_string() == expected);
         };
-        create("Inventory", false, "");
-        create("Hud", true, "Hud");
+        create("Inventory", false, "", 1);
+        create("Hud", true, "Hud", 2);
         const auto before = editor_test::read_text_file(file);
-        create("Menu", true, "Menu");
+        create("Menu", true, "Menu", 3);
         (void) editor.ok("history.undo");
         CHECK(editor_test::read_text_file(file) == before);
-        create("Options", false, "Hud");
+        create("Options", false, "Hud", 3);    // in place of the step taken back
     }
 
     TEST_CASE("editor_workspace - a material keeps the next word separate and trims the finished name") {
@@ -11470,6 +11473,91 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click_dialog_button(editor, workspace, scope, "script_errors", "cancel");
         draw_frame(editor, workspace, scope);
         CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+        context.scripts()->set_clock(nullptr);
+    }
+
+    TEST_CASE("editor_workspace - Generate UI compiles the scripts by itself while its checkbox is ticked [scripting]"
+      * doctest::timeout(60)) {
+        editor_test::headless_editor_options options = {};
+        options.compileScripts = true;
+        options.beforeStart = [](const std::filesystem::path &project) {
+            write_compiled_mover(project);
+            // Generate UI adds a reference to this file.
+            editor_test::write_file_with_folders(engine::game_project_file(project), "<Project>\n</Project>\n");
+            editor_test::write_script_build(project, R"({"classes":[{"name":"Game.Mover"}]})");
+        };
+        // Hot reload waits for this clock, which stands still: no build here is its own.
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor(options);
+        editor_context &context = editor.context();
+        context.scripts()->set_clock(&clock);
+        const testing::temp_directory tools("editor_workspace_generate_ui");
+        (void) editor.ok("ui.create", core::json::object({
+          {"path", "ui/hud"}, {"kind", "SCREEN"}, {"register", true}
+        }));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        REQUIRE(workspace.show_panel("project_settings"));
+        auto &panel = dynamic_cast<project_settings_panel &>(
+          CONJURE_REQUIRE_NOT_NULL(workspace.find_panel("project_settings"))
+        );
+        panel.show_page("ui");
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const auto &record = uiKit.kit().record();
+        const auto generate = [&]() {
+            ImGui::ActivateItemByID(CONJURE_REQUIRE_NOT_NULL(record.find("generate_ui")).id);
+            for (int frame = 0; frame < 5; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        const auto says = [&](std::string_view line) {
+            return std::ranges::any_of(record.items(), [&](const kit::record_item &item) {
+                return item.kind == kit::widget_kind::LABEL && record.text_of(item) == line;
+            });
+        };
+        const auto names = editor.project_directory() / "assets/scripts/Generated/UI/UiInstances.g.cs";
+        const testing::log_capture logs;
+
+        SUBCASE("ticked, and the scripts are good") {
+            editor_test::use_building_dotnet(editor, tools);
+            generate();
+            REQUIRE(std::filesystem::is_regular_file(names));
+            CHECK(context.script_compile_pending());
+            CHECK(says("UI names updated. Compiling your scripts."));
+            editor_test::write_build_list(editor);
+            pump_answer(editor, workspace, scope);
+            CHECK(context.scripts()->state() == script_build_state::CURRENT);
+            CHECK(says("UI names updated, and your scripts are compiled."));
+            CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+        }
+        SUBCASE("ticked, and a script has errors") {
+            editor_test::use_fake_dotnet(
+              editor, tools, "when build echo-exit 1 Mover.cs(3,1): error CS1002: ; expected\n"
+            );
+            generate();
+            REQUIRE(context.script_compile_pending());
+            pump_answer(editor, workspace, scope);
+            // The same list of errors as after Assets > Compile scripts, once.
+            REQUIRE(popup_open(editor, workspace, scope, "script_errors"));
+            CHECK(says("UI names updated, but your scripts have errors."));
+            click_dialog_button(editor, workspace, scope, "script_errors", "cancel");
+            draw_frame(editor, workspace, scope);
+            CHECK_FALSE(context.script_compile_pending());
+            CHECK_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+        }
+        SUBCASE("unticked") {
+            editor_test::use_building_dotnet(editor, tools);
+            context.user_settings().recompileScriptsAfterUi = false;
+            generate();
+            REQUIRE(std::filesystem::is_regular_file(names));
+            CHECK_FALSE(context.script_compile_pending());
+            CHECK(context.scripts()->state() == script_build_state::OUTDATED);
+            CHECK(says("UI names updated. Compile your scripts to use them."));
+        }
         context.scripts()->set_clock(nullptr);
     }
 

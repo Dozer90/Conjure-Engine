@@ -16,6 +16,7 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
+#include "conjure/editor/ui/panels/project_settings_panel.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/core/json/value.h"
@@ -582,6 +583,10 @@ namespace conjure::editor::ui {
             if (answer.has_value()) {
                 take_compile_answer(context, *answer);
             }
+        }
+        auto *settings = dynamic_cast<project_settings_panel *>(find_panel("project_settings"));
+        if (settings != nullptr && settings->take_compile_request(context)) {
+            start_script_compile(context);
         }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         // A Play that did not start because its build failed says so as Compile scripts does.

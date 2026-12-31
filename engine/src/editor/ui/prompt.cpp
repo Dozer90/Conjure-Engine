@@ -907,7 +907,9 @@ namespace conjure::editor::ui {
             const auto &lines = owner.mLines;
             f32 widest = 0.0f;
             for (usize i = 0; i < lines.size(); i += lines[i].count + 1) {
-                widest = std::max(widest, label_width({&lines[i], 1}, 1, 0, true));
+                const bool form = lines[i].kind == line_kind::WIDGETS && lines[i].labelled;
+                const f32 width = form ? px(FORM_LABEL) + px(FORM_GAP) : label_width({&lines[i], 1}, 1, 0, true);
+                widest = std::max(widest, width);
             }
             return widest;
         }
@@ -1084,9 +1086,11 @@ namespace conjure::editor::ui {
         return (step_line(tokens) + kit::popup_px(LIST_GAP, tokens)) * static_cast<f32>(steps) + logHeight;
     }
 
-    void prompt::add_widgets(std::function<void()> draw) {
+    void prompt::add_widgets(std::function<void()> draw, bool form) {
         CONJURE_ASSERT(draw != nullptr && !mBox, "a prompt's widgets need a drawing, outside a content box");
-        append_line(line_kind::WIDGETS).widgets = std::move(draw);
+        auto &item = append_line(line_kind::WIDGETS);
+        item.widgets = std::move(draw);
+        item.labelled = form;
     }
 
     void prompt::begin_content_box(content_box box) {

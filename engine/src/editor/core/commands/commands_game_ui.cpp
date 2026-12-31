@@ -326,8 +326,8 @@ namespace conjure::editor::support {
             return parsed;
         }
 
-        [[nodiscard]] bool is_ui_screen(const assets::asset_database &database, std::string_view path) {
-            const auto text = database.vfs().read_text_file(path);
+        [[nodiscard]] bool is_ui_screen(editor_context &context, std::string_view path) {
+            const auto text = ui_source_bytes(context, path);
             if (!text.has_value()) {
                 return false;
             }
@@ -414,7 +414,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const auto after, check_registry(invocation, registry.path, registry.text));
             if (!start.empty() && !entry.newScreen && (entry.selectStart || start == entry.name)) {
                 const auto *selected = after.find(start);
-                if (selected == nullptr || !is_ui_screen(database, selected->asset)) {
+                if (selected == nullptr || !is_ui_screen(invocation.context, selected->asset)) {
                     return invalid_args(std::format("'{}' must be a screen to open when the game starts.", start));
                 }
             }
@@ -1640,7 +1640,7 @@ namespace conjure::editor::support {
                     view.missing = entry.name;
                 }
             } else if (record->importerId == ui::UI_DOCUMENT_IMPORTER_ID &&
-              is_ui_screen(*session.database, entry.asset)) {
+              is_ui_screen(context, entry.asset)) {
                 view.screens.push_back(entry.name);
             }
         }

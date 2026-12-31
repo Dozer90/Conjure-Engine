@@ -369,7 +369,9 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK_FALSE(editor.send("ui.registry.edit", args).ok);
         args.set("name", "Hud");
         args.set("expectedRevision", "old");
-        CHECK_FALSE(editor.send("ui.registry.edit", args).ok);
+        const auto stale = editor.send("ui.registry.edit", args);
+        CHECK_FALSE(stale.ok);
+        CHECK(stale.errorCode == protocol_error_code::STALE_STATE);
         args.erase("expectedRevision");
         for (const auto *kind : {"WIDGET", "MODAL", "OVERLAY"}) {
             write_file(file.parent_path() / "hud.ui.json", core::json::object({{"kind", kind}}).to_string());
