@@ -3,8 +3,10 @@
 #include "scene/archive_tools.h"
 #include "scene/asset_ref_raw.h"
 #include "scene/scene_json.h"
+#include "scene/scene_loader.h"
 
 #include "conjure/scene/log_category.h"
+#include "conjure/scene/prefab.h"
 
 #include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/json/document.h"
@@ -46,62 +48,65 @@ namespace {
         document.archive = std::make_shared<const ecs::entity_archive>(std::move(archive));
         return document;
     }
+}
 
-    // The parser still owns the whole archive. Leave script sets, unknown components and all recoverable
-    // rotations alone, including finite non-unit rotations authored in a file.
-    void repair_rotations(
-      ecs::entity_archive &archive,
-      const scene_component_ids &ids,
-      std::string_view kind,
-      std::string_view documentName
-    ) {
-        if (!ids.localTransform.is_valid()) {
-            return;
+// The parser still owns the whole archive. Leave script sets, unknown components and all recoverable
+// rotations alone, including finite non-unit rotations authored in a file.
+void conjure::scene::detail::repair_rotations(
+  ecs::entity_archive &archive,
+  const scene_component_ids &ids,
+  std::string_view kind,
+  std::string_view documentName
+) {
+    if (!ids.localTransform.is_valid()) {
+        return;
+    }
+    constexpr usize WARNING_LIMIT = 10;
+    usize repaired = 0;
+    for (u32 index = 0; index < archive.entity_count(); ++index) {
+        const auto local = archive.mutable_component_bytes(index, ids.localTransform);
+        if (local.size() != sizeof(local_transform)) {
+            continue;
         }
-        constexpr usize WARNING_LIMIT = 10;
-        usize repaired = 0;
-        for (u32 index = 0; index < archive.entity_count(); ++index) {
-            const auto local = archive.mutable_component_bytes(index, ids.localTransform);
-            if (local.size() != sizeof(local_transform)) {
-                continue;
-            }
-            std::byte *bytes = local.data() + offsetof(local_transform, rotation);
-            math::quat rotation = {};
-            std::memcpy(static_cast<void *>(&rotation), bytes, sizeof(rotation));
-            if (storable_rotation(rotation).has_value()) {
-                continue;
-            }
-            const math::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
-            std::memcpy(bytes, &identity, sizeof(identity));
-            ++repaired;
-            if (repaired <= WARNING_LIMIT) {
-                const auto label = detail::read_component<name>(archive, index, ids.name);
-                const auto id = detail::entry_guid(archive, index, ids);
-                CONJURE_LOG_WARN(
-                  LOG_SCENE,
-                  "{} '{}': '{}' ({}) has an invalid rotation ({}, {}, {}, {}) and is now unrotated. "
-                  "Save to keep the fix.",
-                  kind,
-                  documentName,
-                  label.has_value() ? label->value.to_string() : "<unnamed>",
-                  id.has_value() ? id->to_string() : "<no guid>",
-                  rotation.x,
-                  rotation.y,
-                  rotation.z,
-                  rotation.w
-                );
-            }
+        std::byte *bytes = local.data() + offsetof(local_transform, rotation);
+        math::quat rotation = {};
+        std::memcpy(static_cast<void *>(&rotation), bytes, sizeof(rotation));
+        if (storable_rotation(rotation).has_value()) {
+            continue;
         }
-        if (repaired > WARNING_LIMIT) {
+        const math::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+        std::memcpy(bytes, &identity, sizeof(identity));
+        ++repaired;
+        if (repaired <= WARNING_LIMIT) {
+            const auto label = detail::read_component<name>(archive, index, ids.name);
+            const auto id = detail::entry_guid(archive, index, ids);
             CONJURE_LOG_WARN(
               LOG_SCENE,
-              "{} '{}': {} more objects with invalid rotations are now unrotated. Save to keep the fixes.",
+              "{} '{}': '{}' ({}) has an invalid rotation ({}, {}, {}, {}) and is now unrotated. "
+              "Save to keep the fix.",
               kind,
               documentName,
-              repaired - WARNING_LIMIT
+              label.has_value() ? label->value.to_string() : "<unnamed>",
+              id.has_value() ? id->to_string() : "<no guid>",
+              rotation.x,
+              rotation.y,
+              rotation.z,
+              rotation.w
             );
         }
     }
+    if (repaired > WARNING_LIMIT) {
+        CONJURE_LOG_WARN(
+          LOG_SCENE,
+          "{} '{}': {} more objects with invalid rotations are now unrotated. Save to keep the fixes.",
+          kind,
+          documentName,
+          repaired - WARNING_LIMIT
+        );
+    }
+}
+
+namespace {
 
     void write_roots(const std::vector<core::uuid> &roots, core::json::writer &out) {
         out.key("roots");
@@ -120,7 +125,8 @@ namespace {
     [[nodiscard]] core::result<ecs::entity_archive> capture_rooted(
       const scene &source,
       std::span<const ecs::entity> entities,
-      ecs::archive_options options
+      ecs::archive_options options,
+      bool forCopy = false
     ) {
         CONJURE_TRY_ASSIGN(
           ecs::entity_archive captured,
@@ -129,14 +135,32 @@ namespace {
         // Duplicates, prefab documents and the editor's undo payloads are instantiated later: refuse a layer that
         // instantiation would refuse while the entities still exist.
         CONJURE_TRY(detail::check_layers(captured, source.ids(), entities));
-        if (options.keepExternalReferences || !captured.entries().front().mask.test(source.ids().parent)) {
+        const auto &ids = source.ids();
+        std::vector<u32> detached = {};
+        if (forCopy) {
+            for (u32 index = 0; index < captured.entity_count(); ++index) {
+                if (!captured.entries()[index].mask.test(ids.prefabLink)) {
+                    continue;
+                }
+                const auto owner = prefab::link_owner(source, entities[index]);
+                if (owner != entities.front() && !source.tree().is_ancestor_of(entities.front(), owner)) {
+                    detached.push_back(index);
+                }
+            }
+        }
+        const bool dropParent = !options.keepExternalReferences && captured.entries().front().mask.test(ids.parent);
+        if (!dropParent && detached.empty()) {
             return captured;
         }
         const ecs::component_registry &registry = source.world().registry();
-        const ecs::component_id parentId = source.ids().parent;
+        auto next = detached.begin();
         return detail::clone_archive(captured, [&](u32 index, ecs::archive_entry &entry) {
-            if (index == 0) {
-                detail::remove_entry_component(registry, entry, parentId);
+            if (dropParent && index == 0) {
+                detail::remove_entry_component(registry, entry, ids.parent);
+            }
+            if (next != detached.end() && *next == index) {
+                detail::remove_entry_component(registry, entry, ids.prefabLink);
+                ++next;
             }
         });
     }
@@ -258,7 +282,7 @@ core::result<scene_document> scene_serializer::parse_document(
         ecs::archive_source::PERSISTED
       )
     );
-    repair_rotations(parsed, scene_component_ids::resolve(registry), "scene", document.name);
+    detail::repair_rotations(parsed, scene_component_ids::resolve(registry), "scene", document.name);
     const u32 unknown = detail::count_unresolved(parsed);
     if (unknown > 0) {
         CONJURE_LOG_WARN(LOG_SCENE, "scene '{}' preserves {} unknown component(s)", document.name, unknown);
@@ -291,7 +315,7 @@ core::result<prefab_document> scene_serializer::parse_prefab(
     // Entry guids are the identities prefab_link points at: two entries sharing one would make diff and
     // apply match the wrong entity.
     CONJURE_TRY(detail::check_unique_guids(parsed, ids));
-    repair_rotations(parsed, ids, "prefab", document.name);
+    detail::repair_rotations(parsed, ids, "prefab", document.name);
     const u32 unknown = detail::count_unresolved(parsed);
     if (unknown > 0) {
         CONJURE_LOG_WARN(LOG_SCENE, "prefab '{}' preserves {} unknown component(s)", document.name, unknown);
@@ -384,8 +408,11 @@ core::result<instantiate_report> scene_serializer::load_scene_file(
   guid_policy guids
 ) {
     CONJURE_TRY_ASSIGN(const std::string text, fs.read_text_file(path));
-    CONJURE_TRY_ASSIGN(const scene_document document, detail::parse_scene_text(text, target.world().registry()));
-    return load_scene(target, document, owner, guids);
+    CONJURE_TRY_ASSIGN(
+      const detail::opened_scene opened,
+      detail::read_scene_text(text, path, target.world().registry(), target.assets())
+    );
+    return load_scene(target, opened.document, owner, guids);
 }
 
 core::result<ecs::entity> scene_serializer::instantiate_subtree(
@@ -416,14 +443,15 @@ core::result<ecs::entity> scene_serializer::instantiate_subtree(
 core::result<ecs::entity_archive> scene_serializer::capture_subtree(
   const scene &source,
   ecs::entity root,
-  ecs::archive_options options
+  ecs::archive_options options,
+  bool forCopy
 ) {
     if (!source.contains(root)) {
         return core::make_error(scene_error::INVALID_ENTITY, "capture_subtree: entity {} is not alive", root);
     }
     std::vector<ecs::entity> entities = {};
     source.tree().collect_subtree(root, entities);
-    return capture_rooted(source, entities, options);
+    return capture_rooted(source, entities, options, forCopy);
 }
 
 core::result<ecs::entity_archive> scene_serializer::capture_entity(const scene &source, ecs::entity entity) {

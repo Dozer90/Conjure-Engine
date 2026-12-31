@@ -44,6 +44,7 @@
 // (get, has, set) goes by "held".
 
 namespace conjure::core::json {
+    class document;
     class value;
     class writer;
 }
@@ -113,6 +114,26 @@ namespace conjure::ecs {
     };
 
     /// <summary>
+    /// Names a list inside a component's JSON whose entries are told apart by a key and not by their place, as the
+    /// scripts of an entity are by their class. A file that holds a prefab inside another one then says "the second
+    /// script of this class has another speed" and does not repeat the list. A type without one keeps a list as one
+    /// value. Every member name is a member of the JSON the type's writeJson produces.
+    /// </summary>
+    struct keyed_list_hook {
+        std::string_view listMember = {};          // member of the component that holds the list
+        std::string_view keyMember = {};           // member of an entry that is its key; equal keys count from the top
+        std::string_view fieldsMember = {};        // member of an entry that holds its fields, one value per field
+        std::string_view enabledMember = {};       // member of an entry that switches it, absent means on; "" for none
+        std::string_view entityFieldsMember = {};  // member of an entry that lists its entity fields; "" for none
+
+        // Copies 'entry' into 'out' with every declared field as its class writes it, supplying defaults for
+        // omitted fields. In entityFieldsMember list every declared entity field, including lists and empty
+        // references. Return false for an unknown class, leaving 'out' untouched. The written entry then
+        // supplies both the values and the names of its entity fields.
+        bool (*fillDefaults)(const core::json::value &entry, core::json::document &out) = nullptr;
+    };
+
+    /// <summary>
     /// Serialisation hooks of a component type. Null hooks select the reflection-driven default, which
     /// walks component_info::reflection (serialization.h). remapEntities is consulted only when a type
     /// stores entity references that reflection cannot see: entity_archive::capture calls it with a
@@ -125,6 +146,7 @@ namespace conjure::ecs {
         core::result<void> (*writeJson)(const void *component, core::json::writer &out) = nullptr;
         core::result<void> (*readJson)(void *component, const core::json::value &in) = nullptr;
         void (*remapEntities)(void *component, const entity_remap &map) = nullptr;
+        const keyed_list_hook *keyedList = nullptr;    // static storage of the registering module; null for most types
     };
 
     /// <summary>

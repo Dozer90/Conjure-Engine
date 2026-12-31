@@ -78,6 +78,12 @@ namespace conjure::assets::testing {
     [[nodiscard]] loader_controls &controls() noexcept;
 
     /// <summary>
+    /// A test_asset with this content cannot be held: the finalise of every test_asset that depends on it fails,
+    /// as the join of a file fails on a prefab that makes it too deep.
+    /// </summary>
+    inline constexpr std::string_view UNHOLDABLE_CONTENT = "unholdable";
+
+    /// <summary>
     /// Payload wrapper that counts live instances so retirement can be observed.
     /// </summary>
     struct counted_asset;

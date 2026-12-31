@@ -692,6 +692,11 @@ core::result<test_asset> test_loader::finalise_typed(const finalise_context &con
         if (!dependency.is_terminal()) {
             return core::make_error(assets_error::FINALISE_FAILED, "a dependency was not terminal");
         }
+        const test_asset *held =
+          dependency.type() == asset_type_traits<test_asset>::id() ? dependency.get<test_asset>() : nullptr;
+        if (held != nullptr && held->content == UNHOLDABLE_CONTENT) {
+            return core::make_error(assets_error::FINALISE_FAILED, "a dependency cannot be held");
+        }
     }
     return finished;
 }

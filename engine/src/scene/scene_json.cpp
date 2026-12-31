@@ -145,25 +145,39 @@ std::optional<core::json::document> conjure::scene::detail::migrate_renamed_fiel
     return migrated;
 }
 
+core::result<std::optional<prefab_file>> conjure::scene::detail::read_nested_text(
+  const core::json::value &in,
+  prefab_file_kind kind,
+  std::string_view fileName
+) {
+    const core::result<u32> version = read_file_version(in);
+    if (!version.has_value()) {
+        // A file from a newer build is said here, with the version this build reads up to. Every other mistake is
+        // left to the reader of the older format, whose messages name the place.
+        if (version.get_error().is(scene_error::UNSUPPORTED_VERSION)) {
+            return version.get_error();
+        }
+        return std::optional<prefab_file>();
+    }
+    if (version.value() != NESTED_FORMAT_VERSION) {
+        return std::optional<prefab_file>();
+    }
+    CONJURE_TRY_ASSIGN(prefab_file file, read_prefab_file(in, fileName));
+    if (file.kind != kind) {
+        return core::make_error(
+          scene_error::BAD_FORMAT,
+          "'{}' is a {}, expected a {}",
+          fileName,
+          file.kind == prefab_file_kind::SCENE ? "scene" : "prefab",
+          kind == prefab_file_kind::SCENE ? "scene" : "prefab"
+        );
+    }
+    return std::optional<prefab_file>(std::move(file));
+}
+
 std::string conjure::scene::detail::canonical_settings(const core::json::document &settings) {
     if (!settings.root().is_object()) {
         return "{}";
     }
     return settings.to_canonical_string();
-}
-
-core::result<scene_document> conjure::scene::detail::parse_scene_text(
-  std::string_view text,
-  const ecs::component_registry &registry
-) {
-    CONJURE_TRY_ASSIGN(const core::json::document document, core::json::document::parse(text));
-    return scene_serializer::parse_document(document.root(), registry);
-}
-
-core::result<prefab_document> conjure::scene::detail::parse_prefab_text(
-  std::string_view text,
-  const ecs::component_registry &registry
-) {
-    CONJURE_TRY_ASSIGN(const core::json::document document, core::json::document::parse(text));
-    return scene_serializer::parse_prefab(document.root(), registry);
 }

@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -186,13 +187,17 @@ namespace conjure::ecs {
             /// COMPONENT_TOO_LARGE, BAD_ALIGNMENT and UNSUPPORTED_FIELD as documented in 01_ecs.md 6.
             /// INVALID_ARGUMENT for a tag or a TRANSIENT type that is SWITCHABLE (a tag has no value to
             /// keep, and the state of a type that is never saved would be saved alone).
+            /// archiveEntityOffset optionally names one unreflected entity in memory. Capture, spawn, and Play
+            /// snapshots remap it, but file writers, readers, and property views never see it. INVALID_ARGUMENT
+            /// if it lies outside the component, is misaligned, or overlaps a reflected field.
             /// The Add Component group and optional short title are presentation only. First registration wins.
             /// </summary>
             template <named_component ComponentType>
             [[nodiscard]] core::result<component_id> register_component(
               component_flags flags = component_flags::NONE,
               std::string_view menuGroup = "Plugin",
-              std::string_view menuTitle = {}
+              std::string_view menuTitle = {},
+              std::optional<usize> archiveEntityOffset = std::nullopt
             ) {
                 using plain_type = std::remove_cvref_t<ComponentType>;
                 static_assert(!std::is_polymorphic_v<plain_type>, "components must be plain data types");
@@ -214,7 +219,7 @@ namespace conjure::ecs {
                         info.serializer = make_default_serializer<plain_type>();
                     }
                 }
-                return register_info(std::move(info));
+                return register_info(std::move(info), archiveEntityOffset);
             }
 
             /// <summary>
@@ -440,7 +445,9 @@ namespace conjure::ecs {
             }
 
         private:
-            [[nodiscard]] core::result<component_id> register_info(component_info info);
+            [[nodiscard]] core::result<component_id> register_info(
+              component_info info, std::optional<usize> archiveEntityOffset = std::nullopt
+            );
             [[nodiscard]] core::result<void> check_off_tag_room(const component_info &info, u32 firstFreeId) const;
             void push_off_tag(component_info &type);
             component_id add_missing_off_tag(component_id id);

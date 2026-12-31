@@ -87,6 +87,21 @@ namespace {
     }
 
     /// <summary>
+    /// Whether the asset depends on one of a type whose dependents hold a copy of it (a file that holds a prefab).
+    /// </summary>
+    bool holds_a_copy(const asset_database &database, const asset_id &id) {
+        const asset_type_registry &types = database.types();
+        for (const asset_id &dependency : database.dependencies_of(id)) {
+            const std::optional<asset_type_id> type = database.type_of(dependency);
+            const asset_type_desc *desc = type.has_value() ? types.find(*type) : nullptr;
+            if (desc != nullptr && has_flag(desc->flags, asset_type_flags::DEPENDENTS_HOLD_COPY)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
     /// The asset at a watched file's path. A copy that a scan left out is none: its record only says that the
     /// file was refused, and the file that is there now is asked again.
     /// </summary>
@@ -608,6 +623,22 @@ void hot_reload_controller::update_sources(std::string_view extension) {
         }
         if (state == asset_state::UNLOADED && isChanged) {
             static_cast<void>(mManager->refresh_record_type(id));
+        }
+        // An asset that holds a copy of what it depends on can have failed on that copy: the changed file made a
+        // circle with it, or made it too deep or too large. Its own file did not change, and the changed one may
+        // not be loaded, so nothing else asks it again when that file is repaired. A slot whose last load failed
+        // is asked once per change: a load that publishes leaves no error behind.
+        const bool failedBefore = state == asset_state::FAILED ||
+          (state == asset_state::LOADED && mManager->last_error(id) != nullptr);
+        if (!isChanged && failedBefore && holds_a_copy(*mDatabase, id)) {
+            if (state == asset_state::FAILED) {
+                mManager->retry_failed(id);
+                mLastReport.reloaded.push_back(id);
+                ++mLastReport.reloads;
+            } else {
+                reload_or_defer(id);
+            }
+            continue;
         }
         if (state != asset_state::LOADED && !is_in_flight(state)) {
             continue;   // UNLOADED or FAILED for another reason: nothing resident to refresh

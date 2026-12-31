@@ -16,6 +16,7 @@
 #include "conjure/ecs/world.h"
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -32,6 +33,8 @@
 
 namespace conjure::scene {
 
+    struct scene_text;
+
     /// <summary>
     /// Whether a load replaces the current content or adds to it. Every load (load, load_file, request_load and
     /// C# Scene.Load) replaces unless ADDITIVE is asked for.
@@ -39,6 +42,17 @@ namespace conjure::scene {
     enum class load_mode : u8 {
         REPLACE,
         ADDITIVE
+    };
+
+    /// <summary>
+    /// What a load from a file does with a scene from before prefabs stayed connected (version 1). A game takes it
+    /// AS_WRITTEN: its copies keep the look they were saved with, and nobody names their parts. An editor asks for
+    /// TIED: the scene is matched with the prefabs of its copies, which are loaded first, so that its parts have
+    /// the names a scene of today gives them and it is saved as one. A scene of today is read the same either way.
+    /// </summary>
+    enum class older_scenes : u8 {
+        AS_WRITTEN,
+        TIED
     };
 
     /// <summary>
@@ -72,6 +86,7 @@ namespace conjure::scene {
     struct captured_scene_record {
         loaded_scene_info info = {};
         assets::asset_load_batch batch = {};
+        std::shared_ptr<const scene_text> text = nullptr;  // scene_manager::text_of
     };
 
     /// <summary>
@@ -122,6 +137,7 @@ namespace conjure::scene {
             struct loaded_record {
                 loaded_scene_info info = {};
                 assets::asset_load_batch batch = {};
+                std::shared_ptr<const scene_text> text = nullptr;
                 bool alive = false;
             };
 
@@ -137,6 +153,8 @@ namespace conjure::scene {
                 std::string label = {};
             };
 
+            // Ends with the manager: the asset manager's release listener asks it whether the manager still lives.
+            std::shared_ptr<scene_manager *> mSelf = nullptr;
             ecs::world *mWorld = nullptr;
             assets::asset_manager *mAssets = nullptr;
             scene mScene;                                  // no default: bound to the world in the constructor
@@ -222,13 +240,37 @@ namespace conjure::scene {
 
             /// <summary>
             /// Parses a scene file from the file system, applies it and loads the referenced assets as a
-            /// batch (the record keeps the handles). SCENE_NOT_LOADED as for load.
+            /// batch (the record keeps the handles). 'older' says what becomes of a scene from before version 2
+            /// (older_scenes). SCENE_NOT_LOADED as for load.
             /// </summary>
             [[nodiscard]] core::result<scene_id> load_file(
               core::vfs::file_system &fs,
               std::string_view path,
-              load_mode mode = load_mode::REPLACE
+              load_mode mode = load_mode::REPLACE,
+              older_scenes older = older_scenes::AS_WRITTEN
             );
+
+            /// <summary>
+            /// What load_file kept of a scene's text beside its entities (prefab_nested.h), so that whoever writes
+            /// the scene again can say what the text said and no entity shows. nullptr for a scene that is not
+            /// loaded, and for one loaded from its asset: a running game does not write its scenes. It is the text as
+            /// the file had it: whoever saves the scene keeps what write_scene_text returns for the save after that.
+            /// </summary>
+            [[nodiscard]] std::shared_ptr<const scene_text> text_of(scene_id id) const noexcept;
+
+            /// <summary>
+            /// A module whose code made the values of 'components' is about to close: the texts kept for the
+            /// loaded scenes swap the prefab versions they hold for ones without those values
+            /// (without_component_values). The asset manager calls this through its release listener.
+            /// </summary>
+            void release_component_values(std::span<const ecs::component_id> components);
+
+            /// <summary>
+            /// Reads a scene file as load_file does, without loading it: what its text keeps beside the entities.
+            /// For a scene that was loaded from its asset and is to be written by an editor. Such a scene's entities
+            /// are as its file wrote them, so a scene from before version 2 is read AS_WRITTEN here.
+            /// </summary>
+            [[nodiscard]] core::result<scene_text> read_text(core::vfs::file_system &fs, std::string_view path);
 
             /// <summary>
             /// Queues an asynchronous load applied by apply_pending_loads once the asset is resident. Like load
@@ -420,7 +462,8 @@ namespace conjure::scene {
               load_mode mode,
               assets::asset_load_batch batch,
               const assets::asset_id &asset,
-              std::string path
+              std::string path,
+              std::shared_ptr<const scene_text> text = nullptr
             );
             void hold_kept_assets();
             void finish_load(load_request_id request, const core::result<scene_id> &result);

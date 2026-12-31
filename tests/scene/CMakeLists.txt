@@ -8,6 +8,8 @@ endif()
 
 conjure_add_test_module(scene
     SOURCES
+        prefab_loading_kit.h
+        prefab_test_kit.h
         scene_test_fixture.h
         test_components.cpp
         test_guid_index.cpp
@@ -15,6 +17,15 @@ conjure_add_test_module(scene
         test_log_category.cpp
         test_name_tag_layer.cpp
         test_prefab.cpp
+        test_prefab_capture.cpp
+        test_prefab_file.cpp
+        test_prefab_join.cpp
+        test_prefab_loading.cpp
+        test_prefab_nested.cpp
+        test_prefab_scene_text.cpp
+        test_prefab_sequences.cpp
+        test_prefab_ties.cpp
+        test_prefab_values.cpp
         test_register.cpp
         test_scene.cpp
         test_scene_error.cpp
@@ -24,6 +35,10 @@ conjure_add_test_module(scene
         test_scene_snapshot.cpp
         test_transform_propagation.cpp
         test_transform_system.cpp
+)
+
+target_compile_definitions(conjure_scene_tests PRIVATE
+    CONJURE_SCENE_TEST_DATA_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CMAKE_CURRENT_SOURCE_DIR}/data>"
 )
 
 conjure_header_check(conjure_scene)

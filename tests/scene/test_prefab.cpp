@@ -12,14 +12,17 @@
 #include "conjure/core/json/writer.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/vfs/memory_file_system.h"
+#include "conjure/ecs/archetype.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/serialization.h"
+#include "conjure/ecs/world_hash.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_serializer.h"
+#include "conjure/scene/scene_snapshot.h"
 
 #include <algorithm>
 #include <array>
@@ -104,9 +107,287 @@ namespace {
         assets::importer_registry importers = {};
         REQUIRE(scene::register_asset_types(fixture.assets.types(), importers, fixture.registry).has_value());
     }
+
+    // The change-detection version of the chunk column that holds this entity's component, 0 without one.
+    [[nodiscard]] u64 column_version(const ecs::world &world, ecs::entity target, ecs::component_id id) {
+        for (const ecs::archetype *owner : world.archetypes()) {
+            if (owner->mask() != world.mask_of(target)) {
+                continue;
+            }
+            for (u32 chunkIndex = 0; chunkIndex < owner->chunk_count(); ++chunkIndex) {
+                const std::span<const ecs::entity> rows = owner->chunk_entities(chunkIndex);
+                if (std::find(rows.begin(), rows.end(), target) != rows.end()) {
+                    return owner->chunk_column_version(chunkIndex, id);
+                }
+            }
+        }
+        return 0;
+    }
 }
 
 TEST_SUITE("scene/prefab") {
+
+    TEST_CASE("prefab - placement assigns each copy its own root and keeps flat inner owners unknown") {
+        scene_fixture fixture = {};
+        auto &target = fixture.active();
+        const auto lamp = build_lamp(fixture);
+        const auto shade = fixture.create("Shade", lamp.root);
+        (void) fixture.create("Rim", shade);
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::prefab_instance>(shade));
+        CONJURE_REQUIRE_OK(scene::prefab::mark_instance(target, lamp.root, {}));
+        const auto check = [&](ecs::entity root) {
+            const auto children = target.tree().children_of(root);
+            REQUIRE(children.size() == 2);
+            const auto inner = children[1];
+            const auto parts = target.tree().children_of(inner);
+            REQUIRE(parts.size() == 1);
+            const auto owner = [&](ecs::entity member) {
+                return CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(member)).owner;
+            };
+            CHECK(owner(root) == root);
+            CHECK(owner(children.front()) == root);
+            CHECK(owner(inner).is_null());
+            CHECK(owner(parts.front()).is_null());
+            CHECK(scene::prefab::link_owner(target, parts.front()) == inner);
+        };
+        check(lamp.root);
+        const auto file = scene::prefab::build_document(target, lamp.root, "Lamp");
+        CONJURE_REQUIRE_OK(file);
+        const auto asset = make_asset(*file, test_uuid(47));
+        std::array<ecs::entity, 2> copies = {};
+        CONJURE_REQUIRE_OK(scene::prefab::instantiate_many(target, asset, 2, {}, copies));
+        for (const auto root : copies) {
+            check(root);
+        }
+    }
+
+    TEST_CASE("prefab - deferred placement sets the owner before adoption ends") {
+        scene_fixture fixture = {};
+        auto &target = fixture.active();
+        const auto lamp = build_lamp(fixture);
+        // Pre-existing links such as the ones written by Apply also need the new owner.
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::prefab_link>(lamp.bulb, {test_uuid(91)}));
+        const auto file = scene::prefab::build_document(target, lamp.root, "Lamp");
+        CONJURE_REQUIRE_OK(file);
+        ecs::command_buffer commands(fixture.world);
+        const auto reserved = commands.instantiate_entities(file->archive);
+        CONJURE_REQUIRE_OK(reserved);
+        REQUIRE(reserved->size() == 2);
+        const auto root = reserved->front();
+        const auto child = reserved->back();
+        target.expect_adoption(*reserved);
+        commands.add<scene::prefab_instance>(root, {});
+        (void) fixture.world.flush(commands);
+        CONJURE_REQUIRE_OK(scene::prefab::adopt_deferred(target, root));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(root)).owner == root);
+        const auto &link = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(child));
+        CHECK(link.owner == root);
+        CHECK(link.assetGuid == test_uuid(91));
+        // The root joins the scene as the bindings' fixup places it, and the repair pass links the bulb.
+        CONJURE_REQUIRE_OK(target.set_parent(root, ecs::NULL_ENTITY, scene::reparent_mode::KEEP_LOCAL));
+        fixture.step();
+    }
+
+    TEST_CASE("prefab - Create keeps only a part proven by the containing asset") {
+        scene_fixture fixture = {};
+        register_prefab_types(fixture);
+        auto &target = fixture.active();
+        const auto lamp = build_lamp(fixture);
+        const auto file = scene::prefab::build_document(target, lamp.root, "Lamp");
+        CONJURE_REQUIRE_OK(file);
+        const auto loaded = fixture.assets.load_blocking(publish_prefab(fixture, *file, 48));
+        CONJURE_REQUIRE_OK(loaded);
+        const auto &asset = CONJURE_REQUIRE_NOT_NULL(loaded->get<scene::prefab_asset>());
+        const auto placed = scene::prefab::instantiate(target, asset);
+        CONJURE_REQUIRE_OK(placed);
+        const auto bulb = target.tree().children_of(*placed).front();
+        const auto id = target.guid_of(bulb).value();
+        const auto tied = scene::prefab::link_for_create(target, bulb, bulb, id);
+        CHECK(tied.owner == *placed);
+        CHECK(tied.assetGuid == target.guid_of(lamp.bulb).value());
+        CONJURE_REQUIRE_OK(scene::prefab::mark_instance(target, bulb, {}));
+        CHECK(scene::prefab::link_owner(target, bulb) == *placed);
+        const auto alone = target.duplicate_subtree(bulb);
+        CONJURE_REQUIRE_OK(alone);
+        CHECK_FALSE(fixture.world.has<scene::prefab_link>(*alone));
+        CHECK(fixture.world.has<scene::prefab_instance>(*alone));
+        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(bulb)).assetGuid = test_uuid(49);
+        const auto added = scene::prefab::link_for_create(target, bulb, bulb, id);
+        CHECK(added.owner == bulb);
+        CHECK(added.assetGuid == id);
+    }
+
+    TEST_CASE("prefab - duplicate and template retain only owners inside the copied subtree") {
+        for (bool legacy : {false, true}) {
+            CAPTURE(legacy);
+            scene_fixture fixture = {};
+            auto &target = fixture.active();
+            const auto lamp = build_lamp(fixture);
+            CONJURE_REQUIRE_OK(scene::prefab::mark_instance(target, lamp.root, {}));
+            if (legacy) {
+                for (const auto member : {lamp.root, lamp.bulb}) {
+                    CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(member)).owner = {};
+                }
+            }
+            const auto whole = target.duplicate_subtree(lamp.root);
+            CONJURE_REQUIRE_OK(whole);
+            const auto check = [&](ecs::entity root) {
+                const auto part = target.tree().children_of(root).front();
+                for (const auto member : {root, part}) {
+                    const auto &link = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(member));
+                    CHECK(link.owner == (legacy ? ecs::NULL_ENTITY : root));
+                    CHECK(scene::prefab::link_owner(target, member) == root);
+                }
+            };
+            check(*whole);
+            const auto loose = target.duplicate_subtree(lamp.bulb);
+            CONJURE_REQUIRE_OK(loose);
+            CHECK_FALSE(fixture.world.has<scene::prefab_link>(*loose));
+            std::array<ecs::entity, 2> copies = {};
+            CONJURE_REQUIRE_OK(target.create_entities(2, lamp.root, {}, copies));
+            for (const auto root : copies) {
+                check(root);
+            }
+            CONJURE_REQUIRE_OK(target.create_entities(2, lamp.bulb, lamp.root, copies));
+            for (const auto part : copies) {
+                CHECK_FALSE(fixture.world.has<scene::prefab_link>(part));
+            }
+        }
+    }
+
+    TEST_CASE("prefab - a script move to another copy cannot adopt or revive the old tie") {
+        scene_fixture fixture = {};
+        register_prefab_types(fixture);
+        auto &target = fixture.active();
+        const auto lamp = build_lamp(fixture);
+        const auto file = scene::prefab::build_document(target, lamp.root, "Lamp");
+        CONJURE_REQUIRE_OK(file);
+        const auto loaded = fixture.assets.load_blocking(publish_prefab(fixture, *file, 46));
+        CONJURE_REQUIRE_OK(loaded);
+        const auto &asset = CONJURE_REQUIRE_NOT_NULL(loaded->get<scene::prefab_asset>());
+        std::array<ecs::entity, 2> roots = {};
+        CONJURE_REQUIRE_OK(scene::prefab::instantiate_many(target, asset, 2, {}, roots));
+        const auto part = target.tree().children_of(roots[0]).front();
+        CONJURE_REQUIRE_OK(target.destroy_now(target.tree().children_of(roots[1]).front()));
+        CONJURE_REQUIRE_OK(target.set_parent(part, roots[1]));
+        CHECK(scene::prefab::link_owner(target, part).is_null());
+        const auto diff = scene::prefab::diff(target, roots[1]);
+        CONJURE_REQUIRE_OK(diff);
+        CHECK(std::ranges::any_of(diff->entries, [&](const auto &entry) {
+            return entry.instanceEntity == part && entry.kind == scene::entity_diff_kind::ADDED;
+        }));
+        const auto applied = scene::prefab::apply(target, roots[1]);
+        CONJURE_REQUIRE_OK(applied);
+        scene::prefab_link saved = {};
+        const auto bytes = applied->archive->component_bytes(1, target.ids().prefabLink);
+        REQUIRE(bytes.size() == sizeof(saved));
+        std::memcpy(static_cast<void *>(&saved), bytes.data(), bytes.size());
+        CHECK(saved.assetGuid != target.guid_of(lamp.bulb).value());
+        CONJURE_REQUIRE_OK(target.destroy_now(roots[0]));
+        const auto replacement = fixture.create("Replacement");
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::prefab_instance>(replacement));
+        CONJURE_REQUIRE_OK(target.set_parent(part, replacement));
+        CHECK(scene::prefab::link_owner(target, part).is_null());
+        const auto copy = target.duplicate_subtree(replacement);
+        CONJURE_REQUIRE_OK(copy);
+        CHECK_FALSE(fixture.world.has<scene::prefab_link>(target.tree().children_of(*copy).front()));
+    }
+
+    TEST_CASE("prefab - Play restores owners through local indices including a single root") {
+        scene_fixture fixture = {};
+        auto &target = fixture.active();
+        const auto lamp = build_lamp(fixture);
+        CONJURE_REQUIRE_OK(scene::prefab::mark_instance(target, lamp.root, {}));
+        const auto rootId = target.guid_of(lamp.root).value();
+        const auto one = scene::scene_serializer::capture_entity(target, lamp.root);
+        CONJURE_REQUIRE_OK(one);
+        const auto bytes = one->component_bytes(0, target.ids().prefabLink);
+        scene::prefab_link rootLink = {};
+        REQUIRE(bytes.size() == sizeof(rootLink));
+        std::memcpy(static_cast<void *>(&rootLink), bytes.data(), bytes.size());
+        CHECK(rootLink.owner == ecs::entity::archive_local(0));
+        const auto snapshot = scene::capture(target);
+        CONJURE_REQUIRE_OK(snapshot);
+        CONJURE_REQUIRE_OK(target.destroy_now(lamp.root));
+        (void) fixture.create("Different");
+        CONJURE_REQUIRE_OK(scene::restore(target, *snapshot));
+        const auto root = target.find_guid(rootId);
+        REQUIRE(target.contains(root));
+        const auto bulb = target.tree().children_of(root).front();
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(root)).owner == root);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(bulb)).owner == root);
+    }
+
+    TEST_CASE("prefab - v1 prefab bytes omit the owner and silently ignore a forged one") {
+        scene_fixture fixture = {};
+        auto &target = fixture.active();
+        const auto root = fixture.create("Lamp");
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::prefab_link>(root, scene::prefab_link{test_uuid(35)}));
+        const auto write = [&]() {
+            core::json::writer out = {};
+            CONJURE_REQUIRE_OK(scene::scene_serializer::save_subtree(target, root, out));
+            return out.finish();
+        };
+        const auto original = write();
+        CHECK(original.find("owner") == std::string::npos);
+        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(root)).owner = root;
+        CHECK(write() == original);
+        auto input = core::json::document::parse(original);
+        CONJURE_REQUIRE_OK(input);
+        REQUIRE(input->set_pointer("/archive/entities/0/components/conjure.scene.prefab_link/owner", "bad"));
+        testing::log_capture logs = {};
+        const auto read = scene::scene_serializer::parse_prefab(input->root(), fixture.registry);
+        CONJURE_REQUIRE_OK(read);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        const auto bytes = read->archive->component_bytes(0, target.ids().prefabLink);
+        scene::prefab_link stored = {};
+        REQUIRE(bytes.size() == sizeof(stored));
+        std::memcpy(static_cast<void *>(&stored), bytes.data(), bytes.size());
+        CHECK(stored.owner.is_null());
+        CHECK(stored.assetGuid == test_uuid(35));
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::write_prefab(*read, out));
+        CHECK(out.finish() == original);
+    }
+
+    TEST_CASE("prefab - v1 scene bytes and equivalent load hashes ignore the owner") {
+        scene_fixture fixture = {};
+        auto &target = fixture.active();
+        const auto root = fixture.create("Lamp");
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::prefab_link>(root, scene::prefab_link{test_uuid(36)}));
+        const auto write = [&]() {
+            core::json::writer out = {};
+            CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene(target, out));
+            return out.finish();
+        };
+        const auto original = write();
+        CHECK(original.find("owner") == std::string::npos);
+        const auto hash = ecs::world_hash(fixture.world);
+        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<scene::prefab_link>(root)).owner = root;
+        CHECK(ecs::world_hash(fixture.world) == hash);
+        CHECK(write() == original);
+        auto input = core::json::document::parse(original);
+        CONJURE_REQUIRE_OK(input);
+        const auto load = [&]() {
+            scene_fixture fresh = {};
+            testing::log_capture logs = {};
+            const auto document = scene::scene_serializer::parse_document(input->root(), fresh.registry);
+            CONJURE_REQUIRE_OK(document);
+            const auto result = scene::scene_serializer::load_scene(
+              fresh.active(), *document, scene::SCENE_ID_AUTHORED, scene::guid_policy::KEEP
+            );
+            CONJURE_REQUIRE_OK(result);
+            REQUIRE(result->entities.size() == 1);
+            const auto &link = CONJURE_REQUIRE_NOT_NULL(fresh.world.get<scene::prefab_link>(result->entities[0]));
+            CHECK(link.owner.is_null());
+            CHECK(link.assetGuid == test_uuid(36));
+            CHECK(logs.count(core::log_level::WARN) == 0);
+            return ecs::world_hash(fresh.world);
+        };
+        const auto clean = load();
+        REQUIRE(input->set_pointer("/archive/entities/0/components/conjure.scene.prefab_link/owner", 77));
+        CHECK(load() == clean);
+    }
 
     TEST_CASE("prefab - build_document single root") {
         scene_fixture fixture = {};
@@ -1116,7 +1397,7 @@ TEST_SUITE("scene/prefab") {
         CONJURE_REQUIRE_OK(scene::register_asset_types(fixture.assets.types(), importers, fixture.registry));
         const assets::asset_importer *importer = importers.find(scene::PREFAB_IMPORTER_ID);
         REQUIRE(importer != nullptr);
-        CHECK(importer->version() == 1);
+        CHECK(importer->version() == 2);
         REQUIRE(importer->extensions().size() == 1);
         CHECK(importer->extensions()[0] == ".prefab.json");
         CHECK(importers.find_for_extension(".prefab.json") == importer);
@@ -1282,12 +1563,13 @@ TEST_SUITE("scene/prefab") {
         const core::result<ecs::entity> instance = scene::prefab::instantiate(target, *asset);
         CONJURE_REQUIRE_OK(instance);
 
-        // A duplicated bulb (appended under the same parent) still carries the original bulb's link.
+        // A copy within the same instance is new. Older scenes can still contain a repeated link.
         const ecs::entity bulb = target.tree().children_of(instance.value())[0];
         const core::result<ecs::entity> twin = target.duplicate_subtree(bulb);
         CONJURE_REQUIRE_OK(twin);
         const core::uuid bulbGuid = target.guid_of(lamp.bulb).value();
-        CHECK(fixture.world.get<scene::prefab_link>(twin.value())->assetGuid == bulbGuid);
+        CHECK_FALSE(fixture.world.has<scene::prefab_link>(twin.value()));
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::prefab_link>(twin.value(), scene::prefab_link{bulbGuid}));
 
         const core::result<scene::prefab_document> applied = scene::prefab::apply(target, instance.value());
         CONJURE_REQUIRE_OK(applied);
@@ -1426,5 +1708,24 @@ TEST_SUITE("scene/prefab") {
           ecs::ecs_error::UNKNOWN_COMPONENT
         );
         CONJURE_CHECK_OK(builder.build("root"));
+    }
+
+    TEST_CASE("regression - #507 a Revert that is refused does not mark the instance as changed") {
+        // Revert reads the instance's marker to find the prefab. Here the prefab is not loaded, so nothing is
+        // reverted, and whoever asks what changed since must not be told that the marker did.
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        const ecs::entity root = fixture.create("lamp");
+        const assets::asset_ref<scene::prefab_asset> unloaded(test_uuid(77));
+        CONJURE_REQUIRE_OK(scene::prefab::mark_instance(target, root, unloaded));
+        fixture.step();
+        const u64 since = fixture.world.bump_version();
+        (void) fixture.world.bump_version();
+
+        CONJURE_CHECK_ERROR(scene::prefab::revert(target, root), scene_error::PREFAB_NOT_LOADED);
+
+        const u64 marked = column_version(fixture.world, root, target.ids().prefabInstance);
+        CHECK(marked != 0);
+        CHECK(marked <= since);
     }
 }

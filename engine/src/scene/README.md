@@ -21,7 +21,9 @@ of `docs/design/09_cross_area_resolutions.md`. Public dependencies `conjure::cor
 | `transform_system.h` | `propagation_stats`, `transform_system` (`run`, `describe`, `set_interpolation_enabled`, `last_stats`), `compute_world_transform` |
 | `scene_serializer.h` | `scene_document` / `scene_asset`, `prefab_document`, format and extension constants, `scene_serializer` (save, parse, load, `save_subtree`, `save_entity`, `instantiate_subtree`, `capture_subtree`, `capture_entity`, `bind_asset_refs`, `bind_entity`) |
 | `scene_snapshot.h` | `snapshot_guid_entry`, `scene_snapshot` (`guidIndex`, `index_guids`, `contains`, `find_entry`, `entry_guid`, `subtree_guids`, `has_component`, `component_json`), `capture`, `restore` |
+| `prefab_nested.h` | Stable member guids, the version 2 text of prefabs and scenes, and matching older copies by link and name. The editor writes version 2. A file from before it is still read. |
 | `prefab.h` | `prefab_asset`, `entity_diff_kind`, `entity_diff`, `prefab_diff`, namespace `prefab` (`build_document`, `mark_instance`, `instantiate`, `instantiate_many`, `adopt_deferred`, `instance_root_of`, `diff`, `revert`, `apply`, `refresh_instances`, `unpack`), `prefab_builder` |
+| `prefab_nested.h` | `apply_part` and `diff_part` for component changes inside connected prefabs; `join` (a file and the prefabs in it become one tree, with a table that says where each part comes from), `lead_path` and `first_path` for the names a prefab gave up |
 | `scene_manager.h` | `load_mode`, `load_request_id`, `loaded_scene_info`, `layer_table`, `scene_manager` |
 | `register.h` | `register_components`, `register_asset_types`, `register_systems`, the system and importer name constants |
 
@@ -30,7 +32,10 @@ shape of an `entity_archive`, asset reference collection), `asset_ref_raw.h` (th
 bind pass writes through, pinned by `static_assert`s and a runtime self-test), `scene_json.{h,cpp}` (file
 headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, hierarchy repair),
 `transform_propagation.cpp` (the chunk pass), `scene_loader.{h,cpp}` (asset loaders),
-`prefab_importer.{h,cpp}` (importers), one `.cpp` per public header.
+`prefab_importer.{h,cpp}` (importers), `prefab_join.{h,cpp}` (the join of connected prefabs, and the walk over
+the entity fields of a part's JSON), `prefab_capture.{h,cpp}` (a joined tree as the text of its file again, old
+text first, and the plans of Apply and Create: the new prefab file and the scene's text, nothing written or
+changed yet), one `.cpp` per public header.
 
 ## How it works
 
@@ -190,10 +195,29 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   entities it names stay, and the caller retargets them (the persist writes them through their guids).
   `save_entity` names the prefab document after the entity; `INVALID_ENTITY` for a dead entity. The editor
   puts the entity back with `instantiate_subtree(..., keepGuids = true, index)` without touching its children.
+- **Values in Connected Prefabs.** `prefab_values.cpp` applies component changes before switches and compares
+  the result of replaying previous changes with the current part. Entity fields compare by resolved target.
+  The serializer's `keyedList` hook supplies entry keys and class defaults without a dependency on scripting.
+  The functions operate on JSON in memory. They do not change the scene or prefab file format.
+- **Files From Before Version 2.** A prefab file from before version 2 that holds copies is tied to their
+  prefabs when it loads (`older_file_text`): its entries are matched, written as a text of today that shows
+  the same, and joined. So its parts have the names a file of today gives them, and a scene can name them.
+  The file keeps its look and doesn't follow its prefabs until an Apply in the editor writes it as a file of
+  today. Until then every load pays for the match, about 16 microseconds per entity on the main thread
+  (Development build): an older car of 1,001 entities takes 16 to 18 ms in one frame where a file of today
+  takes 1 ms, and 1,000 small older prefabs take 382 ms in all where files of today take 43 ms. These are
+  the known costs of a project that hasn't been converted. The way out is to convert its files: an Apply
+  converts the older files around its prefab, and `prefab.convert_all` (planned) will convert a whole project.
+  A scene from before version 2 is loaded as it was written (`older_scenes::AS_WRITTEN`): nobody names its
+  parts from outside, so a game pays nothing for it. Only an editor asks for `older_scenes::TIED`, which
+  loads the prefabs of its copies first and matches it the same way.
 - **Prefabs (S9).** Instances are fully materialised: `prefab_instance` on the root, `prefab_link` on every
   entity. Create omits the root instance marker and keeps inner markers. Fresh placements take their
   root marker and entry link from the placed asset, even for older files. Loading a saved scene keeps
-  its recorded markers. `diff` matches entries by link guid, compares components as canonical JSON with the instance's
+  its recorded markers. A link also carries its owning instance in memory. Only an unset owner infers the
+  nearest marker, including the entity itself. Flat nested parts keep that fallback. Copies keep links only
+  when the owner travels with them. A script move outside the instance leaves the part added.
+  `diff` matches entries by link guid, compares components as canonical JSON with the instance's
   local entity references remapped to the asset's indices (so an added entity never shifts the others),
   and treats `parent` by parent guid plus sibling index. A script reference to a living object outside the
   instance counts as an override. Revert can drop it. Apply writes null to the prefab, leaving that override
@@ -203,8 +227,8 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   tag beside the component, so `revert` brings back both. `revert` first checks that the current asset still
   fits at the instance's place (archive, single root, depth limit, layer range) and only then
   re-instantiates there with the old root guid, so those failures leave the instance untouched; `apply`
-  writes the link guids as entry guids (a link guid already used by an earlier entity, as after a
-  duplicate, gets a fresh one) and drops the root marker; `unpack` stops at nested instance roots unless
+  writes the link guids as entry guids (a repeated guid in an old scene gets a fresh one) and drops
+  the root marker. `unpack` stops at nested instance roots unless
   recursive. `prefab_builder` produces a document from nodes and components by registered name (the
   engine's model converter uses it).
 - **Snapshots.** A `scene_snapshot` is the typed archive of every entity in hierarchy order plus the root

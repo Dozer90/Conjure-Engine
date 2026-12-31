@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <vector>
 
 // Loaders turn a cooked blob into a published payload in two stages (docs/design/05_assets.md
 // 4.3): load_cpu on a worker thread, finalise on the main thread. typed_asset_loader does the type
@@ -29,6 +30,15 @@ namespace conjure::assets {
     };
 
     /// <summary>
+    /// What a loader tells the manager about the payload it finalised. Only the loader knows what it took from
+    /// which dependency, so the manager does not guess from the list of dependencies.
+    /// </summary>
+    struct finalise_notes {
+        bool tookStrippedValues = false;                   // it copied from a dependency that lost values to a module
+        std::vector<asset_id> reportedMissing = {};        // failed dependencies it named in a message of its own
+    };
+
+    /// <summary>
     /// What finalise knows. Every dependency handle is terminal (LOADED or FAILED) when finalise
     /// runs; a FAILED dependency reads nullptr (use the manager's fallback).
     /// </summary>
@@ -37,6 +47,7 @@ namespace conjure::assets {
         std::span<const asset_handle> dependencies = {};
         u64 frameIndex = 0;
         bool isReload = false;
+        finalise_notes *notes = nullptr;                   // the manager's; null when a loader is called by hand
     };
 
     /// <summary>

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "conjure/scene/components.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene_serializer.h"
 
 #include "conjure/core/json/document.h"
@@ -8,6 +10,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/entity_archive.h"
 
 #include <optional>
 #include <string>
@@ -50,23 +53,30 @@ namespace conjure::scene::detail {
     [[nodiscard]] std::optional<core::json::document> migrate_renamed_fields(const core::json::value &archive);
 
     /// <summary>
+    /// Sets every rotation that cannot be stored (storable_rotation) to none, with a WARN that names the object, at
+    /// most ten per file. 'kind' and 'documentName' are only used in the message. A file of either version goes
+    /// through it: a version 2 file once it is joined.
+    /// </summary>
+    void repair_rotations(
+      ecs::entity_archive &archive,
+      const scene_component_ids &ids,
+      std::string_view kind,
+      std::string_view documentName
+    );
+
+    /// <summary>
+    /// The text of a file that holds prefabs (version 2), read but not joined, or nullopt for a text that is not
+    /// version 2: the caller reads that one as before, and gets that reader's errors. BAD_FORMAT for a version 2
+    /// text of the other kind, and whatever read_prefab_file refuses. 'fileName' is only used in messages.
+    /// </summary>
+    [[nodiscard]] core::result<std::optional<prefab_file>> read_nested_text(
+      const core::json::value &in,
+      prefab_file_kind kind,
+      std::string_view fileName
+    );
+
+    /// <summary>
     /// The canonical text of a settings document; "{}" for a document whose root is not an object.
     /// </summary>
     [[nodiscard]] std::string canonical_settings(const core::json::document &settings);
-
-    /// <summary>
-    /// Parses JSON text and the scene header + archive in one step (loaders, importers).
-    /// </summary>
-    [[nodiscard]] core::result<scene_document> parse_scene_text(
-      std::string_view text,
-      const ecs::component_registry &registry
-    );
-
-    /// <summary>
-    /// Parses JSON text and the prefab header + archive in one step (loaders, importers).
-    /// </summary>
-    [[nodiscard]] core::result<prefab_document> parse_prefab_text(
-      std::string_view text,
-      const ecs::component_registry &registry
-    );
 }

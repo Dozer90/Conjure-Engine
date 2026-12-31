@@ -39,6 +39,8 @@ std::string_view conjure::scene::scene_error_name(scene_error code) noexcept {
             return "LOAD_FAILED";
         case scene_error::BUILDER_INVALID:
             return "BUILDER_INVALID";
+        case scene_error::PREFAB_TOO_LARGE:
+            return "PREFAB_TOO_LARGE";
         case scene_error::COUNT:
             break;
     }

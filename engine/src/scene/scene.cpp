@@ -3,6 +3,7 @@
 #include "scene/archive_tools.h"
 
 #include "conjure/scene/log_category.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scene/transform_system.h"
 
@@ -18,8 +19,13 @@
 #include <format>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace conjure::scene {
 
@@ -31,6 +37,30 @@ namespace {
 
     [[nodiscard]] core::error not_alive(std::string_view what, ecs::entity target) {
         return core::make_error(scene_error::INVALID_ENTITY, "{}: entity {} is not alive", what, target);
+    }
+
+    /// <summary>
+    /// Gives every part of a copy below 'root' the guid its copy's guid derives for it (instance_member_guid from
+    /// owner to owner), or the next free one of that chain: the guids a scene's text expects, so it need not list
+    /// them. A copy's root stands above its parts and so comes first, as its guid is the start of theirs. A part
+    /// whose guid cannot be set keeps the fresh one it has.
+    /// </summary>
+    void derive_part_guids(scene &target, ecs::entity root) {
+        std::vector<ecs::entity> members = {};
+        target.tree().collect_subtree(root, members);
+        for (const ecs::entity member : members) {
+            const prefab_link *tied = target.world().get<const prefab_link>(member);
+            if (tied == nullptr || tied->owner.is_null() || tied->owner == member || tied->assetGuid.is_null()) {
+                continue;
+            }
+            const prefab_link link = *tied;
+            const std::optional<core::uuid> owner = target.guid_of(link.owner);
+            if (owner.has_value() && !owner->is_null()) {
+                const core::result<void> given =
+                  target.set_guid(member, free_member_guid(target, *owner, link.assetGuid, 0));
+                CONJURE_UNUSED(given);
+            }
+        }
     }
 
     [[nodiscard]] std::span<const std::byte> bytes_of(const parent &value) noexcept {
@@ -145,7 +175,7 @@ core::result<instantiate_report> scene::create_entities(
     }
     CONJURE_TRY_ASSIGN(
       ecs::entity_archive captured,
-      scene_serializer::capture_subtree(*this, templateEntity, {.keepSerializerReferences = true})
+      scene_serializer::capture_subtree(*this, templateEntity, {.keepSerializerReferences = true}, true)
     );
     const std::shared_ptr<const ecs::entity_archive> archive =
       std::make_shared<const ecs::entity_archive>(std::move(captured));
@@ -165,7 +195,7 @@ core::result<ecs::entity> scene::duplicate_subtree(
     }
     CONJURE_TRY_ASSIGN(
       ecs::entity_archive captured,
-      scene_serializer::capture_subtree(*this, root, {.keepExternalReferences = true})
+      scene_serializer::capture_subtree(*this, root, {.keepExternalReferences = true}, true)
     );
     // A live external parent is normally restored by the link pass. An explicit root placement
     // must drop just that structural link, even when another field points at the very same parent.
@@ -187,6 +217,13 @@ core::result<ecs::entity> scene::duplicate_subtree(
     }
     ecs::entity created = {};
     CONJURE_TRY(instantiate_archive(archive, 1, options, std::span<ecs::entity>(&created, 1)));
+    // Only a part of a copy gets a derived guid, so a subtree without one is not walked again.
+    const bool holdsParts = std::ranges::any_of(archive->entries(), [&](const ecs::archive_entry &entry) {
+        return entry.mask.test(mIds.prefabLink);
+    });
+    if (holdsParts) {
+        derive_part_guids(*this, created);
+    }
     return created;
 }
 

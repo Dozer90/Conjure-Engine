@@ -31,14 +31,24 @@
 
 namespace conjure::scene {
 
+    struct joined_tree;
+
     /// <summary>
     /// The published payload of the conjure.scene.prefab asset type (declared in components.h).
     /// </summary>
     struct prefab_asset {
         std::shared_ptr<const ecs::entity_archive> archive = nullptr;
+        // The same archive with the table that says whose each entry is (prefab_nested.h): a file that holds this
+        // prefab is joined with it. Every entry is an own part for a file from before version 2. nullptr only when
+        // such a file has an entry without a guid, or two with one: no file can hold it then.
+        std::shared_ptr<const joined_tree> tree = nullptr;
         std::string name = {};
         core::uuid rootGuid = {};                          // guid of entry 0 in the file
         std::vector<assets::asset_id> dependencies = {};   // sorted, from the blob header
+        // The prefabs a version 2 file was joined with, by slot and without a share of their trees: a file that
+        // holds this prefab finds the prefabs inside it through these, at any depth, and a module that unloads
+        // still reaches every archive through the slot that owns it.
+        std::vector<assets::asset_ref<prefab_asset>> joinedWith = {};
         assets::asset_id id = {};                          // the asset's own uuid (bound into new instances)
         // A copy can outlive its slot's next publication or be placed in a scene without an asset manager.
         bool componentValuesStripped = false;              // this archive lost values when a module unloaded
@@ -88,8 +98,21 @@ namespace conjure::scene {
         );
 
         /// <summary>
-        /// Marks a subtree as an instance of 'asset': prefab_instance on the root, prefab_link with the
-        /// current guid on every entity (guids are generated where missing).
+        /// The live instance above a linked member (including itself). Only an unset owner falls back to
+        /// the nearest marker. A removed owner or a move out of the instance leaves no effective tie.
+        /// </summary>
+        [[nodiscard]] CONJURE_API ecs::entity link_owner(const scene &source, ecs::entity member) noexcept;
+
+        /// <summary>
+        /// The link Create gives a member. The root keeps a proven tie to a containing instance. Flat
+        /// nested instances and their parts remain unassigned until matched against their own assets.
+        /// </summary>
+        [[nodiscard]] CONJURE_API prefab_link link_for_create(
+          const scene &source, ecs::entity root, ecs::entity member, const core::uuid &id
+        );
+
+        /// <summary>
+        /// Marks a subtree as an instance of 'asset' with links as in link_for_create. Generates missing guids.
         /// </summary>
         [[nodiscard]] CONJURE_API core::result<void> mark_instance(
           scene &target,
@@ -117,6 +140,27 @@ namespace conjure::scene {
           scene &target,
           const prefab_asset &asset,
           u32 count,
+          const instantiate_options &options,
+          std::span<ecs::entity> outRoots
+        );
+
+        /// <summary>
+        /// Places one copy per guid of 'guids' as a file that names the prefab holds it: the copy's root gets that
+        /// guid, and every part below it the guid a scene's text derives for it from there (derived_member_guid), so
+        /// the same guid gives the same copy on every run. A part whose derived guid an entity of the scene carries
+        /// takes the next free one of the same chain. Each part is tied to the copy it belongs to, a copy
+        /// inside the prefab to the copy around it, and an entity that stands for a prefab nobody can read stands
+        /// where the prefab has it: the scene's text reads the copy as one entry. outRoots receives the roots in
+        /// the order of 'guids'. A root's name and transform are the prefab's unless 'options' gives others, and
+        /// options.guids is not asked.
+        /// PREFAB_NOT_LOADED when the prefab has no table of its parts or lost component values, DUPLICATE_GUID
+        /// when a guid of 'guids' is in use, PREFAB_TOO_LARGE when all copies together would run out of entry
+        /// indices, and the errors of instantiate_archive. Nothing is created then.
+        /// </summary>
+        [[nodiscard]] CONJURE_API core::result<void> place_copies(
+          scene &target,
+          const prefab_asset &asset,
+          std::span<const core::uuid> guids,
           const instantiate_options &options,
           std::span<ecs::entity> outRoots
         );

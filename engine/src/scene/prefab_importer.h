@@ -10,7 +10,10 @@
 
 // The .scene.json and .prefab.json importers (docs/design/13_scene.md 4.7): parse, validate the header,
 // read the archive against the registry, collect every non-null asset_ref uuid as a dependency, warn per
-// unresolved component name and re-emit canonical JSON as the cooked payload.
+// unresolved component name and re-emit canonical JSON as the cooked payload. A version 2 file holds prefabs: it
+// is read as text and written again as write_prefab_file writes it, and the prefabs of its instances and of its
+// changes are dependencies beside the assets its own parts and its changes name, so that the loader finds them
+// loaded when it joins the file.
 
 namespace conjure::scene::detail {
 
@@ -19,7 +22,7 @@ namespace conjure::scene::detail {
             const ecs::component_registry *mRegistry = nullptr;
 
         public:
-            static constexpr u32 VERSION = 1;
+            static constexpr u32 VERSION = 2;
 
         public:
             explicit scene_importer(const ecs::component_registry &registry);
@@ -37,7 +40,7 @@ namespace conjure::scene::detail {
             const ecs::component_registry *mRegistry = nullptr;
 
         public:
-            static constexpr u32 VERSION = 1;
+            static constexpr u32 VERSION = 2;
 
         public:
             explicit prefab_importer(const ecs::component_registry &registry);

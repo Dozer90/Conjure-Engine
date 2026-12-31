@@ -152,7 +152,8 @@ ecs::entity_archive conjure::scene::detail::clone_archive(
   const std::function<void(u32, ecs::archive_entry &)> &edit
 ) {
     const ecs::component_registry &registry = source.registry();
-    ecs::entity_archive copy(registry);
+    // A copy of what a file held is still what a file held: an entity number in it is never a live entity.
+    ecs::entity_archive copy(registry, source.source());
     const std::span<const ecs::archive_entry> entries = source.entries();
     for (u32 index = 0; index < entries.size(); ++index) {
         ecs::archive_entry entry = clone_entry(registry, entries[index]);

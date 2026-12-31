@@ -2,8 +2,10 @@
 
 #include "scene/archive_tools.h"
 #include "scene/scene_json.h"
+#include "scene/scene_loader.h"
 
 #include "conjure/scene/log_category.h"
+#include "conjure/scene/prefab_nested.h"
 
 #include "conjure/assets/asset_slot.h"
 #include "conjure/core/assert.h"
@@ -59,6 +61,7 @@ std::optional<u8> layer_table::find(core::string_id value) const noexcept {
 // Constructors and destructors
 
 scene_manager::scene_manager(ecs::world &world, assets::asset_manager &assets) :
+    mSelf(std::make_shared<scene_manager *>(this)),
     mWorld(&world),
     mAssets(&assets),
     mScene(world, &assets),
@@ -78,6 +81,21 @@ scene_manager::scene_manager(ecs::world &world, assets::asset_manager &assets) :
         }
         mSurvivorAssets.erase(target.to_u64());
     });
+    assets.add_component_release_listener(
+      [self = std::weak_ptr<scene_manager *>(mSelf)](std::span<const u16> ids, assets::component_release_reason) {
+          const std::shared_ptr<scene_manager *> manager = self.lock();
+          if (manager == nullptr) {
+              return false;
+          }
+          std::vector<ecs::component_id> components = {};
+          components.reserve(ids.size());
+          for (const u16 id : ids) {
+              components.push_back(ecs::component_id{id});
+          }
+          (*manager)->release_component_values(components);
+          return true;
+      }
+    );
 }
 
 scene_manager::~scene_manager() {
@@ -135,10 +153,54 @@ core::result<scene_id> scene_manager::load(const assets::asset_id &id, load_mode
     return apply_document(*document, mode, assets::asset_load_batch(std::move(handles)), id, std::string());
 }
 
-core::result<scene_id> scene_manager::load_file(core::vfs::file_system &fs, std::string_view path, load_mode mode) {
+core::result<scene_id> scene_manager::load_file(
+  core::vfs::file_system &fs,
+  std::string_view path,
+  load_mode mode,
+  older_scenes older
+) {
     CONJURE_TRY_ASSIGN(const std::string text, fs.read_text_file(path));
-    CONJURE_TRY_ASSIGN(const scene_document document, detail::parse_scene_text(text, mWorld->registry()));
-    return apply_document(document, mode, assets::asset_load_batch(), assets::asset_id(), std::string(path));
+    // A file that holds prefabs is joined with them here, as its asset is when it loads. The prefabs stay loaded
+    // until the scene is in place and holds them itself: replacing the scene before collects what nothing holds.
+    std::vector<assets::asset_handle> prefabs = {};
+    CONJURE_TRY_ASSIGN(
+      detail::opened_scene opened,
+      detail::read_scene_text(text, path, mWorld->registry(), mAssets, &prefabs, older == older_scenes::TIED)
+    );
+    return apply_document(
+      opened.document,
+      mode,
+      assets::asset_load_batch(),
+      assets::asset_id(),
+      std::string(path),
+      std::make_shared<const scene_text>(std::move(opened.kept))
+    );
+}
+
+std::shared_ptr<const scene_text> scene_manager::text_of(scene_id id) const noexcept {
+    const loaded_record *record = find_record(id);
+    return record != nullptr ? record->text : nullptr;
+}
+
+void scene_manager::release_component_values(std::span<const ecs::component_id> components) {
+    for (loaded_record &record : mRecords) {
+        if (record.text == nullptr) {
+            continue;
+        }
+        std::optional<scene_text> bare = without_component_values(*record.text, components, mWorld->registry());
+        if (bare.has_value()) {
+            record.text = std::make_shared<const scene_text>(std::move(*bare));
+        }
+    }
+}
+
+core::result<scene_text> scene_manager::read_text(core::vfs::file_system &fs, std::string_view path) {
+    CONJURE_TRY_ASSIGN(const std::string text, fs.read_text_file(path));
+    CONJURE_TRY_ASSIGN(
+      detail::opened_scene opened,
+      detail::read_scene_text(text, path, mWorld->registry(), mAssets, nullptr)
+    );
+    return std::move(opened.kept);
 }
 
 load_request_id scene_manager::request_load(const assets::asset_id &id, load_mode mode) {
@@ -312,6 +374,7 @@ void scene_manager::retire_record(scene_id id) {
     if (record != nullptr) {
         record->alive = false;
         record->batch = assets::asset_load_batch();
+        record->text = nullptr;
         mLoadOrder.erase(std::remove(mLoadOrder.begin(), mLoadOrder.end(), id.index), mLoadOrder.end());
     }
     const u32 collected = mAssets->collect();
@@ -388,6 +451,7 @@ void scene_manager::retire_scenes() {
         if (record.alive) {
             record.alive = false;
             record.batch = assets::asset_load_batch();
+            record.text = nullptr;
             retired = true;
         }
     }
@@ -467,7 +531,7 @@ scene_records scene_manager::capture_records() const {
         if (!record.alive) {
             continue;
         }
-        captured_scene_record captured = {.info = record.info, .batch = record.batch};
+        captured_scene_record captured = {.info = record.info, .batch = record.batch, .text = record.text};
         captured.info.roots.clear();
         records.scenes.push_back(std::move(captured));
     }
@@ -489,6 +553,7 @@ void scene_manager::restore_records(const scene_records &records) {
     for (loaded_record &record : mRecords) {
         if (record.alive) {
             record.alive = false;
+            record.text = nullptr;
             released.push_back(std::exchange(record.batch, assets::asset_load_batch()));
         }
     }
@@ -512,6 +577,7 @@ void scene_manager::restore_records(const scene_records &records) {
         record.info = captured.info;
         record.info.roots.clear();
         record.batch = captured.batch;
+        record.text = captured.text;
         mLoadOrder.push_back(id.index);
     }
     // No collect(), unlike unload: it would also release what no record holds and the restored scene still names
@@ -602,7 +668,8 @@ core::result<scene_id> scene_manager::apply_document(
   load_mode mode,
   assets::asset_load_batch batch,
   const assets::asset_id &asset,
-  std::string path
+  std::string path,
+  std::shared_ptr<const scene_text> text
 ) {
     if (document.archive == nullptr) {
         return core::error(core::error_code::INVALID_ARGUMENT, "scene document without an archive");
@@ -640,6 +707,7 @@ core::result<scene_id> scene_manager::apply_document(
     record.info.name = document.name;
     record.info.path = std::move(path);
     record.batch = std::move(batch);
+    record.text = std::move(text);
     mLoadOrder.push_back(slot);
     const scene_id id = record.info.id;
 

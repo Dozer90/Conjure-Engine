@@ -968,4 +968,204 @@ TEST_SUITE("assets/asset_manager") {
         CHECK(warnings[1].find("load_batch()") != std::string::npos);
         CHECK(warnings[1].find("AssetRef") == std::string::npos);
     }
+
+    // A wheel (1), a car that depends on it (2), a garage that depends on the car (3), and one beside them (4).
+    TEST_CASE("asset_manager - what depends on a type it holds a copy of loads again when that publishes again") {
+        const auto build = [](pipeline_fixture &fixture) -> memory_asset_source & {
+            auto source = source_with({{test_id(1), "wheel"}, {test_id(4), "alone"}});
+            memory_asset_source &blobs = *source;
+            blobs.add(make_test_blob(test_id(2), "car", {test_id(1)}));
+            blobs.add(make_test_blob(test_id(3), "garage", {test_id(2)}));
+            fixture.manager->swap_source(std::move(source));
+            return blobs;
+        };
+        SUBCASE("at every depth, and nothing beside it") {
+            pipeline_fixture fixture(0, asset_type_flags::DEPENDENTS_HOLD_COPY);
+            asset_manager &manager = *fixture.manager;
+            memory_asset_source &blobs = build(fixture);
+            const asset_handle garage = manager.load(test_id(3));
+            const asset_handle alone = manager.load(test_id(4));
+            manager.flush();
+            const asset_handle wheel = manager.make_handle(test_id(1));
+            const asset_handle car = manager.make_handle(test_id(2));
+            REQUIRE(garage.state() == asset_state::LOADED);
+            const u32 wheelBefore = wheel.version();
+            const u32 carBefore = car.version();
+            const u32 garageBefore = garage.version();
+            const u32 aloneBefore = alone.version();
+
+            blobs.add(make_test_blob(test_id(1), "wide"));
+            manager.reload(test_id(1));
+            manager.flush();
+            CHECK(CONJURE_REQUIRE_NOT_NULL(wheel.get<test_asset>()).content == "wide");
+            CHECK(wheel.version() == wheelBefore + 1);
+            CHECK(car.version() == carBefore + 1);
+            CHECK(garage.version() == garageBefore + 1);
+            CHECK(alone.version() == aloneBefore);
+            CHECK(garage.state() == asset_state::LOADED);
+        }
+        SUBCASE("not for a type without the flag") {
+            pipeline_fixture fixture = {};
+            asset_manager &manager = *fixture.manager;
+            memory_asset_source &blobs = build(fixture);
+            const asset_handle garage = manager.load(test_id(3));
+            manager.flush();
+            const asset_handle car = manager.make_handle(test_id(2));
+            const u32 carBefore = car.version();
+            const u32 garageBefore = garage.version();
+            blobs.add(make_test_blob(test_id(1), "wide"));
+            manager.reload(test_id(1));
+            manager.flush();
+            CHECK(car.version() == carBefore);
+            CHECK(garage.version() == garageBefore);
+        }
+        SUBCASE("when one that had failed loads after all") {
+            pipeline_fixture fixture(0, asset_type_flags::DEPENDENTS_HOLD_COPY);
+            conjure::testing::log_capture logs = {};
+            logs.allow_errors();
+            asset_manager &manager = *fixture.manager;
+            auto source = std::make_unique<memory_asset_source>();
+            memory_asset_source &blobs = *source;
+            blobs.add(make_test_blob(test_id(2), "car", {test_id(1)}));
+            manager.swap_source(std::move(source));
+            const asset_handle car = manager.load(test_id(2));
+            manager.flush();
+            REQUIRE(car.state() == asset_state::LOADED);
+            REQUIRE(manager.state_of(test_id(1)) == asset_state::FAILED);
+            const u32 carBefore = car.version();
+
+            blobs.add(make_test_blob(test_id(1), "wheel"));
+            manager.retry_failed(test_id(1));
+            manager.flush();
+            CHECK(manager.state_of(test_id(1)) == asset_state::LOADED);
+            CHECK(car.version() == carBefore + 1);
+        }
+        SUBCASE("a failed one is tried again") {
+            pipeline_fixture fixture(0, asset_type_flags::DEPENDENTS_HOLD_COPY);
+            conjure::testing::log_capture logs = {};
+            logs.allow_errors();
+            asset_manager &manager = *fixture.manager;
+            memory_asset_source &blobs = build(fixture);
+            const asset_handle wheel = manager.load(test_id(1));
+            manager.flush();
+            controls().failFinalise = true;
+            const asset_handle car = manager.load(test_id(2));
+            manager.flush();
+            REQUIRE(car.state() == asset_state::FAILED);
+            controls().failFinalise = false;
+
+            blobs.add(make_test_blob(test_id(1), "wide"));
+            manager.reload(test_id(1));
+            manager.flush();
+            CHECK(car.state() == asset_state::LOADED);
+        }
+        SUBCASE("two that depend on each other do not wake each other without end") {
+            pipeline_fixture fixture(0, asset_type_flags::DEPENDENTS_HOLD_COPY);
+            conjure::testing::log_capture logs = {};
+            logs.allow_errors();
+            asset_manager &manager = *fixture.manager;
+            auto source = std::make_unique<memory_asset_source>();
+            memory_asset_source &blobs = *source;
+            blobs.add(make_test_blob(test_id(1), "wheel", {test_id(2)}));
+            blobs.add(make_test_blob(test_id(2), "car", {test_id(1)}));
+            manager.swap_source(std::move(source));
+            const asset_handle wheel = manager.load(test_id(1));
+            manager.flush();
+            REQUIRE(wheel.state() == asset_state::FAILED);
+            REQUIRE(manager.state_of(test_id(2)) == asset_state::FAILED);
+
+            manager.retry_failed(test_id(1));
+            const u32 calls = settle(manager);
+            CHECK(calls < 64);
+            CHECK(wheel.state() == asset_state::LOADED);
+            CHECK(manager.state_of(test_id(2)) == asset_state::FAILED);
+            // The one that is left out is named, with the way out of the circle.
+            CHECK(logs.contains(core::log_level::ERR, "CYCLIC_DEPENDENCY"));
+            CHECK(logs.contains(core::log_level::ERR, "put the file back"));
+        }
+        SUBCASE("one that holds it by itself and inside another loads once, after that other") {
+            pipeline_fixture fixture(0, asset_type_flags::DEPENDENTS_HOLD_COPY);
+            asset_manager &manager = *fixture.manager;
+            memory_asset_source &blobs = build(fixture);
+            // A level that holds the wheel and the garage, and is asked for first, so that its slot comes first.
+            blobs.add(make_test_blob(test_id(5), "level", {test_id(1), test_id(3)}));
+            const asset_handle level = manager.load(test_id(5));
+            manager.flush();
+            const asset_handle garage = manager.make_handle(test_id(3));
+            REQUIRE(level.state() == asset_state::LOADED);
+            REQUIRE(garage.state() == asset_state::LOADED);
+            const u32 levelBefore = level.version();
+            const u32 garageBefore = garage.version();
+
+            blobs.add(make_test_blob(test_id(1), "wide"));
+            manager.reload(test_id(1));
+            manager.flush();
+            CHECK(garage.version() == garageBefore + 1);
+            CHECK(level.version() == levelBefore + 1);
+            CHECK(level.state() == asset_state::LOADED);
+        }
+        SUBCASE("a blocking load of one that is loaded waits for what is loading inside it") {
+            pipeline_fixture fixture(0, asset_type_flags::DEPENDENTS_HOLD_COPY);
+            asset_manager &manager = *fixture.manager;
+            memory_asset_source &blobs = build(fixture);
+            const asset_handle garage = manager.load(test_id(3));
+            manager.flush();
+            const asset_handle wheel = manager.make_handle(test_id(1));
+            const asset_handle car = manager.make_handle(test_id(2));
+            const u32 carBefore = car.version();
+            const u32 garageBefore = garage.version();
+
+            // The wheel is asked to load again, and the garage is asked for before any update ran.
+            blobs.add(make_test_blob(test_id(1), "wide"));
+            manager.reload(test_id(1));
+            REQUIRE(garage.state() == asset_state::LOADED);
+            CONJURE_REQUIRE_OK(manager.load_blocking(test_id(3)));
+            CHECK(CONJURE_REQUIRE_NOT_NULL(wheel.get<test_asset>()).content == "wide");
+            CHECK(car.version() == carBefore + 1);
+            CHECK(garage.version() == garageBefore + 1);
+            CHECK(garage.state() == asset_state::LOADED);
+            manager.flush();
+            CHECK(garage.version() == garageBefore + 1);
+        }
+    }
+
+    TEST_CASE("asset_manager - a second change during a reload that then fails still reaches what holds a copy "
+              "[parallel]") {
+        pipeline_fixture fixture(2, asset_type_flags::DEPENDENTS_HOLD_COPY);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        asset_manager &manager = *fixture.manager;
+        auto source = source_with({{test_id(1), "wheel"}, {test_id(5), std::string(UNHOLDABLE_CONTENT)}});
+        memory_asset_source &blobs = *source;
+        blobs.add(make_test_blob(test_id(2), "car", {test_id(1)}));
+        blobs.add(make_test_blob(test_id(3), "garage", {test_id(2)}));
+        manager.swap_source(std::move(source));
+        const asset_handle garage = manager.load(test_id(3));
+        manager.flush();
+        const asset_handle car = manager.make_handle(test_id(2));
+        REQUIRE(garage.state() == asset_state::LOADED);
+        const u32 carBefore = car.version();
+        const u32 garageBefore = garage.version();
+
+        // The car's reload has read its second version and parks in load_cpu.
+        blobs.add(make_test_blob(test_id(2), "second", {test_id(1)}));
+        const u32 loadsBefore = controls().loadCpuCalls.load();
+        controls().blockLoadCpu = true;
+        manager.reload(test_id(2));
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls(
+          [&] { return controls().loadCpuCalls.load() > loadsBefore; }, MAX_POLLS
+        ));
+        // A third version arrives meanwhile, and it cannot be put together.
+        blobs.add(make_test_blob(test_id(2), "third", {test_id(5)}));
+        manager.reload(test_id(2));
+        controls().blockLoadCpu = false;
+        manager.flush();
+        REQUIRE(car.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(car.get<test_asset>()).content == "second");
+        CHECK(car.version() == carBefore + 1);
+        // The garage holds a copy of the car: it has taken the second version, which is the one in use.
+        CHECK(garage.version() == garageBefore + 1);
+        CHECK(garage.state() == asset_state::LOADED);
+    }
 }

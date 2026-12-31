@@ -151,8 +151,10 @@ namespace {
         polling_file_watcher watcher;
         hot_reload_controller controller;
 
-        in_flight_fixture() :
-            pipeline(1, asset_type_flags::NONE),
+        in_flight_fixture() : in_flight_fixture(asset_type_flags::NONE) {}
+
+        explicit in_flight_fixture(asset_type_flags flags) :
+            pipeline(1, flags),
             watcher(*pipeline.fileSystem, pipeline.jobs, 0.0),
             controller(*pipeline.database, *pipeline.manager, watcher, pipeline.jobs) {
             watcher.add_root("assets");
@@ -1136,6 +1138,191 @@ TEST_SUITE("assets/hot_reload") {
         REQUIRE(reloaded.size() == 3);
         CHECK(reloaded == std::vector<asset_id>{a, b, c});
         CHECK(pipeline.manager->bind<test_asset>(a).get()->content == "a2");
+    }
+
+    // Two cases for a type whose dependents hold a copy of it (DEPENDENTS_HOLD_COPY): a car holds a wheel, and a
+    // garage holds the car. The controller reloads only the wheel; the two around it follow when it publishes.
+    TEST_CASE("hot_reload - a wheel reloaded after a change during its load takes the car and the garage along "
+              "[parallel]") {
+        pipeline_fixture pipeline(4, asset_type_flags::DEPENDENTS_HOLD_COPY);
+        polling_file_watcher watcher(*pipeline.fileSystem, pipeline.jobs, 0.0);
+        hot_reload_controller controller(*pipeline.database, *pipeline.manager, watcher, pipeline.jobs);
+        asset_manager &manager = *pipeline.manager;
+        pipeline.write_source("wheel.ta", "v1");
+        pipeline.write_source("car.ta", "dep-path wheel.ta\ncar");
+        pipeline.write_source("garage.ta", "dep-path car.ta\ngarage");
+        pipeline.scan_and_import();
+        const asset_id wheel = pipeline.id_of("wheel.ta");
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        const asset_handle garageHandle = manager.load(pipeline.id_of("garage.ta"));
+        manager.flush();
+        const asset_handle carHandle = manager.make_handle(pipeline.id_of("car.ta"));
+        const asset_handle wheelHandle = manager.make_handle(wheel);
+        REQUIRE(garageHandle.state() == asset_state::LOADED);
+        REQUIRE(carHandle.state() == asset_state::LOADED);
+        REQUIRE(wheelHandle.state() == asset_state::LOADED);
+
+        // The wheel's reload reads the v1 blob and parks in load_cpu; the source then changes.
+        const u32 loadsBefore = controls().loadCpuCalls.load();
+        controls().blockLoadCpu = true;
+        manager.reload(wheel);
+        manager.update();
+        while (controls().loadCpuCalls.load() == loadsBefore) {
+            std::this_thread::yield();
+        }
+        pipeline.write_source("wheel.ta", "v2");
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        controller.update();
+        REQUIRE(controller.last_report().deferred == std::vector<asset_id>{wheel});
+
+        controls().blockLoadCpu = false;
+        manager.flush();
+        REQUIRE(wheelHandle.state() == asset_state::LOADED);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(wheelHandle.get<test_asset>()).content == "v1");
+        REQUIRE(carHandle.state() == asset_state::LOADED);
+        REQUIRE(garageHandle.state() == asset_state::LOADED);
+        const u32 carBefore = carHandle.version();
+        const u32 garageBefore = garageHandle.version();
+
+        // The deferred reload brings the wheel's second version, and the two that hold a copy of the first follow.
+        controller.update();
+        CHECK(controller.last_report().reloaded == std::vector<asset_id>{wheel});
+        manager.flush();
+        CHECK(CONJURE_REQUIRE_NOT_NULL(wheelHandle.get<test_asset>()).content == "v2");
+        CHECK(carHandle.version() == carBefore + 1);
+        CHECK(garageHandle.version() == garageBefore + 1);
+        CHECK(garageHandle.state() == asset_state::LOADED);
+    }
+
+    TEST_CASE("hot_reload - a wheel retried after its load missed the returning source takes the car and the garage "
+              "along [parallel]") {
+        in_flight_fixture fixture(asset_type_flags::DEPENDENTS_HOLD_COPY);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline_fixture &pipeline = fixture.pipeline;
+        asset_manager &manager = *pipeline.manager;
+        pipeline.write_source("wheel.ta", "wheel");
+        pipeline.write_source("car.ta", "dep-path wheel.ta\ncar");
+        pipeline.write_source("garage.ta", "dep-path car.ta\ngarage");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id wheel = pipeline.id_of("wheel.ta");
+
+        // The wheel's source goes away, a load of the wheel reads the record without it, and the source returns
+        // before that load's result arrives.
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/wheel.ta"));
+        fixture.frame();
+        REQUIRE(pipeline.database->status_of(wheel) == std::optional(asset_record_status::MISSING_SOURCE));
+        REQUIRE(fixture.hold_worker());
+        const asset_handle wheelHandle = manager.load(wheel);
+        manager.update();
+        fixture.release_worker();
+        REQUIRE(wheelHandle.state() == asset_state::LOADING);
+        pipeline.write_source("wheel.ta", "wheel");
+        fixture.frame();
+
+        // The garage and the car load around the wheel that failed.
+        const asset_handle garageHandle = manager.load(pipeline.id_of("garage.ta"));
+        manager.flush();
+        const asset_handle carHandle = manager.make_handle(pipeline.id_of("car.ta"));
+        REQUIRE(wheelHandle.state() == asset_state::FAILED);
+        REQUIRE(is_terminal(carHandle.state()));
+        REQUIRE(is_terminal(garageHandle.state()));
+        const u32 carBefore = carHandle.version();
+        const u32 garageBefore = garageHandle.version();
+
+        // The controller tries the wheel once more, and the two around it load again with it.
+        fixture.frame();
+        CHECK(fixture.controller.last_report().reloaded == std::vector<asset_id>{wheel});
+        manager.flush();
+        CHECK(wheelHandle.state() == asset_state::LOADED);
+        CHECK(carHandle.state() == asset_state::LOADED);
+        CHECK(garageHandle.state() == asset_state::LOADED);
+        CHECK(carHandle.version() > carBefore);
+        CHECK(garageHandle.version() > garageBefore);
+    }
+
+    // A car whose new version failed on a prefab its new text names keeps its last version, and with it the list of
+    // what that version holds. So nothing leads from the repaired prefab back to the car but the database.
+    TEST_CASE("hot_reload - a car whose reload failed on what it newly holds follows when that is repaired "
+              "[parallel]") {
+        in_flight_fixture fixture(asset_type_flags::DEPENDENTS_HOLD_COPY);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline_fixture &pipeline = fixture.pipeline;
+        asset_manager &manager = *pipeline.manager;
+        pipeline.write_source("wheel.ta", "wheel");
+        pipeline.write_source("car.ta", "dep-path wheel.ta\ncar");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id car = pipeline.id_of("car.ta");
+        const asset_handle carHandle = manager.load(car);
+        manager.flush();
+        REQUIRE(carHandle.state() == asset_state::LOADED);
+        const auto content = [&] {
+            return CONJURE_REQUIRE_NOT_NULL(carHandle.get<test_asset>()).content;
+        };
+
+        SUBCASE("the two made a circle") {
+            pipeline.write_source("trailer.ta", "dep-path car.ta\ntrailer");
+            pipeline.write_source("car.ta", "dep-path trailer.ta\nlong car");
+            fixture.frame();
+            manager.flush();
+            REQUIRE(carHandle.state() == asset_state::LOADED);
+            REQUIRE(content() == "car");
+            REQUIRE(manager.last_error(car) != nullptr);
+
+            // The trailer no longer holds the car. Only the trailer's file changed, and its content with it: a
+            // file that imports to the same bytes as before is no change, and nothing is asked again for it.
+            pipeline.write_source("trailer.ta", "short trailer");
+            fixture.frame();
+            manager.flush();
+            CHECK(carHandle.state() == asset_state::LOADED);
+            CHECK(content() == "long car");
+            CHECK(manager.last_error(car) == nullptr);
+        }
+        SUBCASE("what it newly holds could not be held") {
+            pipeline.write_source("trailer.ta", std::string(UNHOLDABLE_CONTENT));
+            pipeline.write_source("car.ta", "dep-path trailer.ta\nlong car");
+            fixture.frame();
+            manager.flush();
+            REQUIRE(carHandle.state() == asset_state::LOADED);
+            REQUIRE(content() == "car");
+            REQUIRE(manager.last_error(car) != nullptr);
+
+            pipeline.write_source("trailer.ta", "trailer");
+            fixture.frame();
+            manager.flush();
+            CHECK(carHandle.state() == asset_state::LOADED);
+            CHECK(content() == "long car");
+            CHECK(manager.last_error(car) == nullptr);
+        }
+    }
+
+    TEST_CASE("hot_reload - a car whose first load failed on what it holds is tried again when that is repaired "
+              "[parallel]") {
+        in_flight_fixture fixture(asset_type_flags::DEPENDENTS_HOLD_COPY);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline_fixture &pipeline = fixture.pipeline;
+        asset_manager &manager = *pipeline.manager;
+        pipeline.write_source("trailer.ta", std::string(UNHOLDABLE_CONTENT));
+        pipeline.write_source("car.ta", "dep-path trailer.ta\ncar");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id car = pipeline.id_of("car.ta");
+        const asset_handle carHandle = manager.load(car);
+        manager.flush();
+        REQUIRE(carHandle.state() == asset_state::FAILED);
+        // Nothing holds the trailer once the car has failed, so its repair publishes nothing.
+        static_cast<void>(manager.collect());
+
+        pipeline.write_source("trailer.ta", "trailer");
+        fixture.frame();
+        manager.flush();
+        CHECK(carHandle.state() == asset_state::LOADED);
     }
 
     TEST_CASE("hot_reload - a CACHE_MISS failure self-heals on the next update") {

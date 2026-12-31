@@ -25,6 +25,10 @@ TEST_SUITE("scene/scene_error") {
         CHECK(scene::scene_error_name(scene_error::BUILDER_INVALID) == "BUILDER_INVALID");
     }
 
+    TEST_CASE("scene_error - an oversized joined prefab has its own diagnostic") {
+        CHECK(scene::scene_error_name(scene_error::PREFAB_TOO_LARGE) == "PREFAB_TOO_LARGE");
+    }
+
     TEST_CASE("scene_error - category name is scene") {
         const core::error failure = core::make_error(scene_error::DUPLICATE_GUID);
         CHECK(failure.category_name() == "scene");

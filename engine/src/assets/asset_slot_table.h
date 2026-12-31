@@ -49,6 +49,8 @@ namespace conjure::assets::detail {
         bool inFailedList = false;                                   // listed in the manager's failed slots
         bool pinned = false;
         bool isReload = false;
+        bool wasTerminal = false;                                    // was LOADED or FAILED once: a dependent may
+                                                                     // have been finalised against it
         bool dependencyFailureWarned = false;
         bool notFoundLogged = false;
     };

@@ -166,6 +166,8 @@ TEST_SUITE("scene/register") {
         REQUIRE(prefabType != nullptr);
         CHECK(prefabType->id == assets::asset_type_traits<scene::prefab_asset>::id());
         CHECK(prefabType->loader->type() == prefabType->id);
+        // A file that holds a prefab is joined with it, so it loads again when the prefab does.
+        CHECK(prefabType->flags == assets::asset_type_flags::DEPENDENTS_HOLD_COPY);
         CHECK(importers.importers().size() == 2);
         CHECK(importers.find(scene::SCENE_IMPORTER_ID) != nullptr);
         CHECK(importers.find(scene::PREFAB_IMPORTER_ID) != nullptr);

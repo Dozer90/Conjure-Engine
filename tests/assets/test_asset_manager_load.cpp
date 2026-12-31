@@ -2188,6 +2188,36 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(fixture.manager().stats().pending == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
+    TEST_CASE("asset_manager - a component release listener hears each release until it answers false (#395)") {
+        load_fixture fixture = {};
+        std::unique_ptr<asset_manager> manager = make_holding_manager(fixture);
+        u32 calls = 0;
+        bool listens = true;
+        std::vector<u16> heard = {};
+        component_release_reason why = component_release_reason::MODULE_CHANGE;
+        manager->add_component_release_listener([&](std::span<const u16> ids, component_release_reason reason) {
+            ++calls;
+            heard.assign(ids.begin(), ids.end());
+            why = reason;
+            return listens;
+        });
+
+        const std::array<u16, 2> closing = {HELD_COMPONENT, static_cast<u16>(HELD_COMPONENT + 1)};
+        (void) manager->release_component_values(closing, component_release_reason::SHUTDOWN);
+        CHECK(calls == 1);
+        CHECK(heard == std::vector<u16>(closing.begin(), closing.end()));
+        CHECK(why == component_release_reason::SHUTDOWN);
+        // No component, no release.
+        (void) manager->release_component_values({}, component_release_reason::SHUTDOWN);
+        CHECK(calls == 1);
+        // It hears the next one, answers that it is done, and is not asked again.
+        listens = false;
+        (void) manager->release_component_values(closing, component_release_reason::SHUTDOWN);
+        CHECK(calls == 2);
+        (void) manager->release_component_values(closing, component_release_reason::SHUTDOWN);
+        CHECK(calls == 2);
+    }
+
     TEST_CASE("asset_manager - release_component_values restarts a first load waiting for finalise and reloads a "
               "loaded asset (before-U0 W1 S3)") {
         component_release_reason reason = component_release_reason::MODULE_CHANGE;

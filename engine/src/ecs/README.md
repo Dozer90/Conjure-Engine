@@ -272,6 +272,10 @@ reused, so a stale id can never alias another type and every world on the same r
   column, so it is required with `with<Tag>()`.
 - **Archive repair.** Before sharing an archive, its sole owner can use `mutable_component_bytes` to repair
   plain data in place. The function refuses non-trivial payloads so their copy and destruction hooks stay in control.
+- **In-memory entity links.** An optional `archiveEntityOffset` on typed registration adds one aligned,
+  unreflected entity field to the offsets remapped by capture, spawn, and Play snapshots. For example, a copied
+  prefab part can point to the copied instance. File writers, readers, and Inspector fields never see this
+  offset. Registration refuses an out-of-bounds offset or an overlap with any reflected field.
 - **Archives.** `entity_archive::capture` copies every non-`TRANSIENT` component with `ops.copy` (or
   memcpy) and rewrites entity fields: inside the set they become `entity::archive_local(index)`, outside
   `NULL_ENTITY` unless `keepExternalReferences`. A reflection-less type with a `serializer.remapEntities`

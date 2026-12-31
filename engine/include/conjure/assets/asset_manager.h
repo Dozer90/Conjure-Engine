@@ -107,6 +107,11 @@ namespace conjure::assets {
     };
 
     /// <summary>
+    /// A callback of asset_manager::add_component_release_listener.
+    /// </summary>
+    using component_release_listener = std::function<bool(std::span<const u16>, component_release_reason)>;
+
+    /// <summary>
     /// Token returned by subscribe(); 0 is invalid.
     /// </summary>
     struct asset_subscription {
@@ -415,6 +420,16 @@ namespace conjure::assets {
             /// it lands.
             /// </summary>
             u32 release_component_values(std::span<const u16> componentIds, component_release_reason reason);
+
+            /// <summary>
+            /// Main thread. Registers a callback that release_component_values runs after the loaders, with the
+            /// same ids and reason and with the binary still mapped: for a holder outside the manager that shares
+            /// decoded component values with a payload and has to let go of them too (an open scene keeps the
+            /// prefab versions its copies were joined with). The callback answers whether it still listens: one
+            /// that answers false is dropped, so a holder that may end before the manager needs no call to take
+            /// its callback back. It must not call into the manager.
+            /// </summary>
+            void add_component_release_listener(component_release_listener listener);
 
             /*---------------------------------------------------------------*/
             // Fallbacks and queries

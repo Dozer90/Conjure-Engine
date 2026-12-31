@@ -13,6 +13,7 @@ set(CONJURE_SCENE_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/hierarchy.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/log_category.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/prefab.h
+    ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/prefab_nested.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/register.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/scene.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/scene_error.h
@@ -34,8 +35,19 @@ conjure_add_module(scene
         hierarchy.cpp
         log_category.cpp
         prefab.cpp
+        prefab_capture.cpp
+        prefab_capture.h
+        prefab_file.cpp
+        prefab_file.h
         prefab_importer.cpp
         prefab_importer.h
+        prefab_join.cpp
+        prefab_join.h
+        prefab_scene_text.cpp
+        prefab_ties.cpp
+        prefab_ties.h
+        prefab_values.cpp
+        prefab_values.h
         register.cpp
         scene.cpp
         scene_error.cpp

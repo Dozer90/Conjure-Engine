@@ -15,6 +15,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/string_id.h"
 
+#include <cstddef>
 #include <cstring>
 #include <memory>
 #include <utility>
@@ -82,7 +83,9 @@ core::result<void> register_components(ecs::component_registry &registry) {
     CONJURE_TRY(registry.register_component<inactive>(HIDDEN));
     CONJURE_TRY(registry.register_component<local_bounds>(TRANSIENT));
     CONJURE_TRY(registry.register_component<prefab_instance>());
-    CONJURE_TRY(registry.register_component<prefab_link>());
+    CONJURE_TRY(registry.register_component<prefab_link>(
+      component_flags::NONE, "Plugin", {}, offsetof(prefab_link, owner)
+    ));
 
     const bool layoutOk = verify_asset_ref_layout();
     CONJURE_VERIFY(layoutOk, "asset_ref<T> does not match the raw view the scene bind pass writes through");
@@ -100,9 +103,12 @@ core::result<void> register_asset_types(
     CONJURE_TRY(types.register_type(
       assets::make_asset_type_desc<scene_asset>(std::make_unique<detail::scene_asset_loader>(registry), 1)
     ));
-    CONJURE_TRY(types.register_type(
-      assets::make_asset_type_desc<prefab_asset>(std::make_unique<detail::prefab_asset_loader>(registry), 1)
-    ));
+    // A file that holds a prefab is joined with it when it loads, so it loads again when the prefab does.
+    CONJURE_TRY(types.register_type(assets::make_asset_type_desc<prefab_asset>(
+      std::make_unique<detail::prefab_asset_loader>(registry),
+      1,
+      assets::asset_type_flags::DEPENDENTS_HOLD_COPY
+    )));
     CONJURE_TRY(importers.register_importer(std::make_unique<detail::scene_importer>(registry)));
     CONJURE_TRY(importers.register_importer(std::make_unique<detail::prefab_importer>(registry)));
     return core::result<void>::success();

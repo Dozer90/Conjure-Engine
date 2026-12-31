@@ -1,12 +1,15 @@
 #include "conjure/scene/prefab.h"
 
 #include "scene/archive_tools.h"
+#include "scene/prefab_join.h"
 
 #include "conjure/scene/log_category.h"
+#include "conjure/scene/prefab_nested.h"
 
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/delegate.h"
+#include "conjure/core/json/document.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
 #include "conjure/ecs/command_buffer.h"
@@ -15,16 +18,34 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
+#include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace conjure::scene {
 
 using name_component = ::conjure::scene::name;
 
 namespace {
+
+    // A flat v1 subtree does not tell us which file owns a nested instance or its parts.
+    [[nodiscard]] ecs::entity flat_owner(const scene &source, ecs::entity root, ecs::entity member) {
+        for (u32 step = 0; step < MAX_HIERARCHY_DEPTH && !member.is_null(); ++step) {
+            if (member == root) {
+                return root;
+            }
+            if (source.world().has_raw(member, source.ids().prefabInstance)) {
+                break;
+            }
+            member = source.tree().parent_of(member);
+        }
+        return ecs::NULL_ENTITY;
+    }
 
     [[nodiscard]] core::error not_instance(ecs::entity root) {
         return core::make_error(scene_error::NOT_A_PREFAB_INSTANCE, "entity {} carries no prefab_instance", root);
@@ -152,6 +173,40 @@ core::result<prefab_document> build_document(const scene &source, ecs::entity ro
     return document;
 }
 
+ecs::entity link_owner(const scene &source, ecs::entity member) noexcept {
+    const auto *link = source.world().get<prefab_link>(member);
+    if (link == nullptr) {
+        return ecs::NULL_ENTITY;
+    }
+    const auto owner = link->owner;
+    if (owner.is_null()) {
+        return instance_root_of(source, member);
+    }
+    if (!source.contains(owner) || !source.world().has_raw(owner, source.ids().prefabInstance)) {
+        return ecs::NULL_ENTITY;
+    }
+    return owner == member || source.tree().is_ancestor_of(owner, member) ? owner : ecs::NULL_ENTITY;
+}
+
+prefab_link link_for_create(const scene &source, ecs::entity root, ecs::entity member, const core::uuid &id) {
+    if (member != root) {
+        return {id, flat_owner(source, root, member)};
+    }
+    const auto owner = link_owner(source, root);
+    if (!owner.is_null() && owner != root) {
+        const auto *asset = source.world().get<prefab_instance>(owner)->prefab.get();
+        const auto *link = source.world().get<prefab_link>(root);
+        if (asset != nullptr && asset->archive != nullptr && !link->assetGuid.is_null()) {
+            for (u32 entry = 1; entry < asset->archive->entity_count(); ++entry) {
+                if (detail::entry_guid(*asset->archive, entry, source.ids()) == link->assetGuid) {
+                    return {link->assetGuid, owner};
+                }
+            }
+        }
+    }
+    return {id, root};
+}
+
 core::result<void> mark_instance(scene &target, ecs::entity root, assets::asset_ref<prefab_asset> asset) {
     if (!target.contains(root)) {
         return core::make_error(scene_error::INVALID_ENTITY, "mark_instance: entity {} is not alive", root);
@@ -162,11 +217,11 @@ core::result<void> mark_instance(scene &target, ecs::entity root, assets::asset_
     ecs::command_buffer commands(world);
     for (const ecs::entity entity : entities) {
         CONJURE_TRY_ASSIGN(const core::uuid id, target.ensure_guid(entity));
-        prefab_link *link = world.get<prefab_link>(entity);
-        if (link != nullptr) {
-            link->assetGuid = id;
+        const auto next = link_for_create(target, root, entity, id);
+        if (auto *link = world.get<prefab_link>(entity)) {
+            *link = next;
         } else {
-            commands.add<prefab_link>(entity, prefab_link{id});
+            commands.add<prefab_link>(entity, next);
         }
     }
     prefab_instance *instance = world.get<prefab_instance>(root);
@@ -218,16 +273,23 @@ core::result<void> instantiate_many(
     const u32 entryCount = asset.archive->entity_count();
     ecs::command_buffer commands(world);
     for (u32 copy = 0; copy < count; ++copy) {
+        const ecs::entity root = report.entities[static_cast<usize>(copy) * entryCount];
         for (u32 entry = 0; entry < entryCount; ++entry) {
             const ecs::entity entity = report.entities[static_cast<usize>(copy) * entryCount + entry];
-            if (entry == 0 || !world.has_raw(entity, ids.prefabLink)) {
+            // Every link names the copy it belongs to, as far as a flat file tells. The root's link is written
+            // anew with it, and a link below the root keeps the entry it names.
+            const auto owner = flat_owner(target, root, entity);
+            auto *link = world.get<prefab_link>(entity);
+            if (link != nullptr) {
+                link->owner = owner;
+            }
+            if (entry == 0 || link == nullptr) {
                 const std::optional<core::uuid> entryId = detail::entry_guid(*asset.archive, entry, ids);
                 if (entryId.has_value()) {
-                    commands.add<prefab_link>(entity, prefab_link{*entryId});
+                    commands.add<prefab_link>(entity, prefab_link{*entryId, owner});
                 }
             }
         }
-        const ecs::entity root = report.entities[static_cast<usize>(copy) * entryCount];
         assets::asset_ref<prefab_asset> reference(asset.id);
         if (target.assets() != nullptr && !asset.id.is_null()) {
             reference = target.assets()->bind<prefab_asset>(asset.id);
@@ -236,6 +298,151 @@ core::result<void> instantiate_many(
     }
     const ecs::flush_report flushed = world.flush(commands);
     CONJURE_UNUSED(flushed);
+    report_prefab(target, asset.id);
+    return core::result<void>::success();
+}
+
+core::result<void> place_copies(
+  scene &target,
+  const prefab_asset &asset,
+  std::span<const core::uuid> guids,
+  const instantiate_options &options,
+  std::span<ecs::entity> outRoots
+) {
+    if (asset.tree == nullptr || asset.tree->archive == nullptr || asset.tree->table.empty()) {
+        return core::make_error(scene_error::PREFAB_NOT_LOADED, "the prefab asset {} has no table of its parts",
+          asset.id);
+    }
+    if (asset.componentValuesStripped) {
+        return incomplete_prefab(asset.id);
+    }
+    if (outRoots.size() < guids.size()) {
+        return core::error(core::error_code::INVALID_ARGUMENT, "place_copies needs one root slot per copy");
+    }
+    if (guids.empty()) {
+        return core::result<void>::success();
+    }
+    const ecs::component_registry &registry = target.world().registry();
+    const scene_component_ids &ids = target.ids();
+
+    // The join reserves a top node, and NO_ENTRY cannot name a node. The world also needs a free
+    // index for each entry. Check by division before allocating or multiplying the two file counts.
+    const usize available = NO_ENTRY - std::max(1u, target.world().entity_count());
+    if (guids.size() > available / asset.tree->table.size()) {
+        return core::make_error(
+          scene_error::PREFAB_TOO_LARGE,
+          "Cannot place {} copies of a prefab with {} parts each. The scene cannot hold that many parts.",
+          guids.size(),
+          asset.tree->table.size()
+        );
+    }
+    // A text that holds nothing but the copies, joined as a scene's file is. A copy's root has the name and the
+    // transform its entry gives it, so the entries say what the prefab's root has.
+    const ecs::entity_archive &parts = *asset.tree->archive;
+    const std::optional<name_component> rootName = detail::read_component<name_component>(parts, 0, ids.name);
+    core::json::document rootTransform = core::json::document::object();
+    const std::optional<local_transform> pose =
+      detail::read_component<local_transform>(parts, 0, ids.localTransform);
+    if (pose.has_value()) {
+        const std::optional<std::string> written = component_text(registry.info(ids.localTransform), &*pose);
+        if (!written.has_value()) {
+            return core::make_error(
+              scene_error::BAD_FORMAT, "the transform of the root of prefab {} cannot be written", asset.id
+            );
+        }
+        CONJURE_TRY_ASSIGN(rootTransform, core::json::document::parse(*written));
+    }
+    prefab_file text = {};
+    text.kind = prefab_file_kind::SCENE;
+    text.name = asset.name;
+    std::unordered_map<core::uuid, usize> slots = {};
+    slots.reserve(guids.size());
+    text.instances.reserve(guids.size());
+    for (usize index = 0; index < guids.size(); ++index) {
+        if (!slots.emplace(guids[index], index).second) {
+            return core::make_error(
+              scene_error::DUPLICATE_GUID, "'{}': the guid {} is there twice among its parts and instances",
+              asset.name, guids[index]
+            );
+        }
+        file_instance copy = {};
+        copy.guid = guids[index];
+        copy.prefab = asset.id;
+        copy.name = rootName.has_value() ? rootName->value.to_string() : std::string{};
+        copy.transform = core::json::document::from_value(rootTransform.root());
+        copy.place.order = static_cast<u32>(index + 1) * 1024;
+        text.instances.push_back(std::move(copy));
+    }
+    // The prefab is the one that was handed in, also when its slot publishes another meanwhile.
+    struct placed {
+        const prefab_asset *asset = nullptr;
+        prefab_lookup published = {};
+
+        [[nodiscard]] static std::shared_ptr<const joined_tree> find(void *user, const assets::asset_id &prefab) {
+            const placed &self = *static_cast<const placed *>(user);
+            if (prefab == self.asset->id) {
+                return self.asset->tree;
+            }
+            return self.published.find != nullptr ? self.published.find(self.published.user, prefab) : nullptr;
+        }
+    };
+    placed source = {.asset = &asset, .published = published_prefabs(target.assets())};
+    const prefab_lookup lookup = {.find = &placed::find, .user = &source};
+    CONJURE_TRY_ASSIGN(join_result joined, join(text, lookup, registry));
+    // The join gives each part the guid its path derives. One that an entity of the scene carries already (a part
+    // that was dragged out of an earlier copy with the same guid keeps its own) takes the next free one of the same
+    // chain, and the text lists it, as a scene's file does.
+    std::unordered_set<core::uuid> taken = {};
+    for (usize entry = 0; entry < joined.tree.table.size(); ++entry) {
+        const std::optional<core::uuid> given =
+          detail::entry_guid(*joined.tree.archive, static_cast<u32>(entry), ids);
+        if (given.has_value()) {
+            taken.insert(*given);
+        }
+    }
+    const u64 tries = u64{target.world().entity_count()} + joined.tree.table.size() + 1;
+    for (usize entry = 0; entry < joined.tree.table.size(); ++entry) {
+        const prefab_path &path = joined.tree.table[entry].path;
+        const std::optional<core::uuid> given =
+          detail::entry_guid(*joined.tree.archive, static_cast<u32>(entry), ids);
+        if (path.size() < 2 || !given.has_value() || target.find_guid(*given).is_null()) {
+            continue;
+        }
+        core::uuid candidate = *given;
+        for (u64 attempt = 0; attempt < tries; ++attempt) {
+            candidate = instance_member_guid(candidate, path.ids.back(), 0);
+            if (target.find_guid(candidate).is_null() && !taken.contains(candidate)) {
+                break;
+            }
+        }
+        taken.insert(candidate);
+        text.guids.push_back(listed_guid{.part = path, .guid = candidate});
+    }
+    if (!text.guids.empty()) {
+        CONJURE_TRY_ASSIGN(joined, join(text, lookup, registry));
+    }
+    const std::shared_ptr<const ecs::entity_archive> tied =
+      std::make_shared<const ecs::entity_archive>(detail::tied_archive(joined.tree, registry));
+
+    instantiate_options fixed = options;
+    fixed.guids = guid_policy::KEEP;
+    ecs::entity first = ecs::NULL_ENTITY;
+    CONJURE_TRY_ASSIGN(
+      const instantiate_report report,
+      target.instantiate_archive(tied, 1, fixed, std::span<ecs::entity>(&first, 1))
+    );
+    // The markers are in the archive, and the scene binds them to their assets as it does for a file it opens.
+    const usize entries = std::min(joined.tree.table.size(), report.entities.size());
+    for (usize entry = 0; entry < entries; ++entry) {
+        const prefab_path &path = joined.tree.table[entry].path;
+        if (path.size() != 1) {
+            continue;
+        }
+        const auto found = slots.find(path.ids.front());
+        if (found != slots.end()) {
+            outRoots[found->second] = report.entities[entry];
+        }
+    }
     report_prefab(target, asset.id);
     return core::result<void>::success();
 }
@@ -252,7 +459,6 @@ core::result<void> adopt_deferred(scene &target, ecs::entity root) {
         return core::make_error(scene_error::INVALID_ENTITY, "adopt_deferred: the copy rooted at {} was not created",
           root);
     }
-    const scene_component_ids &ids = target.ids();
     // The copy is released first: the announcement keeps the guid observer away from its entities, and set_guid
     // below indexes the fresh guids itself. The span lives in the announcement, so copy it out first.
     const std::vector<ecs::entity> entities(announced.begin(), announced.end());
@@ -263,13 +469,18 @@ core::result<void> adopt_deferred(scene &target, ecs::entity root) {
         if (!world.is_alive(entity)) {
             continue;
         }
-        const guid *identity = world.get<guid>(entity);
+        const auto owner = flat_owner(target, root, entity);
+        auto *link = world.get<prefab_link>(entity);
+        if (link != nullptr) {
+            link->owner = owner;
+        }
+        const guid *identity = world.get<const guid>(entity);
         if (identity == nullptr) {
             continue;
         }
         const core::uuid entryGuid = identity->value;
-        if (!entryGuid.is_null() && (entity == root || !world.has_raw(entity, ids.prefabLink))) {
-            commands.add<prefab_link>(entity, prefab_link{entryGuid});
+        if (!entryGuid.is_null() && (entity == root || link == nullptr)) {
+            commands.add<prefab_link>(entity, prefab_link{entryGuid, owner});
         }
         // A fresh guid for every entity, a null one included (REGENERATE_ALL, as instantiate does).
         outcome = target.set_guid(entity, core::uuid::generate());
@@ -333,7 +544,7 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
         }
     }
     const u32 instanceCount = instanceArchive.entity_count();
-    std::vector<u32> matched(instanceCount, detail::NO_ENTRY);
+    std::vector<u32> matched(instanceCount, NO_ENTRY);
     std::vector<core::uuid> linkGuids(instanceCount);
     std::vector<bool> assetSeen(assetArchive.entity_count(), false);
     ecs::entity_remap remap(
@@ -345,7 +556,8 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
     for (u32 entry = 0; entry < instanceCount; ++entry) {
         const std::optional<prefab_link> link =
           detail::read_component<prefab_link>(instanceArchive, entry, ids.prefabLink);
-        if (!link.has_value() || link->assetGuid.is_null()) {
+        if (!link.has_value() || link->assetGuid.is_null() ||
+          link_owner(source, instanceEntities[entry]).is_null()) {
             continue;
         }
         linkGuids[entry] = link->assetGuid;
@@ -368,7 +580,7 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
     );
     prefab_diff result = {};
     for (u32 entry = 0; entry < instanceCount; ++entry) {
-        if (matched[entry] == detail::NO_ENTRY) {
+        if (matched[entry] == NO_ENTRY) {
             entity_diff added = {};
             added.assetGuid = linkGuids[entry];
             added.instanceEntity = instanceEntities[entry];
@@ -457,7 +669,7 @@ core::result<prefab_diff> diff(const scene &source, ecs::entity root) {
 
 core::result<void> revert(scene &target, ecs::entity root) {
     ecs::world &world = target.world();
-    const prefab_instance *instance = world.get<prefab_instance>(root);
+    const prefab_instance *instance = world.get<const prefab_instance>(root);
     if (instance == nullptr) {
         return not_instance(root);
     }
@@ -521,15 +733,16 @@ core::result<prefab_document> apply(const scene &source, ecs::entity root) {
     const ecs::component_registry &registry = world.registry();
     prefab_document document = {};
     document.name = source.name_of(root).view();
-    // A link guid becomes an entry guid once: a duplicated entity still carries its source's link, and the
-    // first entity in hierarchy pre-order keeps it while later repeats get fresh guids.
+    // A v1 file can contain repeated links. The first in hierarchy order keeps the guid.
     std::unordered_set<core::uuid> usedLinks = {};
     document.archive = std::make_shared<const ecs::entity_archive>(
       detail::clone_archive(captured, [&](u32 index, ecs::archive_entry &entry) {
-          const std::optional<prefab_link> link =
-            detail::read_component<prefab_link>(captured, index, ids.prefabLink);
-          const bool keepLink =
-            link.has_value() && !link->assetGuid.is_null() && usedLinks.insert(link->assetGuid).second;
+          const auto link = detail::read_component<prefab_link>(captured, index, ids.prefabLink);
+          // An external handle is already null in the archive. Consult the live link before adopting
+          // a part that a script moved here from a different instance.
+          const auto id = detail::entry_guid(captured, index, ids);
+          const bool keepLink = link && !link->assetGuid.is_null() &&
+            (!id || !link_owner(source, source.find_guid(*id)).is_null()) && usedLinks.insert(link->assetGuid).second;
           const core::uuid entryGuid = keepLink ? link->assetGuid : core::uuid::generate();
           detail::set_entry_component(entry, ids.guid, guid{entryGuid});
           detail::set_entry_component(entry, ids.prefabLink, prefab_link{entryGuid});
@@ -749,7 +962,7 @@ core::result<prefab_document> prefab_builder::build(std::string_view name) const
         }
     }
     std::vector<u32> order = {};
-    std::vector<u32> position(count, detail::NO_ENTRY);
+    std::vector<u32> position(count, NO_ENTRY);
     std::vector<u32> stack = {root};
     while (!stack.empty()) {
         const u32 current = stack.back();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/scene/components.h"
+#include "conjure/scene/prefab_nested.h"
 
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/error.h"
@@ -30,11 +31,6 @@
 // API itself is append-only), the hierarchy shape of an archive and the asset references it names.
 
 namespace conjure::scene::detail {
-
-    /// <summary>
-    /// Index meaning "no archive-local parent".
-    /// </summary>
-    inline constexpr u32 NO_ENTRY = 0xFFFFFFFFu;
 
     /// <summary>
     /// Id of ecs::unresolved_components: every component_registry registers it first and asserts id 0

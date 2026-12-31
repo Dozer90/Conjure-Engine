@@ -297,7 +297,9 @@ namespace conjure::scene {
             );
 
             /// <summary>
-            /// Copies a subtree (fresh guids, scripts deep-copied by their own ops) and returns the new root.
+            /// Copies a subtree (fresh guids, scripts deep-copied by their own ops) and returns the new root. A
+            /// part of a prefab copy that is copied with its copy gets the guid that copy's guid derives for it
+            /// (instance_member_guid), or the next free one of that chain, so a scene's file need not list it.
             /// Without 'parent' the copy lands under the source root's own parent (a root copy for a root
             /// source); NULL_ENTITY makes it a scene root; any other entity becomes its parent. 'index' is
             /// the sibling position (the root position for a root copy). A root copy belongs to the loaded

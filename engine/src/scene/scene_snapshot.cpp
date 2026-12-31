@@ -188,7 +188,7 @@ std::vector<core::uuid> scene_snapshot::subtree_guids(const core::uuid &guid) co
     while (grew) {
         grew = false;
         for (u32 entry = 0; entry < parents.size(); ++entry) {
-            if (inside[entry] || parents[entry] == detail::NO_ENTRY || !inside[parents[entry]]) {
+            if (inside[entry] || parents[entry] == NO_ENTRY || !inside[parents[entry]]) {
                 continue;
             }
             inside[entry] = true;

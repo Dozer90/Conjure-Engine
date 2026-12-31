@@ -190,11 +190,13 @@ namespace conjure::scene {
             /// undo payloads. INVALID_ENTITY for a dead root; BAD_FORMAT naming the entity when one carries
             /// a layer index of 32 or more, which instantiation would refuse (so duplicate_subtree,
             /// save_subtree and prefab::build_document, diff and apply refuse it too).
+            /// For a copy, drop links whose owning instance is outside the copy or no longer an ancestor.
             /// </summary>
             [[nodiscard]] static core::result<ecs::entity_archive> capture_subtree(
               const scene &source,
               ecs::entity root,
-              ecs::archive_options options = {}
+              ecs::archive_options options = {},
+              bool forCopy = false
             );
 
             /// <summary>

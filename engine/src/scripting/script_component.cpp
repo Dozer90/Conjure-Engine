@@ -3,10 +3,13 @@
 #include "scripting/script_archive.h"
 
 #include "conjure/scripting/log_category.h"
+#include "conjure/scripting/script_class_registry.h"
+#include "conjure/scripting/script_fields.h"
 #include "conjure/scripting/script_runtime.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/jobs/main_thread.h"
+#include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
@@ -16,7 +19,10 @@
 #include <atomic>
 #include <cstring>
 #include <memory>
+#include <set>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::scripting;
@@ -375,6 +381,65 @@ namespace {
         return core::result<void>::success();
     }
 
+    // The class registry belongs to the main thread. A missing runtime or class means that only
+    // the written fields can be compared. Never modify the caller's output in that case.
+    [[nodiscard]] bool fill_script_defaults(const core::json::value &entry, core::json::document &out) {
+        const auto *runtime = script_runtime::active();
+        if (runtime == nullptr || !core::jobs::is_main_thread()) {
+            return false;
+        }
+        const auto *info = runtime->classes().find(entry["hash"].as_u64());
+        if (info == nullptr) {
+            return false;
+        }
+        // Use the same round trip as Play. Omit mismatches from the input so they take the class
+        // default without a warning on each save. Leave unrecognised fields in the copy.
+        auto fields = core::json::document::from_value(entry["fields"]);
+        std::set<std::string_view> names = {};
+        for (const auto &field : info->fields) {
+            const auto own = entry["fields"][field.name];
+            if (own.is_valid() && !is_value_compatible(field.kind, field.elementKind, own)) {
+                fields.erase(field.name);
+            }
+            if (field.kind == script_field_kind::ENTITY
+                || (field.kind == script_field_kind::LIST && field.elementKind == script_field_kind::ENTITY)) {
+                names.insert(field.name);
+            }
+        }
+        const auto size = json_to_blob(*info, fields.root(), {});
+        if (!size.has_value()) {
+            return false;
+        }
+        std::vector<u8> blob(size.value());
+        const auto written = json_to_blob(*info, fields.root(), blob);
+        if (!written.has_value() || written.value() != blob.size()) {
+            return false;
+        }
+        const auto decoded = blob_to_json(*info, blob);
+        if (!decoded.has_value()) {
+            return false;
+        }
+        for (const auto [name, item] : decoded->root().members()) {
+            fields.set(name, item);
+        }
+        out = core::json::document::from_value(entry);
+        out.set("fields", fields);
+        if (names.empty()) {
+            out.erase("entityFields");
+        } else {
+            auto links = core::json::document::array();
+            for (const auto name : names) {
+                links.push_back(name);
+            }
+            out.set("entityFields", links);
+        }
+        return true;
+    }
+
+    constexpr ecs::keyed_list_hook SCRIPT_LIST = {
+      "scripts", "hash", "fields", "enabled", "entityFields", &fill_script_defaults
+    };
+
     void remap_script_component_entities(void *component, const ecs::entity_remap &map) {
         auto *value = static_cast<script_component *>(component);
         script_runtime *runtime = script_runtime::active();
@@ -397,6 +462,7 @@ ecs::component_serializer conjure::scripting::script_component_serializer() noex
     serializer.writeJson = &write_script_component_json;
     serializer.readJson = &read_script_component_json;
     serializer.remapEntities = &remap_script_component_entities;
+    serializer.keyedList = &SCRIPT_LIST;
     return serializer;
 }
 

@@ -212,6 +212,10 @@ Declare the runtime after the world (the test fixtures do) and `shutdown()` it b
 
 ## The component registration
 
+The serializer's `keyedList` hook identifies script entries by hash and occurrence. On the main thread,
+`fillDefaults` copies the entry and adds missing fields from its current class. Without the class it
+returns false and leaves the caller's document untouched.
+
 `register_script_component` registers the component through `component_registry::register_described` with
 `component_type_desc {ops = script_component_ops(), serializer = script_component_serializer(), reflection =
 nullptr}`: the copy hook deep-copies the set, destruct frees it, `writeJson` / `readJson` carry the

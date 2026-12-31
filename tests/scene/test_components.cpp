@@ -6,9 +6,11 @@
 #include "conjure/core/math/transform.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/component_type_desc.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/register.h"
 
+#include <cstddef>
 #include <cstring>
 #include <limits>
 #include <string_view>
@@ -18,6 +20,38 @@ using namespace conjure;
 using namespace scene_test;
 
 TEST_SUITE("scene/components") {
+
+    TEST_CASE("prefab_link - registration rejects an unsafe archive entity offset by name") {
+        ecs::component_registry registry = {};
+        const auto add = [&](usize offset) {
+            return registry.register_component<scene::prefab_link>(ecs::component_flags::NONE, "Plugin", {}, offset);
+        };
+        const auto refused = [&](usize offset, std::string_view reason) {
+            const auto result = add(offset);
+            REQUIRE_FALSE(result.has_value());
+            CONJURE_CHECK_ERROR(result, core::error_code::INVALID_ARGUMENT);
+            const auto message = result.get_error().message();
+            CHECK(message.find("conjure.scene.prefab_link") != std::string_view::npos);
+            CHECK(message.find(reason) != std::string_view::npos);
+        };
+        refused(sizeof(scene::prefab_link) - alignof(ecs::entity), "outside");
+        refused(std::numeric_limits<usize>::max(), "outside");
+        refused(1, "misaligned");
+        refused(offsetof(scene::prefab_link, owner) - alignof(ecs::entity), "assetGuid");
+        CONJURE_REQUIRE_OK(scene::register_components(registry));
+        const auto valid = add(offsetof(scene::prefab_link, owner));
+        CONJURE_REQUIRE_OK(valid);
+        const auto &info = registry.info(*valid);
+        REQUIRE(info.entityFieldOffsets.size() == 1);
+        CHECK(info.entityFieldOffsets.front() == offsetof(scene::prefab_link, owner));
+        REQUIRE(info.reflection != nullptr);
+        REQUIRE(info.reflection->fields.size() == 1);
+        CHECK(info.reflection->fields.front().name == "assetGuid");
+        CONJURE_CHECK_ERROR(registry.register_component<scene::prefab_link>(), ecs::ecs_error::NAME_CONFLICT);
+        CONJURE_CHECK_ERROR(
+          registry.rebind_ops(*valid, ecs::describe_component<scene::prefab_link>()), ecs::ecs_error::NAME_CONFLICT
+        );
+    }
 
     TEST_CASE("local_transform - matches math transform layout") {
         CHECK(sizeof(scene::local_transform) == sizeof(math::transform));

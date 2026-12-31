@@ -244,6 +244,7 @@ namespace conjure::scene {
     /// </summary>
     struct prefab_link {
         core::uuid assetGuid = {};
+        ecs::entity owner = {};   // Instance root in memory only. A v1 file leaves this unset.
 
         [[nodiscard]] bool operator==(const prefab_link &) const = default;
     };

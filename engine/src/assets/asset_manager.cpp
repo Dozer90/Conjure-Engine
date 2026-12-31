@@ -134,6 +134,7 @@ namespace {
 
 struct asset_manager::state {
     core::jobs::job_system *jobs = nullptr;
+    std::vector<component_release_listener> releaseListeners = {};   // add_component_release_listener
     u32 maxJobsInFlight = DEFAULT_MAX_JOBS_IN_FLIGHT;
     std::chrono::steady_clock::duration finaliseBudget = {};    // asset_manager_desc::finaliseBudgetSeconds
     std::chrono::steady_clock::duration blockingTimeout = {};   // asset_manager_desc::blockingTimeoutSeconds
@@ -270,6 +271,7 @@ struct asset_manager::state {
         event.version = slot.version.load(std::memory_order_acquire);
         event.error = std::move(error);
         events.push_back(std::move(event));
+        data.wasTerminal = true;
         const asset_state terminal = kind == asset_event_kind::FAILED ? asset_state::FAILED : asset_state::LOADED;
         if (data.refreshRequested) {
             queue_refresh(slot, data, terminal);
@@ -664,18 +666,6 @@ struct asset_manager::state {
 
     void finalise_slot(asset_slot &slot, slot_data &data) {
         data.awaitingFinalise = false;
-        for (const asset_handle &dependency : data.pendingDependencyHandles) {
-            if (dependency.state() == asset_state::FAILED && !data.dependencyFailureWarned) {
-                data.dependencyFailureWarned = true;
-                CONJURE_LOG_WARN(
-                  LOG_ASSETS,
-                  "asset {} depends on {} which failed to load; it will read the fallback",
-                  slot.id,
-                  dependency.id()
-                );
-            }
-        }
-
         const asset_type_id type = slot.type.load(std::memory_order_acquire);
         const asset_loader *loader = types.find_loader(type);
         if (loader == nullptr) {
@@ -695,8 +685,25 @@ struct asset_manager::state {
         context.dependencies = data.pendingDependencyHandles;
         context.frameIndex = frameIndex;
         context.isReload = data.isReload;
+        finalise_notes notes = {};
+        context.notes = &notes;
         core::result<asset_payload> finished = loader->finalise(context, std::move(data.cpuOutput));
         data.cpuOutput = make_null_payload();
+        // After the loader, which may have said in its own words that a dependency is missing and what that
+        // means for this asset. Only what it did not name gets the general line.
+        for (const asset_handle &dependency : data.pendingDependencyHandles) {
+            const bool named = std::find(notes.reportedMissing.begin(), notes.reportedMissing.end(), dependency.id()) !=
+              notes.reportedMissing.end();
+            if (dependency.state() == asset_state::FAILED && !named && !data.dependencyFailureWarned) {
+                data.dependencyFailureWarned = true;
+                CONJURE_LOG_WARN(
+                  LOG_ASSETS,
+                  "asset {} depends on {} which failed to load; it will read the fallback",
+                  slot.id,
+                  dependency.id()
+                );
+            }
+        }
         if (!finished.has_value()) {
             const core::error &failure = finished.get_error();
             if (failure.is_category<assets_error>()) {
@@ -713,7 +720,7 @@ struct asset_manager::state {
             }
             return;
         }
-        publish(slot, data, std::move(finished).value());
+        publish(slot, data, std::move(finished).value(), notes.tookStrippedValues);
     }
 
     /// <summary>
@@ -730,15 +737,122 @@ struct asset_manager::state {
         enqueue(slot, data, data.priority);
     }
 
-    void publish(asset_slot &slot, slot_data &data, asset_payload &&payload) {
+    [[nodiscard]] bool dependents_hold_copy(asset_type_id type) const noexcept {
+        const asset_type_desc *desc = types.find(type);
+        return desc != nullptr && has_flag(desc->flags, asset_type_flags::DEPENDENTS_HOLD_COPY);
+    }
+
+    /// <summary>
+    /// A slot whose type is flagged DEPENDENTS_HOLD_COPY has published again: every asset that depends on it took
+    /// the payload before into its own, and so did every asset that depends on one of those, as far out as the
+    /// flagged types go. All of them are queued here, at once: one that is loaded loads again, and one that failed
+    /// is tried again, since it may have failed on what it took. Each then waits in finalise for what it depends
+    /// on, so each loads once, and from the inside out, whichever way the first one came (a change on disk, a
+    /// deferred reload, a retry, a module that came back). Queued one level at a time, a file that holds this slot
+    /// both by itself and inside another prefab loaded too early, with a mix of new and old parts, and then again.
+    /// One whose load is in flight needs nothing itself: its finalise waits and reads the new payload. A dependent
+    /// this slot depends on itself is left alone and reported: the two lie in a circle, and each would wake the
+    /// other without end.
+    /// </summary>
+    void reload_holders(const asset_slot &published) {
+        if (!dependents_hold_copy(published.type.load(std::memory_order_acquire))) {
+            return;
+        }
+        std::vector<std::vector<u32>> dependents(slots.size());
+        for (u32 index = 0; index < slots.size(); ++index) {
+            for (const asset_id &dependency : slots.data(slots.at(index)).dependencyIds) {
+                const asset_slot *on = slots.find(dependency);
+                if (on != nullptr && on->index != index) {
+                    dependents[on->index].push_back(index);
+                }
+            }
+        }
+        if (dependents[published.index].empty()) {
+            return;
+        }
+        std::vector<bool> below(slots.size(), false);      // what this slot depends on, at any depth
+        std::vector<u32> open = {published.index};
+        while (!open.empty()) {
+            const u32 index = open.back();
+            open.pop_back();
+            for (const asset_id &dependency : slots.data(slots.at(index)).dependencyIds) {
+                const asset_slot *next = slots.find(dependency);
+                if (next != nullptr && next->index != published.index && !below[next->index]) {
+                    below[next->index] = true;
+                    open.push_back(next->index);
+                }
+            }
+        }
+        std::vector<u32> holders = {};
+        std::vector<bool> seen(slots.size(), false);
+        seen[published.index] = true;
+        open.push_back(published.index);
+        while (!open.empty()) {
+            const u32 inner = open.back();
+            open.pop_back();
+            for (const u32 index : dependents[inner]) {
+                if (seen[index]) {
+                    continue;
+                }
+                seen[index] = true;
+                const asset_slot &holder = slots.at(index);
+                if (below[index]) {
+                    CONJURE_LOG_ERROR(
+                      LOG_ASSETS,
+                      "asset {} holds {} and is held by it (CYCLIC_DEPENDENCY), so neither can take the other's new "
+                      "version, and both fail at the next start. Take one of the two files out of the project folder, "
+                      "delete its placeholder in the other, save that, and put the file back",
+                      holder.id,
+                      published.id
+                    );
+                    continue;
+                }
+                const asset_state current = holder.state.load(std::memory_order_acquire);
+                // Neither state has a stage awaiting finalise, so the list being finalised stays as it is.
+                if (!slots.data(holder).jobOutstanding &&
+                    (current == asset_state::LOADED || current == asset_state::FAILED)) {
+                    holders.push_back(index);
+                } else if (!asset_manager_is_in_flight(current)) {
+                    continue;   // unloaded: it holds no copy, and nothing that is loaded can depend on it
+                }
+                if (dependents_hold_copy(holder.type.load(std::memory_order_acquire))) {
+                    open.push_back(index);
+                }
+            }
+        }
+        for (const u32 index : holders) {
+            const asset_slot &holder = slots.at(index);
+            if (holder.state.load(std::memory_order_acquire) == asset_state::LOADED) {
+                reload(holder.id);
+            } else {
+                retry_failed(holder.id);
+            }
+        }
+    }
+
+    void publish(asset_slot &slot, slot_data &data, asset_payload &&payload, bool tookStrippedValues) {
         const bool wasReload = data.isReload;
+        const bool seenBefore = data.wasTerminal;
         write_slot(slot, slot.type.load(std::memory_order_acquire), std::move(payload));
+        // What the payload took from a dependency that lost values to a module is missing here too. The loader
+        // says whether it took any: an asset that only names such a dependency, or holds an own whole copy of
+        // what it once held, is complete.
+        if (tookStrippedValues) {
+            slot.componentValuesStripped.store(true, std::memory_order_release);
+        }
         data.dependencyHandles = std::move(data.pendingDependencyHandles);
         data.pendingDependencyHandles.clear();
         data.payloadBytes = data.pendingPayloadBytes;
         data.lastError.reset();
         data.isReload = false;
         finish_attempt(slot, data, wasReload ? asset_event_kind::RELOADED : asset_event_kind::LOADED);
+        // A slot that nothing has seen loaded or failed has no dependent that was finalised. One that is loading
+        // once more already (a second change during the first load) wakes them too: they wait for that load, and
+        // take this payload if it fails, where they used to keep the one before for good.
+        const asset_state now = slot.state.load(std::memory_order_acquire);
+        if (seenBefore && (now == asset_state::LOADED || now == asset_state::RELOADING)) {
+            reload_holders(slot);
+        }
     }
 
     void fail(asset_slot &slot, slot_data &data, core::error failure) {
@@ -1137,6 +1251,46 @@ struct asset_manager::state {
         return loaded;
     }
 
+    /// <summary>
+    /// Loads what 'slot' depends on, at any depth, as far as it is of a type whose dependents hold a copy and is
+    /// loading at the moment. A failed one keeps its last version, which is what the caller gets then. TIMEOUT.
+    /// </summary>
+    [[nodiscard]] core::result<void> load_copies_in_flight(const asset_slot &slot, blocking_context &context) {
+        std::vector<u32> inFlight = {};
+        std::vector<bool> seen(slots.size(), false);
+        std::vector<u32> open = {slot.index};
+        seen[slot.index] = true;
+        while (!open.empty()) {
+            const u32 index = open.back();
+            open.pop_back();
+            for (const asset_id &dependency : slots.data(slots.at(index)).dependencyIds) {
+                const asset_slot *next = slots.find(dependency);
+                if (next == nullptr || seen[next->index]) {
+                    continue;
+                }
+                seen[next->index] = true;
+                if (!dependents_hold_copy(next->type.load(std::memory_order_acquire))) {
+                    continue;
+                }
+                if (asset_manager_is_in_flight(next->state.load(std::memory_order_acquire))) {
+                    inFlight.push_back(next->index);
+                }
+                open.push_back(next->index);
+            }
+        }
+        for (const u32 index : inFlight) {
+            asset_slot &inner = slots.at(index);
+            if (!asset_manager_is_in_flight(inner.state.load(std::memory_order_acquire))) {
+                continue;   // loaded on the way, as a part of one before it
+            }
+            const core::result<void> loaded = load_blocking_slot(inner, context);
+            if (!loaded.has_value() && loaded.get_error().is(assets_error::TIMEOUT)) {
+                return loaded;
+            }
+        }
+        return core::status::success();
+    }
+
     [[nodiscard]] core::result<void> load_blocking_attempt(
       asset_slot &slot,
       slot_data &data,
@@ -1161,7 +1315,13 @@ struct asset_manager::state {
 
         asset_state current = slot.state.load(std::memory_order_acquire);
         if (current == asset_state::LOADED) {
-            return core::status::success();
+            // A loaded asset that holds copies is only as new as what it holds. One of those that is loading at
+            // the moment is loaded here first. Its publish queues this slot, and the attempt starts again.
+            CONJURE_TRY(load_copies_in_flight(slot, context));
+            if (slot.state.load(std::memory_order_acquire) == asset_state::LOADED) {
+                return core::status::success();
+            }
+            return load_blocking_attempt(slot, data, context);
         }
         if (current == asset_state::FAILED) {
             return data.lastError.value_or(core::make_error(assets_error::LOAD_FAILED, "asset is FAILED"));
@@ -1708,7 +1868,21 @@ void asset_manager::retry_failed(const asset_id &id) {
 
 u32 asset_manager::release_component_values(std::span<const u16> componentIds, component_release_reason reason) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::release_component_values is main-thread only");
-    return mState->release_component_values(componentIds, reason);
+    const u32 released = mState->release_component_values(componentIds, reason);
+    if (!componentIds.empty()) {
+        // After the payloads: a holder that shared values with one of them is the last to have them now.
+        std::erase_if(mState->releaseListeners, [&](const component_release_listener &listener) {
+            return !listener(componentIds, reason);
+        });
+    }
+    return released;
+}
+
+void asset_manager::add_component_release_listener(component_release_listener listener) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::add_component_release_listener is main-thread only");
+    if (listener) {
+        mState->releaseListeners.push_back(std::move(listener));
+    }
 }
 
 void asset_manager::pin(const asset_id &id, bool pinned) {

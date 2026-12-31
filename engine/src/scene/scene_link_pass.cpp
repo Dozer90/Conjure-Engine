@@ -19,7 +19,6 @@ namespace conjure::scene {
 
 using name_component = ::conjure::scene::name;
 using detail::archive_shape;
-using detail::NO_ENTRY;
 
 namespace {
 
@@ -385,7 +384,7 @@ void scene::repair_entity(const repair_entry &entry) {
     }
 
     u8 newDepth = 0;
-    const parent *current = mWorld->get<parent>(target);
+    const parent *current = mWorld->get<const parent>(target);
     const std::optional<parent> link = current == nullptr ? std::nullopt : std::optional<parent>(*current);
     bool becomesRoot = !link.has_value();
     if (link.has_value()) {

@@ -20,6 +20,7 @@
 #include <cstring>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -119,6 +120,23 @@ namespace {
     /// </summary>
     core::string_id off_tag_name(core::string_id name) {
         return core::string_id::intern(name.to_string() + std::string(OFF_TAG_SUFFIX));
+    }
+
+    // Typed registration appends the in-memory link after all reflected offsets. A module descriptor
+    // cannot supply one. Ordinary reflected fields may still be revised on module reload.
+    [[nodiscard]] std::optional<usize> archive_entity_offset(const component_info &info) noexcept {
+        if (info.entityFieldOffsets.empty()) {
+            return std::nullopt;
+        }
+        const usize offset = info.entityFieldOffsets.back();
+        if (info.reflection != nullptr) {
+            for (const auto &field : info.reflection->fields) {
+                if (field.offset <= offset && offset - field.offset < field.size) {
+                    return std::nullopt;
+                }
+            }
+        }
+        return offset;
     }
 
     bool same_layout(const component_info &existing, const component_info &candidate) noexcept {
@@ -579,6 +597,10 @@ core::result<void> component_registry::rebind_ops(component_id id, const compone
     CONJURE_TRY(validate_layout(replacement));
     CONJURE_TRY(collect_field_offsets(replacement));
 
+    if (archive_entity_offset(current)) {
+        return core::make_error(ecs_error::NAME_CONFLICT,
+          "component '{}': rebinding would change its entity offsets", current.name.view());
+    }
     const bool switchLost = current.is_switchable() && !replacement.is_switchable();
     std::vector<world *> worlds = {};
     component_id newTag = {};
@@ -784,12 +806,34 @@ bool component_registry::holds_redefinition() const {
 /*===========================================================================*/
 // Private methods
 
-core::result<component_id> component_registry::register_info(component_info info) {
+core::result<component_id> component_registry::register_info(
+  component_info info, std::optional<usize> archiveEntityOffset
+) {
     if (info.name.is_null()) {
         return core::error(core::error_code::INVALID_ARGUMENT, "component has no name");
     }
     CONJURE_TRY(validate_layout(info));
     CONJURE_TRY(collect_field_offsets(info));
+    if (archiveEntityOffset) {
+        const usize offset = *archiveEntityOffset;
+        if (offset > info.size || sizeof(entity) > info.size - offset) {
+            return core::make_error(core::error_code::INVALID_ARGUMENT,
+              "component '{}': archive entity is outside the component", info.name.view());
+        }
+        if (info.alignment < alignof(entity) || offset % alignof(entity) != 0) {
+            return core::make_error(core::error_code::INVALID_ARGUMENT,
+              "component '{}': archive entity is misaligned", info.name.view());
+        }
+        if (info.reflection != nullptr) {
+            for (const auto &field : info.reflection->fields) {
+                if (field.offset < offset + sizeof(entity) && offset < static_cast<usize>(field.offset) + field.size) {
+                    return core::make_error(core::error_code::INVALID_ARGUMENT,
+                      "component '{}': archive entity overlaps field '{}'", info.name.view(), field.name);
+                }
+            }
+        }
+        info.entityFieldOffsets.push_back(static_cast<u32>(offset));
+    }
 
     const component_info *registered = nullptr;
     component_id created = {};
@@ -801,7 +845,7 @@ core::result<component_id> component_registry::register_info(component_info info
         const auto existing = mByName.find(info.name);
         if (existing != mByName.end()) {
             const component_info &current = mTypes[existing->second.value];
-            if (!same_layout(current, info)) {
+            if (!same_layout(current, info) || archive_entity_offset(current) != archiveEntityOffset) {
                 return core::make_error(
                   ecs_error::NAME_CONFLICT,
                   "component '" + info.name.to_string() + "' is already registered with a different layout"

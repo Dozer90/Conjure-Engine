@@ -1,0 +1,16 @@
+{
+    "importer": "conjure.scene.prefab_importer",
+    "importerVersion": 1,
+    "modelPrefab": {
+        "content": "614-0397e0765e2a72ca",
+        "model": "3385443d-1638-4f3b-b633-a04921ff82ba",
+        "payload": "1591e848e48dd3a5",
+        "prefab": "25f464e2-f97b-4602-8634-f9e2a51652ee",
+        "syntheticRoot": false,
+        "version": 1
+    },
+    "schema": 1,
+    "settings": {},
+    "subAssets": {},
+    "uuid": "25f464e2-f97b-4602-8634-f9e2a51652ee"
+}
