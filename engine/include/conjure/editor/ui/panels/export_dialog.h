@@ -13,6 +13,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -32,6 +33,8 @@
 // the command refuses it first and names it, and Replace sends the command again with "overwrite".
 
 namespace conjure::editor::ui {
+
+    class include_files;
 
     class CONJURE_API export_dialog final : public editor_panel {
         public:
@@ -73,6 +76,7 @@ namespace conjure::editor::ui {
                 std::set<std::string> problems = {};    // the warnings and errors it has had, which a build repeats
                 usize errors = 0;                       // that a tool told of, also those that left the log
                 usize warnings = 0;
+                std::map<usize, engine::export_file_hint> files = {};   // keyed by a line's stable number
                 f64 seconds = 0.0;                      // how long it ran, not counting the present time
                 bool open = false;                      // the output shows; never of two rows at once
 
@@ -82,6 +86,7 @@ namespace conjure::editor::ui {
                 }
 
                 void forget(usize entry) {
+                    files.erase(numbers[entry]);
                     log.erase(log.begin() + static_cast<isize>(entry));
                     numbers.erase(numbers.begin() + static_cast<isize>(entry));
                 }
@@ -106,6 +111,7 @@ namespace conjure::editor::ui {
             std::string mStatus = "";
             std::string mReplaceFolder = "";            // the exported game the question is about; empty: no question
             std::vector<step_row> mSteps = {};
+            std::unique_ptr<include_files> mFiles{};
             usize mStep = 0;                            // the row that runs or failed; past the end before the first
             usize mMostSteps = 0;                       // the window has room for these, also once rows have gone
             core::stopwatch mStepWatch = {};            // since the running row began

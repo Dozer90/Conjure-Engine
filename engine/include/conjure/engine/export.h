@@ -11,6 +11,7 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -374,6 +375,17 @@ namespace conjure::engine {
             std::shared_ptr<const destination> mDestination = {};
     };
 
+    /// <summary>
+    /// A script warning that a project can address by listing files. Empty type means any packable file.
+    /// A computed path has a call site and may have a known prefix. The log text stays independent of the picker.
+    /// </summary>
+    struct export_file_hint {
+        std::string type = {};
+        std::string prefix = {};
+        std::string script = {};
+        usize line = 0;
+    };
+
     struct export_report {
         u32 assetCount = 0;
         u64 packBytes = 0;
@@ -396,6 +408,7 @@ namespace conjure::engine {
         // The step each warning came up in (export_pipeline::STEP_NAMES or "check_startup"), empty for one about the
         // whole export. As long as 'warnings' once the export has finished.
         std::vector<std::string> warningSteps = {};
+        std::map<usize, export_file_hint> fileHints = {};     // by index in warnings, for an interactive host
         // Why an optional piece ships: a default font family a text node uses, an engine font, a runtime component a
         // cooked asset needs. Each is logged at INFO as it is added.
         std::vector<std::string> notes = {};

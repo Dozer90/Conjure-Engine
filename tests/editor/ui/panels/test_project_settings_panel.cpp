@@ -2920,10 +2920,12 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         const auto dir = editor.project_directory() / "assets/Coast";
         editor_test::write_file_with_folders(dir / "a.bytes", "a");
         editor_test::write_file_with_folders(dir / "b.bytes", "b");
+        editor_test::write_file_with_folders(editor.project_directory() / "assets/About.bytes", "outside");
         CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
         view.show("assets");
         view.click(CONJURE_REQUIRE_NOT_NULL(record().find("add_item")));
         const auto &search = CONJURE_REQUIRE_NOT_NULL(record().find("##search_files"));
+        REQUIRE(record().text_of(CONJURE_REQUIRE_NOT_NULL(record().find("include"))) == "assets://About.bytes");
         type_into(editor, view.panel, view.scope, search.id, "COAST");
         const auto &folder = CONJURE_REQUIRE_NOT_NULL(record().find("include"));
         REQUIRE(record().text_of(folder) == "assets://Coast/");

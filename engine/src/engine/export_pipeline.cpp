@@ -4349,7 +4349,7 @@ core::status export_run::state::cook_assets(assets::cook_settings cook, std::vec
     for (const std::string &warning : cooked.value().warnings) {
         report.warnings.push_back(warning);
     }
-    report.warnings.insert(report.warnings.end(), scriptUse.warnings().begin(), scriptUse.warnings().end());
+    scriptUse.append_warnings(report);
     scriptUse.warn_missing_scripts(report.warnings, warningsAfterScriptBuild);
     for (const auto &[path, id] : listed) {
         std::string warning = unpacked_type_warning(database, path, id);

@@ -10,6 +10,8 @@
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 
+#include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_pack.h"
 #include "conjure/core/executable_path.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
@@ -17,6 +19,7 @@
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
@@ -28,6 +31,7 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/export_dialog.h"
 #include "conjure/editor/ui/prompt.h"
+#include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/export.h"
@@ -3068,6 +3072,97 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
             CHECK(entries_in(step_called(drawn_steps(), "Prepare Assets"), kit::colour_token::WARNING) ==
               std::vector<std::string>{"\nA picture is very large."});
         }
+    }
+
+    TEST_CASE("export_dialog - Include Files on a scene warning adds the chosen scenes for the next export") {
+        editor_test::headless_editor editor(exporting_editor());
+        (void) editor.ok("scene.save");
+        const auto root = editor.project_directory();
+        const auto scene = editor_test::read_text_file(editor_test::test_scene_file(editor));
+        editor_test::write_file_with_folders(root / "assets/scenes/Coast/Bridge.scene.json", scene);
+        editor_test::write_file_with_folders(root / "assets/scenes/Coast/Cave.scene.json", scene);
+        editor_test::write_file_with_folders(root / "assets/scenes/Coast/music.bytes", "other");
+        editor_test::write_file_with_folders(root / "assets/Gate.cs",
+          R"(class Gate { void Go(string name) { Scene.Load("assets://scenes/" + name); } })"
+        );
+        (void) editor.ok("project.set_settings", core::json::object({
+          {"settings", core::json::object({{"startup_scene", "scenes/test.scene.json"}})}
+        }));
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        export_dialog dialog = {};
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frames(editor, dialog, scope);
+        dialog.set_directory((root / "first").generic_string());
+        dialog.start_export(editor.context());
+        finish_export(editor, dialog);
+        draw_frames(editor, dialog, scope);
+        REQUIRE(heading() == "Export Finished");
+        if (open_step(drawn_steps()) != "Prepare Assets") {
+            toggle_output(editor, dialog, scope, "Prepare Assets");
+        }
+        const auto warnings = entries_in(step_called(drawn_steps(), "Prepare Assets"), kit::colour_token::WARNING);
+        CHECK(std::ranges::any_of(warnings, [](const std::string &text) {
+            return text.find("Gate.cs, line 1, builds a scene path from 'assets://scenes/'. "
+                             "Choose the files it can load.") != std::string::npos;
+        }));
+        REQUIRE(record().text_of(recorded("log_action")) == "Include Files...");
+        const auto before = editor.context().undo().size();
+        press_button(editor, dialog, scope, "log_action");
+        const auto *folder = find_text(kit::widget_kind::CHECKBOX, "assets://scenes/Coast/");
+        REQUIRE(folder != nullptr);
+        CHECK_FALSE(find_text(kit::widget_kind::CHECKBOX, "assets://scenes/Coast/music.bytes"));
+        press_item(editor, dialog, scope, folder->id);
+        REQUIRE(find_text(kit::widget_kind::LABEL, "2 scenes selected") != nullptr);
+        press_button(editor, dialog, scope, "confirm");
+        const std::vector<std::string> expected = {
+          "assets://scenes/Coast/Bridge.scene.json", "assets://scenes/Coast/Cave.scene.json"
+        };
+        CHECK(editor.context().project()->description().alwaysInclude == expected);
+        CHECK(editor.context().undo().size() == before + 1);
+        CHECK(find_text(kit::widget_kind::LABEL, "2 scenes added to Always Export.") != nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "Export again to include them in your game.") != nullptr);
+        const auto check_pack = [&](std::string_view folderName, bool included) {
+            core::vfs::native_file_system files(root / folderName / "cooked", true);
+            assets::pack_reader pack = {};
+            CONJURE_REQUIRE_OK(pack.open(files, "content.cpak"));
+            for (const auto &path : expected) {
+                CHECK((pack.find_by_name(path) != nullptr) == included);
+            }
+            CHECK(pack.find_by_name("assets://scenes/Coast/music.bytes") == nullptr);
+        };
+        check_pack("first", false);
+        (void) editor.ok("project.export", core::json::object({
+          {"directory", (root / "next").generic_string()}, {"copyRuntime", false}, {"publishManaged", false},
+        }));
+        check_pack("next", true);
+        (void) editor.ok("history.undo");
+        CHECK(editor.context().project()->description().alwaysInclude.empty());
+    }
+
+    TEST_CASE("export_dialog - only actionable warnings offer Include Files and Cancel leaves the list alone") {
+        shown_export shown;
+        shown.start();
+        shown.tell("cook_assets");
+        shown.tell("done");
+        set_warnings(shown.editor, {
+          {.step = "cook_assets", .text = "A normal warning that happens to say Always Export."},
+          {.step = "cook_assets", .text = "Unknown script default.", .files = engine::export_file_hint{}}
+        });
+        shown.works();
+        const auto &last = record();
+        CHECK(std::ranges::count_if(last.items(), [&](const auto &item) {
+            return last.key_of(item) == "log_action";
+        }) == 1);
+        const auto before = shown.editor.context().undo().size();
+        shown.press("log_action");
+        CHECK(record().find("##search_files") != nullptr);
+        shown.press("cancel");
+        CHECK(record().find("##search_files") == nullptr);
+        CHECK(heading() == "Export Finished");
+        CHECK(shown.editor.context().project()->description().alwaysInclude.empty());
+        CHECK(shown.editor.context().undo().size() == before);
     }
 
     TEST_CASE("export_dialog - a long warning is broken between words, and a short one takes one line") {

@@ -168,6 +168,12 @@ namespace conjure::editor::ui {
         FAILED
     };
 
+    /// <summary>An optional button below a log entry that has a remedy.</summary>
+    struct prompt_log_action {
+        std::string label = {};
+        std::function<void()> pressed = {};
+    };
+
     /// <summary>
     /// One step of something that takes a while (prompt::add_step).
     /// </summary>
@@ -185,6 +191,7 @@ namespace conjure::editor::ui {
         bool open = false;                      // the log shows
         usize done = 0;                         // of 'total': how far round the ring of a running step goes
         usize total = 0;                        // 0 when nobody knows how much there is
+        std::vector<prompt_log_action> actions = {};    // empty, or indexed like log
     };
 
     /// <summary>
@@ -254,6 +261,7 @@ namespace conjure::editor::ui {
                 usize number = 0;               // a step's
                 std::span<const string_builder> log = {};
                 std::span<const usize> numbers = {};
+                std::vector<prompt_log_action> actions = {};
                 f32 logHeight = 0.0f;
             };
 

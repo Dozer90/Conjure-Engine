@@ -598,12 +598,24 @@ namespace conjure::editor::ui {
             entries.reserve(item.log.size());
             tops.reserve(item.log.size());
             math::vec2 size(0.0f, 0.0f);
-            for (const auto &entry : item.log) {
-                entries.push_back(wrap_log_entry(entry, room, kit));
+            const auto hasAction = [&](usize i) {
+                return i < item.actions.size() && item.actions[i].pressed;
+            };
+            const f32 indent = px(20.0f);
+            const f32 gap = px(8.0f);
+            for (usize i = 0; i < item.log.size(); ++i) {
+                const f32 inset = hasAction(i) ? indent : 0.0f;
+                entries.push_back(wrap_log_entry(item.log[i], std::max(1.0f, room - inset), kit));
                 tops.push_back(size.y);
                 const auto &widths = entries.back().widths;
-                size.x = std::max(size.x, std::ranges::max(widths));
+                size.x = std::max(size.x, inset + std::ranges::max(widths));
                 size.y += height * static_cast<f32>(widths.size());
+                if (hasAction(i)) {
+                    size.y += gap + control_height();
+                    if (i + 1 < item.log.size()) {
+                        size.y += gap;
+                    }
+                }
             }
             const kit::detail::log_content content = {
                 .size = size, .row = height, .tops = tops, .numbers = item.numbers
@@ -615,12 +627,23 @@ namespace conjure::editor::ui {
             const kit::layout_guard guard;
             for (usize i = 0; i < entries.size(); ++i) {
                 const auto &entry = item.log[i];
-                const math::vec2 extent(size.x, height * static_cast<f32>(entries[i].widths.size()));
-                const auto place = kit::rect::at(box.origin() + math::vec2(0.0f, tops[i]), extent);
+                const f32 inset = hasAction(i) ? indent : 0.0f;
+                const math::vec2 extent(size.x - inset, height * static_cast<f32>(entries[i].widths.size()));
+                const auto place = kit::rect::at(box.origin() + math::vec2(inset, tops[i]), extent);
+                const kit::id_scope scope(static_cast<u64>(i));
+                // A scrolled log can show the button alone, with its text already above the window.
+                if (hasAction(i)) {
+                    const auto &action = item.actions[i];
+                    const kit::button_props props = {.label = action.label};
+                    const auto at = math::vec2(place.min.x, place.max.y + gap);
+                    const auto bounds = kit::rect::at(at, kit::measure(props, kit.metrics(), kit.tokens()));
+                    if (kit::button("log_action", props, bounds)) {
+                        action.pressed();
+                    }
+                }
                 if (!kit::detail::prompt_box::shows(place)) {
                     continue;
                 }
-                const kit::id_scope scope(static_cast<u64>(i));
                 kit::widget_scope text("text", place, kit::detail::frame_options(kit::widget_kind::LABEL));
                 const auto colour = entry.empty() ? kit::colour_token::MUTED : entry.pieces().front().colour;
                 text.describe(kit::colour_token::CLEAR, kit::colour_token::CLEAR, colour, kit::type_role::LOG);
@@ -629,6 +652,9 @@ namespace conjure::editor::ui {
                     continue;
                 }
                 const kit::painter paint(*text.paint().draw_list(), kit);
+                if (hasAction(i)) {
+                    paint.icon("asset.problem", place.min - math::vec2(inset, 0.0f), height, colour);
+                }
                 for (const auto &strip : entries[i].strips) {
                     const auto at = place.min + math::vec2(strip.x, height * static_cast<f32>(strip.row));
                     const auto cell = kit::rect::at(at, {strip.width + 1.0f, height});
@@ -1069,6 +1095,7 @@ namespace conjure::editor::ui {
         );
         item.log = step.log;
         item.numbers = step.numbers;
+        item.actions = std::move(step.actions);
         item.logHeight = step.logHeight;
         item.done = step.done;
         item.total = step.total;

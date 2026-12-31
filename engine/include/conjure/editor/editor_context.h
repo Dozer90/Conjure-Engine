@@ -215,6 +215,7 @@ namespace conjure::editor {
     struct export_warning {
         std::string step = "";              // empty: it is about the whole export
         std::string text = "";
+        std::optional<engine::export_file_hint> files = {};
     };
 
     /// <summary>

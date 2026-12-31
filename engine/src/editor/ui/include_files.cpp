@@ -11,6 +11,7 @@
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_type_registry.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/enum_flags.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_utils.h"
@@ -88,10 +89,22 @@ namespace conjure::editor::ui {
 
         // Never turn an existing entry into an implicit deselection. Listed files keep their order and duplicates.
         const std::set<std::string> listed(mOriginal.begin(), mOriginal.end());
+        // The cooker packs a model's parts with the file, even if a script asks for just one mesh.
+        prefix = prefix.substr(0, prefix.find('#'));
+        const auto records = database->records();
+        std::set<assets::asset_id> sources = {};
+        if (!type.empty()) {
+            const auto id = assets::make_asset_type_id(type);
+            for (const auto &part : records) {
+                if (part.is_sub_asset() && part.type == id && part.status == assets::asset_record_status::OK) {
+                    sources.insert(part.parentId);
+                }
+            }
+        }
         std::vector<item> files = {};
-        for (const auto &record : database->records()) {
+        for (const auto &record : records) {
             const auto kind = exportable_type(*database, record);
-            if (kind.empty() || (!type.empty() && type != kind)) {
+            if (kind.empty() || (!type.empty() && type != kind && !sources.contains(record.id))) {
                 continue;
             }
             const auto path = database->asset_path_of(record.id);

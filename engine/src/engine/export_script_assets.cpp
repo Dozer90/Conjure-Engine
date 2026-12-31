@@ -648,6 +648,7 @@ engine::detail::script_asset_use::script_asset_use(
         if (!file.isComplete) {
             mComplete = false;
             if (!includeAll && script.use == script_use::COMPILED) {
+                mFileHints.emplace(mSourceWarnings.size(), export_file_hint{});
                 mSourceWarnings.push_back(std::format(
                   "Could not check all of {} for assets. Add files it uses to Always Export.", script.assetPath
                 ));
@@ -683,6 +684,7 @@ engine::detail::script_asset_use::script_asset_use(
         names.collect(code);
         for (auto &site : code.sites) {
             if (site.use == csharp::source_use::UNREADABLE_PATH) {
+                mFileHints.emplace(mSourceWarnings.size(), export_file_hint{.type = std::string(site.fileType)});
                 mSourceWarnings.push_back(std::format(
                   "{}, line {}, {} cannot read the path {}. Add the file to Always Export.",
                   script.assetPath, site.line, site.name, site.path
@@ -713,6 +715,9 @@ engine::detail::script_asset_use::script_asset_use(
         if (site.use == csharp::source_use::FIELD_DEFAULT) {
             std::vector<script_asset_value> values = {};
             if (!source_defaults(mTypes, derived, site, values)) {
+                mFileHints.emplace(mSourceWarnings.size(), export_file_hint{
+                  .type = std::string(site.fileType), .line = site.line
+                });
                 mSourceWarnings.push_back(std::format(
                   "{}, line {}, {} has an unknown asset default. Add files it can use to Always Export.",
                   path, site.line, site.name
@@ -750,12 +755,25 @@ engine::detail::script_asset_use::script_asset_use(
         if (listed.covers(site.path, site.use) || names.repeated_overload(site)) {
             continue;
         }
+        mFileHints.emplace(mSourceWarnings.size(), export_file_hint{
+          .type = std::string(site.fileType), .prefix = site.path, .script = std::string(path), .line = site.line
+        });
         const auto from = site.path.empty() ? std::string() : std::format(" from '{}'", site.path);
         mSourceWarnings.push_back(std::format(
           "{}, line {}, {} builds an asset path{}. Add the files it can use to Always Export.",
           path, site.line, site.name, from
         ));
     }
+}
+
+void engine::detail::script_asset_use::append_warnings(export_report &report) const {
+    // extend() puts the source warnings first, ahead of the last closure's missing references.
+    for (const auto &[index, hint] : mFileHints) {
+        if (index < mWarnings.size()) {
+            report.fileHints.emplace(report.warnings.size() + index, hint);
+        }
+    }
+    report.warnings.insert(report.warnings.end(), mWarnings.begin(), mWarnings.end());
 }
 
 core::result<std::vector<assets::asset_id>> engine::detail::script_asset_use::extend(

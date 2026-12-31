@@ -34,6 +34,7 @@ namespace conjure::engine::csharp {
         std::string alternative = {};   // second name in a choice of typed scenes
         std::string suffix = {};        // the fixed part after a folder constant
         bool prefixOnly = false;
+        std::string_view fileType = {};      // registered name from the SDK, for a warning's picker only
     };
 
     using asset_names = std::set<std::string, std::less<>>;

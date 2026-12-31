@@ -2191,6 +2191,9 @@ namespace conjure::editor::support {
                     core::json::document warnings = core::json::document::array();
                     for (usize i = 0; i < report.warnings.size(); ++i) {
                         named.push_back({.step = report.warningSteps[i], .text = report.warnings[i]});
+                        if (const auto hint = report.fileHints.find(i); hint != report.fileHints.end()) {
+                            named.back().files = hint->second;
+                        }
                         warnings.push_back(std::string_view(report.warnings[i]));
                     }
                     if (!mRequest.missingPlayer.empty()) {

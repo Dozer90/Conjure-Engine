@@ -5,6 +5,7 @@
 #include "editor/kit/prompt_box.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/include_files.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
 
@@ -378,7 +379,8 @@ namespace conjure::editor::ui {
 
     export_dialog::export_dialog(std::function<std::vector<backend>(const editor_context &)> playerBackends) :
         editor_panel("Export", false),
-        mPlayerBackends(std::move(playerBackends)) {}
+        mPlayerBackends(std::move(playerBackends)),
+        mFiles(std::make_unique<include_files>()) {}
 
     export_dialog::~export_dialog() {
         // Destroyed mid-export (a project.open restart): nothing would ever release the callbacks otherwise.
@@ -677,7 +679,9 @@ namespace conjure::editor::ui {
     void export_dialog::show_warnings(const std::vector<export_warning> &warnings) {
         const auto failed = std::ranges::find(mSteps, step_state::FAILED, &step_row::state);
         auto shows = mSteps.end();
-        for (const auto &[step, text] : warnings) {
+        for (const auto &warning : warnings) {
+            const auto &step = warning.step;
+            const auto &text = warning.text;
             auto found = std::ranges::find(mSteps, export_step_title(step), &step_row::title);
             if (found == mSteps.end()) {
                 const auto last = std::find_if(mSteps.rbegin(), mSteps.rend(), [](const step_row &row) {
@@ -697,6 +701,20 @@ namespace conjure::editor::ui {
                     if (sentence(row.log[i].text()) == shown) {
                         row.forget(i);
                     }
+                }
+            }
+            if (warning.files) {
+                const auto &files = *warning.files;
+                found->files.emplace(found->said, files);
+                if (!files.script.empty()) {
+                    const auto leaf = files.script.substr(files.script.rfind('/') + 1);
+                    const auto kind = files.type == "conjure.scene.scene" ? "a scene" :
+                      files.type == "conjure.scene.prefab" ? "a prefab" : "an asset";
+                    const auto from = files.prefix.empty() ? std::string() : std::format(" from '{}'", files.prefix);
+                    found->say(own_warning(std::format(
+                      "{}, line {}, builds {} path{}. Choose the files it can load.", leaf, files.line, kind, from
+                    )));
+                    continue;
                 }
             }
             found->say(own_warning(text));
@@ -858,6 +876,9 @@ namespace conjure::editor::ui {
         draw_buttons(context);
         draw_replace_question(context);
         draw_stop_question(context);
+        if (mShowsSteps) {
+            (void) mFiles->draw(context);
+        }
     }
 
     void export_dialog::draw_steps(editor_context &context) {
@@ -900,6 +921,17 @@ namespace conjure::editor::ui {
                     shown.done = static_cast<usize>(own->piece.done);
                 }
             }
+            if (!locked && step.open && !step.files.empty()) {
+                shown.actions.resize(step.log.size());
+                for (usize i = 0; i < step.numbers.size(); ++i) {
+                    const auto found = step.files.find(step.numbers[i]);
+                    if (found != step.files.end()) {
+                        shown.actions[i] = {"Include Files...", [this, &context, hint = &found->second] {
+                            mFiles->request(context, hint->type, hint->prefix);
+                        }};
+                    }
+                }
+            }
             std::function<void(bool)> toggled = {};
             if (!locked) {
                 toggled = [this, &step](bool open) { open_output(open ? &step : nullptr); };
@@ -913,6 +945,22 @@ namespace conjure::editor::ui {
     void export_dialog::draw_step_note(editor_context &context, const kit::rect &area) {
         if (mFailed || mStopped) {
             // The output of the step it ended in says why.
+            return;
+        }
+        if (const auto feedback = mFiles->feedback(context); !feedback.empty() && !mRunning && !asks_to_keep()) {
+            const auto &tokens = kit::require_kit().tokens();
+            const f32 side = tokens.px(kit::metric::ICON);
+            const f32 left = area.min.x + side + tokens.px(kit::metric::GAP_ROW);
+            const f32 mid = area.centre().y;
+            const auto green = kit::colour_token::ONLINE;
+            const kit::rect first = {{left, area.min.y}, {area.max.x, mid}};
+            const kit::rect second = {{left, mid}, area.max};
+            kit::widget_scope tick("added", first, kit::detail::frame_options(kit::widget_kind::LABEL));
+            tick.paint().icon("check.tick", {area.min.x, first.centre().y - side * 0.5f}, side, green);
+            tick.paint().text_in(kit::type_role::BODY, first, green, feedback);
+            const auto next = feedback.starts_with("1 ") ? "Export again to include it in your game." :
+              "Export again to include them in your game.";
+            kit::label({.text = next, .colour = kit::colour_token::MUTED}, second);
             return;
         }
         std::string text = mStatus;
@@ -1223,6 +1271,7 @@ namespace conjure::editor::ui {
         mLogFile.clear();
         mLogProblem.clear();
         mShowsSteps = true;
+        *mFiles = {};
         mSteps.clear();
         const auto add_row = [this](std::string_view step) {
             const auto title = export_step_title(step);

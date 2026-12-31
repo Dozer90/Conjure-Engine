@@ -256,6 +256,29 @@ namespace {
         return arg;
     }
 
+    // AssetTypes.cs. An unrecognised or user-defined tag must still let a person choose a file.
+    [[nodiscard]] std::string_view script_file_type(source_use use, std::string_view tag) noexcept {
+        if (use == source_use::SCENE_LOAD) {
+            return "conjure.scene.scene";
+        }
+        if (use == source_use::PREFAB_FIND) {
+            return "conjure.scene.prefab";
+        }
+        constexpr std::pair<std::string_view, std::string_view> TYPES[] = {
+          {"SceneAsset", "conjure.scene.scene"}, {"PrefabAsset", "conjure.scene.prefab"},
+          {"TextureAsset", "conjure.renderer.texture"}, {"MeshAsset", "conjure.renderer.mesh"},
+          {"MaterialAsset", "conjure.renderer.material"}, {"ModelAsset", "conjure.renderer.model"},
+          {"EnvironmentAsset", "conjure.renderer.environment"}, {"AudioClipAsset", "conjure.audio.clip"},
+          {"CollisionMeshAsset", "conjure.physics.collision_mesh"}
+        };
+        for (const auto &[name, type] : TYPES) {
+            if (tag == name) {
+                return type;
+            }
+        }
+        return {};
+    }
+
     void collect_call(
       tokens words,
       usize arg,
@@ -270,7 +293,8 @@ namespace {
           .line = words[arg - 2].line,
           .name = use == source_use::SCENE_LOAD ? "Scene.Load" :
             use == source_use::PREFAB_FIND ? "Prefab.Find" : "AssetRef.Find",
-          .use = use, .owner = owner
+          .use = use, .owner = owner,
+          .fileType = script_file_type(use, arg >= 5 ? at(words, arg - 5) : std::string_view())
         };
         arg = path_value(words, arg);
         const bool whole = ends_argument(at(words, arg + 1));
@@ -390,6 +414,7 @@ namespace {
       source_assets &assets
     ) {
         bool isAsset = false;
+        std::string_view fileType = {};
         bool list = false;
         bool isText = false;
         bool isConst = false;
@@ -410,6 +435,12 @@ namespace {
                 const auto previous = j == begin ? std::string_view() : at(words, j - 1);
                 list = previous == "<" && j >= 2 && at(words, j - 2) == "List";
                 isAsset = list || (previous != "," && previous != "<");
+                if (text == "AssetRef" && at(words, j + 1) == "<") {
+                    const usize end = after_type_arguments(words, j + 1);
+                    if (end < equals) {
+                        fileType = script_file_type(source_use::FIELD_DEFAULT, at(words, end - 2));
+                    }
+                }
             }
             isText = isText || text == "string" || text == "String";
             isConst = isConst || text == "const";
@@ -453,7 +484,8 @@ namespace {
         }
         if (member && isAsset && !known_initialiser(words, equals + 1, list)) {
             assets.sites.push_back({
-              .line = field.line, .name = std::string(field.text), .use = source_use::FIELD_DEFAULT, .owner = owner
+              .line = field.line, .name = std::string(field.text), .use = source_use::FIELD_DEFAULT,
+              .owner = owner, .fileType = fileType
             });
         }
     }

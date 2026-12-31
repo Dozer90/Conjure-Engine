@@ -2,6 +2,7 @@
 
 #include "engine/script_asset_source.h"
 
+#include "conjure/engine/export.h"
 #include "conjure/engine/project_scripts.h"
 
 #include "conjure/assets/asset_types.h"
@@ -77,6 +78,7 @@ namespace conjure::engine::detail {
             export_script_types mTypes = {};
             bool mComplete = true;
             std::vector<std::string> mSourceWarnings = {};
+            std::map<usize, export_file_hint> mFileHints = {};
             std::map<assets::asset_id, std::vector<std::string>> mSourceUsers = {};
             // What each document read so far holds. A cook imports a source at most once, and before it asks, so a
             // document's blob does not change between two calls.
@@ -114,11 +116,9 @@ namespace conjure::engine::detail {
             ) const;
 
             /// <summary>
-            /// One warning for each document and each id or path in it that names no asset, from the last extend().
+            /// Append source warnings and their file choices, then the missing references from the last extend().
             /// </summary>
-            [[nodiscard]] const std::vector<std::string> &warnings() const noexcept {
-                return mWarnings;
-            }
+            void append_warnings(export_report &report) const;
 
             /// <summary>
             /// The script fields that name each asset of the last extend(), in the order of the closure and of each

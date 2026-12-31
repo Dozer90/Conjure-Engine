@@ -9996,6 +9996,44 @@ class Spawn { void Go() { entity.AddScript<Spawner>(); entity.AddScript<Bat>(); 
         CHECK(exported_project_assets(directory) == "scenes/start.scene.json");
     }
 
+    TEST_CASE("export_pipeline - a script warning identifies the picker kind and prefix independently of the log") {
+        log_capture logs = {};
+        const temp_directory directory("engine_export_picker");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/Gate.cs", R"cs(class Gate {
+    void Open(string name) {
+        Scene.Load("assets://scenes/extra/" + name);
+        Prefab.Find("assets://prefabs/" + name);
+        AssetRef<AudioClipAsset>.Find("assets://sounds/" + name);
+        AssetRef<Other>.Find(name);
+        Scene.Load("assets://missing.scene.json");
+    }
+    public AssetRef<Conjure.TextureAsset> Face = Choose();
+})cs"));
+        const auto result = export_script_scene(directory, R"("fields": {})");
+        CONJURE_REQUIRE_OK(result);
+        const auto &report = result.value();
+        REQUIRE(report.fileHints.size() == 5);
+        const auto check = [&](usize line, std::string_view kind, std::string_view prefix) {
+            CAPTURE(line);
+            const auto match = std::ranges::find_if(report.fileHints, [line](const auto &pair) {
+                return pair.second.line == line;
+            });
+            REQUIRE(match != report.fileHints.end());
+            REQUIRE(match->first < report.warnings.size());
+            const auto &warning = report.warnings[match->first];
+            CHECK(warning.find(std::format("Gate.cs, line {},", line)) != std::string::npos);
+            CHECK(warning.find("Always Export") != std::string::npos);
+            CHECK(match->second.type == kind);
+            CHECK(match->second.prefix == prefix);
+        };
+        check(3, "conjure.scene.scene", "assets://scenes/extra/");
+        check(4, "conjure.scene.prefab", "assets://prefabs/");
+        check(5, "conjure.audio.clip", "assets://sounds/");
+        check(6, "", "");
+        check(9, "conjure.renderer.texture", "");
+        CHECK(count_warnings(report, "cannot use 'assets://missing.scene.json'") == 1);
+    }
+
     TEST_CASE("export_pipeline - computed paths warn once unless Always Export covers the known prefix") {
         log_capture logs = {};
         const temp_directory directory("engine_export_code_paths");
