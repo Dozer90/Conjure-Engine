@@ -21,7 +21,8 @@ component, or a game with no startup scene, shows its screens on black.
 
 The Game panel shows the screen on black, and its buttons take clicks as they do over a scene.
 
-<!-- screenshot: ui-without-a-camera/game-panel: the Game panel while playing a scene with no camera, showing the score display of the UI documents page on black, with no "No camera" notice; a project with that document as assets/ui/hud.ui.json, registered as Hud, a scene with no camera component and one entity whose script shows Hud in OnCreate, the scene saved, F5 pressed, Game tab clicked; Midnight theme, 100 % scale, window 1920x1080 -->
+<!-- screenshot: ui-without-a-camera/game-panel: the Game panel while playing a scene with no camera, showing the score display of the UI documents page on its own dark panel, with no "No camera" notice; a project with that document as assets/ui/hud.ui.json, registered as Hud, a scene with no camera component and one entity whose script shows Hud in OnCreate, the scene saved, F5 pressed, Game tab clicked; Midnight theme, 100 % scale, window 1920x1080 -->
+![The score display in a scene without a camera](images/ui-without-a-camera/game-panel.jxl)
 
 ## The Game panel
 

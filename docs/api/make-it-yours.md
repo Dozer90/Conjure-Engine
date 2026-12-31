@@ -416,8 +416,8 @@ The default panels open in their places, every other panel closes, and the resul
 Open **Edit > Preferences...**. Choose a page on the left, or search for a setting. The changes you make here apply to
 every project. For settings that belong to your game, open [Project Settings](project-settings.md).
 
-<!-- screenshot: make-it-yours/preferences-menu: the Edit menu open with its Preferences submenu open, showing Themes..., Code ligatures with its tick, Box selection, Default Inspector Mode, Undo history... and Warn before changes that can't be undone with its tick; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
-![The Edit menu with its Preferences submenu open](images/make-it-yours/preferences-menu.jxl)
+<!-- screenshot: make-it-yours/preferences: the Preferences window on its first page, with the list of pages and the search at the left; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
+![The Preferences window, with its pages listed at the left](images/make-it-yours/preferences.jxl)
 
 ### Every Preference
 

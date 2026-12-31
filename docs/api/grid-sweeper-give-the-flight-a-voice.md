@@ -40,12 +40,13 @@ lets you position things as if the game were always 1280 pixels wide and 720 hig
 | Default font | `engine://fonts/inter/inter.font.json` |
 | Reference size | `1280, 720` |
 
-Close Project Settings. Open **Window > AI Session**, type `ui.generate`, and press Enter. This
-[generates C# code](generated-ui-code.md) for the screens. Look in `assets/scripts/Generated/UI`
-for `UiInstances.g.cs` and a file for each screen, such as `FlightHud.g.cs`. Wait for compilation
-to finish. So far you have names for the screens. The controller decides when they appear.
+Press **Generate UI** beside **Registry**. This [generates C# code](generated-ui-code.md) for the screens and
+compiles your scripts. Wait for the line under it to say that your scripts are compiled. Close Project Settings
+and look in `assets/scripts/Generated/UI` for `UiInstances.g.cs` and a file for each screen, such as `FlightHud.g.cs`.
+So far you have names for the screens. The controller decides when they appear.
 
 <!-- screenshot: grid-sweeper-give-the-flight-a-voice/registry: the UI registry, default font and reference size; Grid Sweeper editing relay, nothing selected, Project Settings open on UI after registering the seven files, Midnight theme, 100 % scale -->
+![The UI page of Project Settings with the registry, the default font, and the reference size](images/grid-sweeper-give-the-flight-a-voice/registry.jxl)
 
 ## Connect the Menu Buttons
 
@@ -136,6 +137,7 @@ Press **Play** and give **Game** focus. You should see the title above **Relay**
    **1 of 2** and 10 charge.
 
 <!-- screenshot: grid-sweeper-give-the-flight-a-voice/flight: the first relic collected and the display showing 10 charge and 1 of 2; Grid Sweeper playing relay after Right, Ping, Up and Right, Drone selected, Game visible, Midnight theme, 100 % scale -->
+![The drone on the first relic's square, with 10 charge and 1 of 2 relics on the display](images/grid-sweeper-give-the-flight-a-voice/flight.jxl)
 
 Here's how the display follows the board. At the start of `Refresh` in `Flight.cs`, the controller
 draws the tiles and fills the five values that `Hud.ui.json` uses. For example, `CanPing` controls
@@ -168,6 +170,7 @@ The editor's own Pause would stop you using the game's menus.
    **Back** now returns you to the title.
 
 <!-- screenshot: grid-sweeper-give-the-flight-a-voice/volume: the Volume slider at zero with Back below; Grid Sweeper playing relay with Settings opened from Paused, Drone selected, Game visible, Midnight theme, 100 % scale -->
+![The game's Settings card with the Volume slider at zero](images/grid-sweeper-give-the-flight-a-voice/volume.jxl)
 
 In `Settings.ui.json`, the slider and the percentage label both use `Volume`. Look for `TWO_WAY`
 in the slider's binding. It lets the slider write the value back. The range runs from 0 to 100

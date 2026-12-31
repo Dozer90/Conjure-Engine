@@ -728,6 +728,9 @@ Console says so.
 Press **Tiles** to see the open folder as tiles, and **List** to go back. The editor remembers your choice, for every
 project. Filter, menu, double click and Enter work as in the list, and the arrow keys move from tile to tile.
 
+<!-- screenshot: editor-tour/assets-tiles: the Assets panel in Tiles with co typed in Filter: ten tiles in one row, two materials, two models, a prefab, four scripts, and a texture with its picture, each with its folder below its name; feature_test sample project open, editing; Midnight theme, 100 % scale -->
+![The Assets panel in Tiles, filtered to co: materials, models, a prefab, scripts, and a texture, each with its folder](images/editor-tour/assets-tiles.jxl)
+
 Each kind of file has an icon and a band of colour along the bottom of its tile. A theme may make a colour a little
 lighter so that it stands out, and a light theme of your own can make some much darker:
 
@@ -1000,7 +1003,7 @@ the line just before **Changed by**.
 ### Project Settings
 
 <!-- screenshot: editor-tour/project-settings: the Project Settings window on its Project page; feature_test sample project open, editing; Midnight theme, 100 % scale -->
-![The settings of a project, with the Project and Window sections open](images/editor-tour/project-settings.jxl)
+![The Project Settings window on its Project page](images/editor-tour/project-settings.jxl)
 
 **Project Settings** (closed at first: **Window > Project Settings**) is a window of its own, not a tab. It shows your
 project's settings, which live in its project file, on pages that you choose in the list at the left. **Project** holds
@@ -1053,7 +1056,7 @@ The Scene panel keeps drawing behind the Game tab, so close the Scene panel when
 
 ### AI Session
 
-<!-- screenshot: editor-tour/ai-session: the AI session panel after sending "editor.state", showing the sent line and the response in the transcript; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/ai-session: the AI session panel after sending "editor.state", with one row for the connection and one for the command; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
 ![The AI session panel after sending editor.state](images/editor-tour/ai-session.jxl)
 
 The editor can be driven by AI agents and other tools, which send it commands. The **AI Session** panel (closed at
@@ -1324,8 +1327,8 @@ The step field is greyed while snapping is off. Snapping is off each time the ed
 <!-- screenshot: editor-tour/view-options-left: close-up of the left end of the Scene panel's strip: the view button saying 3D, Orthographic off, the Shading button showing Lit; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
 ![The left end of the Scene panel's strip: the 3D button, Orthographic and Shading](images/editor-tour/view-options-left.jxl)
 
-<!-- screenshot: editor-tour/view-options-right: close-up of the right end of the Scene panel's strip, from Grid to Focus, Grid and Gizmos lit, the others off, pointer over Bounds with its tooltip; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
-![The right end of the strip, from Grid to Focus, with the Bounds tooltip showing](images/editor-tour/view-options-right.jxl)
+<!-- screenshot: editor-tour/view-options-right: close-up of the right end of the Scene panel's strip, from Fly Speed to Info, Grid, Icons, and Gizmos lit, the others off, pointer over Bounds with its tooltip; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
+![The right end of the strip, from Fly Speed to Info, with the Bounds tooltip showing](images/editor-tour/view-options-right.jxl)
 
 Hover over an icon in the strip across the top of the Scene panel to see its name. In 3D, look just left of
 **Grid** for **Fly Speed**. As you narrow the panel, its icon disappears first, then the number.
@@ -1367,7 +1370,7 @@ entity has none of these, and always shows its shape.
 
 The same Helmet close up, drawn **Lit** and with **Ambient occlusion**:
 
-<!-- screenshot: editor-tour/shading-lit: close-up of the Helmet in the Scene view with Shading on Lit, nothing selected; feature_test sample project with scenes/feature_test.scene.json open, 3D view, the camera moved close to the Helmet, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/shading-lit: close-up of the Helmet in the Scene view with Shading on Lit, nothing selected, Icons and Gizmos off; feature_test sample project with scenes/feature_test.scene.json open, 3D view, the camera moved close to the Helmet, editing; Midnight theme, 100 % scale -->
 ![The Helmet close up in the Scene view, lit](images/editor-tour/shading-lit.jxl)
 
 <!-- screenshot: editor-tour/shading-occlusion: the same close-up with Shading on Ambient occlusion, nearly white, grey only in the Helmet's creases; feature_test sample project with scenes/feature_test.scene.json open, 3D view, the camera moved close to the Helmet, editing; Midnight theme, 100 % scale -->
@@ -1522,10 +1525,10 @@ For example, a pin on an entity destroyed during play is skipped. Pins are clear
 
 <!-- screenshot: editor-tour/menu-file: the File menu open, pointer on Save scene; feature_test sample project with scenes/feature_test.scene.json open with unsaved changes, editing; Midnight theme, 100 % scale -->
 ![The File menu](images/editor-tour/menu-file.jxl)
-<!-- screenshot: editor-tour/menu-edit: the Edit menu open with its Preferences submenu showing; otherwise as editor-tour/menu-file -->
-![The Edit menu with its Preferences submenu open](images/editor-tour/menu-edit.jxl)
+<!-- screenshot: editor-tour/menu-edit: the Edit menu open, pointer on Preferences...; otherwise as editor-tour/menu-file -->
+![The Edit menu](images/editor-tour/menu-edit.jxl)
 <!-- screenshot: editor-tour/menu-assets: the Assets menu open with its Create submenu showing; otherwise as editor-tour/menu-file -->
-![The Assets menu](images/editor-tour/menu-assets.jxl)
+![The Assets menu with its Create submenu open](images/editor-tour/menu-assets.jxl)
 <!-- screenshot: editor-tour/menu-entity: the Entity menu open with Helmet selected; otherwise as editor-tour/menu-file -->
 ![The Entity menu](images/editor-tour/menu-entity.jxl)
 <!-- screenshot: editor-tour/menu-play: the Play menu open while paused (Play and Resume enabled, Pause greyed); feature_test sample project with scenes/feature_test.scene.json open, F5 pressed then Pause clicked; Midnight theme, 100 % scale -->
@@ -1671,8 +1674,8 @@ A scene made with **New scene** has no file yet, so the first save opens **Save 
 3. Change the **Name** if you like, for example to `level1`.
 4. Press **Save**.
 
-<!-- screenshot: editor-tour/save-scene-as: the Save scene as dialog with Path "scenes/main" typed; a new project with a new scene made with File > New scene and one entity created, Ctrl+S pressed; Midnight theme, 100 % scale -->
-![The Save scene as dialog with scenes/main typed in Path](images/editor-tour/save-scene-as.jxl)
+<!-- screenshot: editor-tour/save-scene-as: the Save Scene As dialog with "main" typed in Name and the scenes folder in Location; a new project with a new scene made with File > New scene and one entity created, Ctrl+S pressed; Midnight theme, 100 % scale -->
+![The Save Scene As dialog with main typed in Name](images/editor-tour/save-scene-as.jxl)
 
 **File > Save scene as...** saves the scene under a new name, which becomes its file from then on.
 
@@ -1713,8 +1716,8 @@ the scene and offers three answers:
 leave the project, choose **Quit**, or close the window. **Apply** applies them and carries on, **Discard** drops the
 changes, and **Cancel** does nothing. When an import fails, the editor stays open and Properties shows why.
 
-<!-- screenshot: editor-tour/unsaved-changes: the Unsaved changes dialog asking about the scene 'scenes/feature_test.scene.json' before quitting; feature_test sample project with scenes/feature_test.scene.json open, Helmet moved, then File > Quit chosen; Midnight theme, 100 % scale -->
-![The Unsaved changes dialog asking whether to save the scene before quitting](images/editor-tour/unsaved-changes.jxl)
+<!-- screenshot: editor-tour/unsaved-changes: the Unsaved Changes dialog asking about the scene feature_test before quitting; feature_test sample project with scenes/feature_test.scene.json open, Helmet moved, then File > Quit chosen; Midnight theme, 100 % scale -->
+![The Unsaved Changes dialog asking whether to save the scene before quitting](images/editor-tour/unsaved-changes.jxl)
 
 ### Where your files live
 

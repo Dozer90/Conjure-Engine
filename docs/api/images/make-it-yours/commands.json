@@ -5,30 +5,26 @@
   },
   "requests": [
     {
+      "id": "r0",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 300
+      }
+    },
+    {
+      "id": "r00",
+      "cmd": "console.clear"
+    },
+    {
       "click": [
         69,
         13
       ]
     },
     {
-      "move": [
+      "click": [
         100,
-        147
-      ]
-    },
-    {
-      "move": [
-        160,
-        142
-      ]
-    },
-    {
-      "shot": "preferences-menu",
-      "crop": [
-        36,
-        0,
-        323,
-        197
+        148
       ]
     },
     {
@@ -38,7 +34,14 @@
       ]
     },
     {
-      "key": "escape"
+      "shot": "preferences",
+      "crop": [
+        510,
+        282,
+        900,
+        560
+      ],
+      "cursor": false
     },
     {
       "key": "escape"
@@ -78,7 +81,7 @@
     {
       "click": [
         300,
-        305
+        328
       ]
     },
     {
@@ -273,7 +276,7 @@
     {
       "click": [
         300,
-        305
+        328
       ]
     },
     {

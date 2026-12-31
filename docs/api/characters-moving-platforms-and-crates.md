@@ -57,6 +57,7 @@ Use **Add Component** at the bottom of the Inspector. Keep the defaults except w
    it on when the crate arrives.
 
 <!-- screenshot: characters-moving-platforms-and-crates/deck: Rider on Deck beside Ground, Crate, and Plate with Deck selected and its components visible; Pier, Main, editing, Midnight, 100 % scale, 1920x1080 -->
+![Rider standing on the selected Deck, with Ground, Crate, and Plate behind it](images/characters-moving-platforms-and-crates/deck.jxl)
 
 ## Add one script to the plate
 
@@ -155,6 +156,7 @@ For a jump that accepts an early or late tap, try [A Jump That Feels Right](reci
    so walking onto the plate yourself cannot turn the light on.
 
 <!-- screenshot: characters-moving-platforms-and-crates/arrival: the lit crate on the plate and the Console message; Pier, Main, playing, Game tab active after the push, no selection, Midnight, 100 % scale, 1920x1080 -->
+![The crate on the lit plate, and the message Crate on plate in the Console](images/characters-moving-platforms-and-crates/arrival.jxl)
 
 ## What happens when you jump off?
 

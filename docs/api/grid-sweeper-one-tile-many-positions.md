@@ -20,6 +20,7 @@ safe first moves from the bottom left. The board will be ready for the drone.
    in the Inspector tells you that this object already uses Cell. Count it as your first square.
 
 <!-- screenshot: grid-sweeper-one-tile-many-positions/prefab: the first tile's Prefab banner and Cell in Assets; Grid Sweeper editing relay with the first tile selected after Create Prefab, prefabs open, Midnight theme, 100 % scale -->
+![The first tile with its Prefab banner in the Inspector, and Cell in the prefabs folder](images/grid-sweeper-one-tile-many-positions/prefab.jxl)
 
 ## Make the Top Row
 
@@ -75,6 +76,7 @@ neighbours. A zero clears them both, so the drone will be able to fly up or righ
 back to the start. The other 30 tiles should still show stitches.
 
 <!-- screenshot: grid-sweeper-one-tile-many-positions/start: the complete board with the starting zero and the two white tabs; Grid Sweeper editing relay, the bottom-left tile selected with Sprite open in the Inspector, Game visible, Midnight theme, 100 % scale -->
+![The complete board, with the zero in the bottom-left corner and a white tab on each square beside it](images/grid-sweeper-one-tile-many-positions/start.jxl)
 
 ## Reopen the Board
 

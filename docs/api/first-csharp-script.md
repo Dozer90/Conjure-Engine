@@ -840,6 +840,7 @@ A script that only has an error, or is not compiled yet, is not missing. The edi
 the title changes once your scripts are compiled.
 
 <!-- screenshot: first-csharp-script/missing-script: the Inspector's Missing Script section alone, tagged Game.Mover, with the Locate and Remove buttons side by side above the greyed values Speed and Turn speed; assets/scripts/Mover.cs holding the steering example of this page, compiled and attached to Player, then the file deleted and the build after it finished, Player selected, editing; Midnight theme, 100 % scale -->
+![The Missing Script section with its Locate and Remove buttons above the values it still holds](images/first-csharp-script/missing-script.jxl)
 
 Nothing is lost: the section still shows the values you set, greyed, and they stay in your scene. The Console names each
 lost class once:
@@ -905,6 +906,7 @@ Older versions of Conjure kept the scripts in a `scripts` folder beside `assets`
 editor lists the files and offers to move them.
 
 <!-- screenshot: first-csharp-script/move-scripts: the Move Scripts dialog naming the scripts Door.cs and Swing.cs, with the buttons Move and Not Now; a project whose folder holds scripts/Door.cs, scripts/Swing.cs and scripts/Game.csproj beside assets, just opened; Midnight theme, 100 % scale -->
+![The Move Scripts dialog listing the files it will move into assets](images/first-csharp-script/move-scripts.jxl)
 
 - **Move** moves every script into `assets/scripts`, with its subfolders, and compiles them. `Game.csproj` moves to the
   project's folder, with your packages and settings. **Undo** takes the move back.

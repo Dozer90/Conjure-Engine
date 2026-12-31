@@ -1,0 +1,442 @@
+{
+  "project": "samples/games/grid_sweeper",
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "scene.save"
+    },
+    {
+      "id": "r2",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r3",
+      "cmd": "selection.clear"
+    },
+    {
+      "click": [
+        287,
+        13
+      ]
+    },
+    {
+      "click": [
+        300,
+        152
+      ]
+    },
+    {
+      "click": [
+        560,
+        680
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r4",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "registry",
+      "crop": [
+        510,
+        282,
+        900,
+        560
+      ],
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "id": "r5",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Drone"
+        ]
+      }
+    },
+    {
+      "id": "r6",
+      "cmd": "play.start"
+    },
+    {
+      "click": [
+        352,
+        81
+      ]
+    },
+    {
+      "click": [
+        400,
+        760
+      ]
+    },
+    {
+      "id": "r7",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "id": "r8",
+      "cmd": "input.inject",
+      "args": {
+        "key": "ENTER",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r9",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r10",
+      "cmd": "input.inject",
+      "args": {
+        "key": "RIGHT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r11",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r12",
+      "cmd": "input.inject",
+      "args": {
+        "key": "SPACE",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r13",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r14",
+      "cmd": "input.inject",
+      "args": {
+        "key": "UP",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r15",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r16",
+      "cmd": "input.inject",
+      "args": {
+        "key": "RIGHT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r17",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r18",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "flight",
+      "cursor": false
+    },
+    {
+      "id": "r19",
+      "cmd": "input.inject",
+      "args": {
+        "key": "ESCAPE",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r20",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r21",
+      "cmd": "input.inject",
+      "args": {
+        "key": "DOWN",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r22",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r23",
+      "cmd": "input.inject",
+      "args": {
+        "key": "DOWN",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r24",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r25",
+      "cmd": "input.inject",
+      "args": {
+        "key": "ENTER",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r26",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r27",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r28",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r29",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r30",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r31",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r32",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r33",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r34",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r35",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r36",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r37",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r38",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r39",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r40",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r41",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r42",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r43",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r44",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r45",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r46",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r47",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r48",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r49",
+      "cmd": "input.inject",
+      "args": {
+        "key": "LEFT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r50",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r51",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "volume",
+      "cursor": false
+    }
+  ]
+}

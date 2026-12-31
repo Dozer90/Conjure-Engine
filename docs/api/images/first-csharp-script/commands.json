@@ -1,10 +1,44 @@
 {
+  "files": {
+    "Old Game/scripts/Door.cs": "using Conjure;\n\nnamespace Game;\n\npublic sealed class Door : ScriptBehaviour\n{\n}\n",
+    "Old Game/scripts/Swing.cs": "using Conjure;\n\nnamespace Game;\n\npublic sealed class Swing : ScriptBehaviour\n{\n}\n",
+    "Old Game/scripts/Game.csproj": "<Project Sdk=\"Microsoft.NET.Sdk\">\n</Project>\n"
+  },
   "requests": [
+    {
+      "id": "old",
+      "cmd": "project.create",
+      "args": {
+        "path": "${work}/Old Game",
+        "name": "Old Game",
+        "template": "empty"
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "move-scripts",
+      "crop": [
+        700,
+        380,
+        520,
+        320
+      ],
+      "waitFrames": 60,
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
     {
       "id": "r1",
       "cmd": "project.create",
       "args": {
-        "path": "${work}",
+        "path": "${work}/My Game",
         "name": "My Game"
       }
     },
@@ -68,9 +102,21 @@
       ]
     },
     {
+      "move": [
+        124,
+        42
+      ]
+    },
+    {
+      "move": [
+        200,
+        42
+      ]
+    },
+    {
       "click": [
-        145,
-        116
+        248,
+        86
       ]
     },
     {
@@ -109,7 +155,7 @@
     {
       "click": [
         145,
-        138
+        95
       ],
       "until": "script.reloaded"
     },
@@ -165,7 +211,7 @@
     {
       "click": [
         205,
-        138
+        258
       ]
     },
     {
@@ -205,13 +251,13 @@
     },
     {
       "move": [
-        388,
+        352,
         81
       ]
     },
     {
       "click": [
-        388,
+        352,
         81
       ]
     },
@@ -281,13 +327,13 @@
     },
     {
       "move": [
-        310,
+        292,
         81
       ]
     },
     {
       "click": [
-        310,
+        292,
         81
       ]
     },
@@ -295,15 +341,71 @@
       "shot": "inspector-script-fields",
       "crop": [
         1580,
-        565,
+        591,
         340,
-        176
+        178
       ],
       "cursor": false
     },
     {
       "id": "r26",
       "cmd": "play.stop"
+    },
+    {
+      "id": "set",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Player",
+        "path": "script.scripts[0].fields",
+        "value": {
+          "Speed": 8,
+          "TurnSpeed": 90
+        }
+      }
+    },
+    {
+      "id": "other",
+      "cmd": "script.write",
+      "args": {
+        "path": "Door.cs",
+        "source": "using Conjure;\n\nnamespace Game;\n\npublic sealed class Door : ScriptBehaviour\n{\n}\n"
+      }
+    },
+    {
+      "id": "gone",
+      "cmd": "asset.delete",
+      "args": {
+        "asset": "scripts/Mover.cs",
+        "force": true
+      }
+    },
+    {
+      "id": "built",
+      "cmd": "script.compile"
+    },
+    {
+      "id": "loaded",
+      "cmd": "script.reload"
+    },
+    {
+      "id": "player",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Player"
+        ]
+      }
+    },
+    {
+      "shot": "missing-script",
+      "crop": [
+        1580,
+        590,
+        340,
+        126
+      ],
+      "waitFrames": 30,
+      "cursor": false
     },
     {
       "id": "r27",
@@ -326,17 +428,17 @@
     {
       "click": [
         145,
-        138
+        95
       ],
       "until": "script.compiled"
     },
     {
       "shot": "script-errors",
       "crop": [
-        738,
-        466,
-        444,
-        148
+        660,
+        400,
+        600,
+        280
       ],
       "cursor": false
     }

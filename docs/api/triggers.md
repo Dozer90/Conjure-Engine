@@ -21,6 +21,7 @@ Use a falling cube as the player so you can try the pickup without writing movem
    Leave **Motion type** at **Dynamic** so gravity pulls the cube down.
 
 <!-- screenshot: triggers/gem: Gem's Box collider in the Inspector with Is trigger ticked and both cubes visible in the Scene view; Simple scene with Ground, Gem at (0, 1.5, 0), and Player at (0, 4, 0) with a dynamic rigid body, Gem selected, editing, Midnight theme, 100 % scale, 1920x1080 -->
+![The selected Gem with Is trigger ticked, and Player above it](images/triggers/gem.jxl)
 
 If this is your first script, set up your computer with
 [Before You Start](first-csharp-script.md#before-you-start).

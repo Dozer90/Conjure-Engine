@@ -53,7 +53,8 @@ and save it. Have one picture file of your own ready: a PNG, JPEG, TGA, BMP or J
 2. The start screen opens with **Recent Projects**, **New Project**, and **Open Project...**. The recent list is empty
    the first time.
 
-<!-- screenshot: start-here/start-screen: the start screen on a first run, the Recent projects list empty, with New project filled in (Name "My Game", Folder a full path); Midnight theme, 100 % scale -->
+<!-- screenshot: start-here/start-screen: the New Project tab of the start screen, with "My Game" in Project name, a folder in Location, and the Empty template chosen; Midnight theme, 100 % scale -->
+![The New Project tab with a name, a folder, and the Empty template chosen](images/start-here/start-screen.jxl)
 
 ### Create a project
 
@@ -78,7 +79,8 @@ scripts, so:
 
 Normally the editor remembers that you trust that folder, so it asks only until then.
 
-<!-- screenshot: start-here/trust-question: the Trust this project? dialog over the start screen, asking about a project folder copied from elsewhere; Midnight theme, 100 % scale -->
+<!-- screenshot: start-here/trust-question: the Trust This Project question over the start screen, about a project in a folder that already existed; Midnight theme, 100 % scale -->
+![The Trust This Project question](images/start-here/trust-question.jxl)
 
 > [!NOTE]
 > Once a project is open, **File > New project...** and **File > Open project...** do the same as the start screen,
@@ -92,7 +94,8 @@ bottom. [The editor tour](editor-tour.md) explains each of them.
 
 The editor has already opened `assets/scenes/main.scene.json`. With **Empty**, the Hierarchy has no objects yet.
 
-<!-- screenshot: start-here/no-scene: the workspace right after "My Game" opened for the first time, in the default layout, the Hierarchy saying "No scene open" and the Scene view "No scene is open"; Midnight theme, 100 % scale -->
+<!-- screenshot: start-here/new-project: the workspace right after "My Game" opened for the first time, in the default layout, the Hierarchy showing the main scene without objects, and the Scene view showing only the grid; Midnight theme, 100 % scale -->
+![The new, empty project in the default layout](images/start-here/new-project.jxl)
 
 The Scene view shows a grid on the ground, seen through the editor's own camera. The **Game** tab shows what your
 game's camera sees. For now it says **No camera shows the game: give an enabled entity a camera component**.
@@ -100,8 +103,6 @@ game's camera sees. For now it says **No camera shows the game: give an enabled 
 To look around the Scene view, drag with the right mouse button to swing the view around the point it looks at, drag
 with the middle button to move it sideways, and turn the mouse wheel to zoom. With the pointer over the view, press F
 to frame the selected entity.
-
-<!-- screenshot: start-here/new-scene: after File > New scene in "My Game": the title area reading "My Game / Untitled", the Hierarchy showing the empty Untitled scene, the Scene view showing only the grid, nothing selected; Midnight theme, 100 % scale -->
 
 ### Add a camera
 
@@ -119,6 +120,7 @@ The Hierarchy now shows a camera icon beside Camera, and the Game tab shows the 
 The view is still empty: there is nothing in front of the camera yet.
 
 <!-- screenshot: start-here/add-component: the entity "Camera" selected, the Inspector showing its name and Transform, and the Add component menu open with "camera" typed in its filter; Midnight theme, 100 % scale -->
+![The Add Component list, filtered to camera](images/start-here/add-component.jxl)
 
 ### Add a picture
 
@@ -136,8 +138,8 @@ picture standing in the scene.
 The picture appears in the Scene view as a square one unit across, standing at the centre of the scene. Change the
 sprite's **Size** if your picture is not square.
 
-<!-- screenshot: start-here/drag-picture: the entity "Picture" selected, picture.png dragged from its row in the Assets panel onto the Sprite section's Texture field, which is outlined, the file's name at the pointer; Midnight theme, 100 % scale -->
-<!-- screenshot: start-here/sprite-texture: the entity "Picture" selected, the Inspector's Sprite section with Texture showing picture.png, the Scene view showing the picture at the centre of the grid; Midnight theme, 100 % scale -->
+<!-- screenshot: start-here/sprite-texture: the entity "Picture" selected, the Sprite section in the Inspector with the picture in Texture, and the picture at the centre of the grid in the Scene view; Midnight theme, 100 % scale -->
+![The picture in the Scene view, with its Sprite section in the Inspector](images/start-here/sprite-texture.jxl)
 
 Every other component is added the same way. **Add component** lists all of them, such as **Light**, **Rigid body**
 and **Audio source**.
@@ -157,7 +159,9 @@ looks along its blue Z axis, towards minus Z, so move the camera back along that
 If you move something by mistake, **Edit > Undo** (Ctrl+Z) puts it back.
 
 <!-- screenshot: start-here/move-gizmo: the Scene tab in front, "Camera" selected with the Move tool, its gizmo arrows showing, the Inspector's Transform Position reading 0, 0, 3; Midnight theme, 100 % scale -->
+![The selected camera with the Move tool's arrows, three metres in front of the picture](images/start-here/move-gizmo.jxl)
 <!-- screenshot: start-here/game-view: the Game tab in front while editing, showing the picture in the middle of the camera's view; Midnight theme, 100 % scale -->
+![The Game tab showing the picture through the camera](images/start-here/game-view.jxl)
 
 ### Play and stop
 
@@ -179,6 +183,7 @@ What Play changes, and what Stop puts back:
 - Changes to the project's files are not undone by Stop. An asset you import while playing stays imported.
 
 <!-- screenshot: start-here/playing: playing, the Scene tab in front, "Picture" selected and moved up along Y with the gizmo, the play outline round the view, the Hierarchy's dot beside Picture, the toolbar showing Pause, Stop and Step; Midnight theme, 100 % scale -->
+![The picture moved up while the game plays](images/start-here/playing.jxl)
 
 ### Save the scene
 
@@ -186,8 +191,6 @@ Press Ctrl+S, or choose **File > Save scene**. The editor saves your changes in 
 The dot that marked the scene's unsaved changes disappears.
 
 Next time, open `My Game` from **Recent Projects** on the start screen. The same scene opens with it.
-
-<!-- screenshot: start-here/save-scene-as: the Save scene as dialog with Path set to "scenes/main", the scene still Untitled behind it; Midnight theme, 100 % scale -->
 
 ## Where to go next
 

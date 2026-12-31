@@ -1,0 +1,1029 @@
+{
+  "files": {
+    "Pictures/Dishes.jxl": {
+      "copy": "samples/games/grid_sweeper/inputs/Dishes.jxl"
+    },
+    "Pictures/Relay.jxl": {
+      "copy": "samples/games/grid_sweeper/inputs/Relay.jxl"
+    }
+  },
+  "requests": [
+    {
+      "click": [
+        845,
+        333
+      ]
+    },
+    {
+      "click": [
+        950,
+        375
+      ]
+    },
+    {
+      "key": "end"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "text": "Grid Sweeper"
+    },
+    {
+      "click": [
+        950,
+        406
+      ]
+    },
+    {
+      "key": "end"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "text": "C:\\Games"
+    },
+    {
+      "click": [
+        760,
+        526
+      ]
+    },
+    {
+      "click": [
+        982,
+        474
+      ]
+    },
+    {
+      "click": [
+        982,
+        549
+      ]
+    },
+    {
+      "click": [
+        1005,
+        617
+      ]
+    },
+    {
+      "drag": [
+        [
+          1208,
+          520
+        ],
+        [
+          1208,
+          720
+        ]
+      ]
+    },
+    {
+      "click": [
+        1005,
+        500
+      ]
+    },
+    {
+      "click": [
+        1005,
+        544
+      ]
+    },
+    {
+      "click": [
+        1005,
+        610
+      ]
+    },
+    {
+      "click": [
+        1005,
+        632
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r1",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 10
+      }
+    },
+    {
+      "shot": "starter",
+      "crop": [
+        660,
+        80,
+        600,
+        660
+      ],
+      "cursor": false
+    },
+    {
+      "id": "r2",
+      "cmd": "project.create",
+      "args": {
+        "path": "${work}/Grid Sweeper",
+        "name": "Grid Sweeper",
+        "template": "empty",
+        "starter": [
+          "sounds.step",
+          "sounds.switch",
+          "sounds.pickup",
+          "sounds.win",
+          "sounds.lose"
+        ]
+      }
+    },
+    {
+      "id": "r3",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "id": "r4",
+      "cmd": "project.set_settings",
+      "args": {
+        "settings": {
+          "window": {
+            "width": 1280,
+            "height": 720,
+            "aspect_ratio": "16:9"
+          }
+        }
+      }
+    },
+    {
+      "id": "r5",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "camera",
+        "name": "Camera",
+        "position": [
+          0,
+          -0.05,
+          10
+        ]
+      }
+    },
+    {
+      "id": "r6",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Camera",
+        "path": "camera.cameraData.projection",
+        "value": "ORTHOGRAPHIC"
+      }
+    },
+    {
+      "id": "r7",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Camera",
+        "path": "camera.cameraData.orthographicHeight",
+        "value": 9
+      }
+    },
+    {
+      "id": "r8",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Camera",
+        "path": "camera.postProcess",
+        "value": false
+      }
+    },
+    {
+      "id": "r9",
+      "cmd": "asset.import",
+      "args": {
+        "source": "${work}/Pictures/Dishes.jxl",
+        "destination": "Dishes.jxl",
+        "options": {
+          "colourSpace": "srgb",
+          "filter": "linear",
+          "wrap": "clamp",
+          "generateMips": true,
+          "pixelsPerUnit": 80
+        }
+      }
+    },
+    {
+      "id": "r10",
+      "cmd": "asset.import",
+      "args": {
+        "source": "${work}/Pictures/Relay.jxl",
+        "destination": "Relay.jxl",
+        "options": {
+          "colourSpace": "srgb",
+          "filter": "linear",
+          "wrap": "clamp",
+          "generateMips": true,
+          "pixelsPerUnit": 128
+        }
+      }
+    },
+    {
+      "id": "r11",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "id": "r12",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "sprite",
+        "name": "Dishes",
+        "position": [
+          0,
+          -0.05,
+          -1
+        ],
+        "texture": "assets://Dishes.jxl"
+      }
+    },
+    {
+      "id": "r13",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Dishes",
+        "path": "sprite.layer",
+        "value": -1
+      }
+    },
+    {
+      "id": "r14",
+      "cmd": "console.clear"
+    },
+    {
+      "click": [
+        110,
+        864
+      ]
+    },
+    {
+      "text": "Relay"
+    },
+    {
+      "click": [
+        300,
+        922
+      ],
+      "button": "right"
+    },
+    {
+      "click": [
+        345,
+        846
+      ]
+    },
+    {
+      "click": [
+        1760,
+        516
+      ]
+    },
+    {
+      "id": "r15",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 20
+      }
+    },
+    {
+      "click": [
+        945,
+        353
+      ]
+    },
+    {
+      "key": "end"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "text": "8"
+    },
+    {
+      "click": [
+        1043,
+        353
+      ]
+    },
+    {
+      "key": "end"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "text": "8"
+    },
+    {
+      "click": [
+        1150,
+        316
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r16",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 20
+      }
+    },
+    {
+      "shot": "cut",
+      "crop": [
+        672,
+        280,
+        576,
+        520
+      ],
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "click": [
+        110,
+        864
+      ]
+    },
+    {
+      "key": "end"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "click": [
+        1618,
+        81
+      ]
+    },
+    {
+      "id": "r17",
+      "cmd": "asset.import",
+      "args": {
+        "source": "${work}/Pictures/Relay.jxl",
+        "destination": "Relay.jxl",
+        "options": {
+          "colourSpace": "srgb",
+          "filter": "linear",
+          "wrap": "clamp",
+          "generateMips": true,
+          "pixelsPerUnit": 128,
+          "spriteSheet": {
+            "mode": "grid",
+            "x": 8,
+            "y": 8
+          }
+        },
+        "overwrite": true
+      }
+    },
+    {
+      "id": "r18",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "sprite",
+        "name": "A1",
+        "position": [
+          -2.5,
+          2.5,
+          0
+        ],
+        "texture": "assets://Relay.jxl"
+      }
+    },
+    {
+      "id": "r19",
+      "cmd": "component.remove",
+      "args": {
+        "entity": "A1",
+        "type": "sprite_animation"
+      }
+    },
+    {
+      "id": "r20",
+      "cmd": "component.set",
+      "args": {
+        "entity": "A1",
+        "path": "sprite.uvRect",
+        "value": [
+          0,
+          0,
+          0.125,
+          0.125
+        ]
+      }
+    },
+    {
+      "id": "r21",
+      "cmd": "scene.save"
+    },
+    {
+      "id": "r22",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r23",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "A1"
+        ]
+      }
+    },
+    {
+      "click": [
+        352,
+        81
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r24",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "first-tile",
+      "cursor": false
+    }
+  ]
+}

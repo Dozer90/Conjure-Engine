@@ -317,8 +317,8 @@ They start hidden.
 2. To hear the slider, open **Sound Groups** in Project Settings, choose **Add**, and name the group `Music`.
    Choose **Apply** under **List Changes**. Then set **Sound Group** to `Music` on each audio source that plays
    music. The group works from the next Play.
-3. In **Window** > **AI Session**, enter `ui.generate` and press Enter. Wait for the editor to compile the
-   [generated C# code](generated-ui-code.md).
+3. Press **Generate UI** beside **Registry**. Wait for the line under it to say that your scripts are compiled, with the
+   [generated C# code](generated-ui-code.md) among them.
 
 ## Run The Round
 

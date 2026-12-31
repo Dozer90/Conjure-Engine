@@ -31,7 +31,8 @@ Click the **Game** tab beside the Scene view and watch it as you change a value.
 | Ambient occlusion | Corners and places where objects meet look darker, especially out of direct light. Under **Ambient Occlusion**, start with **Radius** at **1** metre and compare **Intensity** at **0** and **1**. |
 | Anti-aliasing | Smooth jagged edges under **Anti-Aliasing** with **MSAA** at **2x** if available. Try **Post** at **FXAA** to soften edges in the finished picture, on its own or together with MSAA. |
 
-<!-- screenshot: post-processing/rendering: Project Settings on Rendering with Post Process expanded, showing Exposure compensation and Bloom intensity; Simple scene with a cube at (0, 0.5, 0) in Edit, Camera override off, project defaults, Game panel visible, Midnight theme, 100 % scale, 1920x1080 -->
+<!-- screenshot: post-processing/rendering: Project Settings on Rendering with Post Process expanded, showing Exposure compensation and Bloom intensity; Simple scene with a cube at (0, 0.5, 0) in Edit, Camera override off, project defaults, the Project Settings window alone, Midnight theme, 100 % scale, 1920x1080 -->
+![The Rendering page of Project Settings with Post Process open](images/post-processing/rendering.jxl)
 
 ## Choose Which Settings Win
 
@@ -60,6 +61,7 @@ A script that sets [`Rendering.AntiAliasing`](csharp/Conjure/Rendering.md) takes
 both project and scene for all views.
 
 <!-- screenshot: post-processing/camera: the Post process switch on Camera and the separate Post process component with Override post process ticked; Simple scene, Camera selected, both sections open in the Inspector, editing, Midnight theme, 100 % scale, 1920x1080 -->
+![A camera's Post process switch, and its Post process component with the override ticked](images/post-processing/camera.jxl)
 
 ## Change the Picture in One Area
 
@@ -104,6 +106,7 @@ manual brightness and adapts from there.
 A volume can't change shadows or anti-aliasing.
 
 <!-- screenshot: post-processing/volume: the Post Process Volume section with Shape on Box, Fade 4, and Compensation ticked at 2; Simple scene with an empty entity holding the volume selected, editing, Midnight theme, 100 % scale, 1920x1080 -->
+![A Post Process Volume around the cube, with Compensation ticked in the Inspector](images/post-processing/volume.jxl)
 
 ## Brighten One Camera from a Script
 

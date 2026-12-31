@@ -12,8 +12,8 @@ Try one of these scripts in a **Simple** scene. Each recipe stands on its own. S
 <!-- doc-content:body:start -->
 For the three recipes with screens, save the UI documents in `assets/ui` first. Add the entries you need to
 [the registry](ui-registry.md#a-registry) in `assets/ui/project.uiregistry.json`, with `"create": "STARTUP"`.
-Select the registry under **Project Settings > UI**. In **Window > AI Session**, enter `ui.generate` and press
-Enter. Wait for the [screen scripts](generated-ui-code.md#generating-the-code) to compile before adding yours.
+Select the registry under **Project Settings > UI** and press **Generate UI** beside it. Wait for the
+[screen scripts](generated-ui-code.md#generating-the-code) to compile before adding yours.
 
 ## Pause the Game
 

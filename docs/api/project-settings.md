@@ -7,7 +7,8 @@
 Your project's settings live in its `.cnjr` file. The **Project Settings** window lets you change them without
 opening the file. Choose **Window > Project Settings** to open it, and press Escape to close it.
 
-<!-- screenshot: project-settings/ui-section: the Project Settings window on its UI page, showing the Registry and Default font rows; a new project in which an AI agent made the first UI document with ui.create, so Registry and Default font are set, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: project-settings/ui-section: the Project Settings window on its UI page, showing Registry with the Generate UI button and its checkbox, Start screen, and Default font; a new project in which an AI agent made the first UI document with ui.create, so Registry and Default font are set, editing; Midnight theme, 100 % scale -->
+![The UI page of Project Settings, with the Generate UI button beside the registry](images/project-settings/ui-section.jxl)
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->

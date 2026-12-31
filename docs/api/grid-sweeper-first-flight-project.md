@@ -38,7 +38,8 @@ out of your game for now. Before lesson three, install the
    and **Aspect ratio** to **16:9**. Press Escape. Open **Game**. The message about having no camera
    is expected in this empty scene.
 
-<!-- screenshot: grid-sweeper-first-flight-project/starter: Empty template and the five chosen sounds visible in New Project; Grid Sweeper before creation, Sounds expanded, Midnight theme, 100 % scale -->
+<!-- screenshot: grid-sweeper-first-flight-project/starter: the Empty template, and four of the five chosen sounds ticked in New Project; Grid Sweeper before creation, Sounds expanded and scrolled to its end, Midnight theme, 100 % scale -->
+![New Project with the Empty template and the chosen sounds ticked](images/grid-sweeper-first-flight-project/starter.jxl)
 
 ## Frame the Background
 
@@ -68,6 +69,7 @@ is 16 metres wide and 9 high, exactly the view you set up. Moving both camera an
    by position, so you can leave the [frame names](sprite-sheets.md) as they are.
 
 <!-- screenshot: grid-sweeper-first-flight-project/cut: Relay divided into eight columns and eight rows with a 128 by 128 frame; Grid Sweeper editing the first scene, Relay.jxl selected in Cut Sprite Sheet before Apply, Midnight theme, 100 % scale -->
+![Relay cut into eight columns and eight rows in the Cut Sprite Sheet window](images/grid-sweeper-first-flight-project/cut.jxl)
 
 ## Put the First Tile on the Board
 
@@ -82,6 +84,7 @@ is 16 metres wide and 9 high, exactly the view you set up. Moving both camera an
    centred at (440, 156).
 
 <!-- screenshot: grid-sweeper-first-flight-project/first-tile: Game showing the single stitched tile and dishes with the tile's Sprite settings; Grid Sweeper editing before adding any other cells, the tile selected, Midnight theme, 100 % scale -->
+![The first stitched tile over the dishes in the Game panel, with its Sprite settings beside it](images/grid-sweeper-first-flight-project/first-tile.jxl)
 
 ## Save the Starting View
 

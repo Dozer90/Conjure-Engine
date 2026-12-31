@@ -1,0 +1,381 @@
+{
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "project.create",
+      "args": {
+        "path": "${work}",
+        "name": "Ribbon",
+        "template": "simple"
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "id": "r3",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r4",
+      "cmd": "entity.create",
+      "args": {
+        "name": "Line"
+      }
+    },
+    {
+      "id": "r5",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Line",
+        "position": [
+          0,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r6",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Line",
+        "type": "line"
+      }
+    },
+    {
+      "id": "r7",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Line",
+        "path": "line.points",
+        "value": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            1,
+            1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "id": "r8",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Line",
+        "path": "line.pointCount",
+        "value": 3
+      }
+    },
+    {
+      "id": "r9",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Line",
+        "path": "line.closed",
+        "value": true
+      }
+    },
+    {
+      "id": "r10",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Line",
+        "path": "line.startColour",
+        "value": [
+          1,
+          0.62,
+          0.12,
+          1
+        ]
+      }
+    },
+    {
+      "id": "r11",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Line",
+        "path": "line.endColour",
+        "value": [
+          1,
+          0.25,
+          0.05,
+          1
+        ]
+      }
+    },
+    {
+      "id": "r12",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Line"
+        ]
+      }
+    },
+    {
+      "click": [
+        1612,
+        705
+      ]
+    },
+    {
+      "id": "r13",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          1.6,
+          2.2,
+          3.6
+        ],
+        "target": [
+          0.5,
+          1.3,
+          0
+        ]
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r14",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "bent-line",
+      "cursor": false
+    },
+    {
+      "id": "r15",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "Line"
+      }
+    },
+    {
+      "id": "r16",
+      "cmd": "entity.create",
+      "args": {
+        "name": "Sword"
+      }
+    },
+    {
+      "id": "r17",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Sword",
+        "position": [
+          0,
+          0.5,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          80
+        ]
+      }
+    },
+    {
+      "id": "r18",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "cube",
+        "name": "Blade",
+        "parent": "Sword"
+      }
+    },
+    {
+      "id": "r19",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Sword/Blade",
+        "position": [
+          0,
+          0.9,
+          0
+        ],
+        "scale": [
+          0.09,
+          1.2,
+          0.03
+        ]
+      }
+    },
+    {
+      "id": "r20",
+      "cmd": "entity.create",
+      "args": {
+        "name": "Tip",
+        "parent": "Sword"
+      }
+    },
+    {
+      "id": "r21",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Sword/Tip",
+        "position": [
+          0,
+          1.5,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r22",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Sword/Tip",
+        "type": "trail"
+      }
+    },
+    {
+      "id": "r23",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Sword/Tip",
+        "path": "trail.startWidth",
+        "value": 0.16
+      }
+    },
+    {
+      "id": "r24",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Sword/Tip",
+        "path": "trail.startColour",
+        "value": [
+          1,
+          0.62,
+          0.12,
+          1
+        ]
+      }
+    },
+    {
+      "id": "r25",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Sword/Tip",
+        "path": "trail.endColour",
+        "value": [
+          1,
+          0.25,
+          0.05,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r26",
+      "cmd": "script.write",
+      "args": {
+        "path": "SwingSword.cs",
+        "source": "using System;\nusing System.Numerics;\nusing Conjure;\n\nnamespace Game;\n\npublic sealed class SwingSword : ScriptBehaviour\n{\n    public float DegreesPerSecond = 300.0f;\n\n    private float _angle = 80.0f;\n\n    protected override void OnUpdate(float deltaTime)\n    {\n        _angle = MathF.Max(-70.0f, _angle - DegreesPerSecond * deltaTime);\n        var blade = Transform;\n        blade.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, _angle * MathF.PI / 180.0f);\n    }\n}\n"
+      }
+    },
+    {
+      "id": "r27",
+      "cmd": "script.compile"
+    },
+    {
+      "id": "r28",
+      "cmd": "script.reload"
+    },
+    {
+      "id": "r29",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r30",
+      "cmd": "script.attach",
+      "args": {
+        "entity": "Sword",
+        "className": "Game.SwingSword"
+      }
+    },
+    {
+      "id": "r31",
+      "cmd": "scene.save"
+    },
+    {
+      "id": "r32",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          0.4,
+          1.7,
+          5.2
+        ],
+        "target": [
+          0.4,
+          1.3,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r33",
+      "cmd": "play.start"
+    },
+    {
+      "id": "r34",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 18
+      }
+    },
+    {
+      "id": "r35",
+      "cmd": "play.pause"
+    },
+    {
+      "click": [
+        292,
+        81
+      ]
+    },
+    {
+      "id": "r36",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Sword/Tip"
+        ]
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "sword-swing",
+      "cursor": false,
+      "waitFrames": 20
+    }
+  ]
+}

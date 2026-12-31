@@ -12,7 +12,7 @@ for each event, and each registry entry becomes a property of `UI.Instances`: th
 <!-- doc-content:body:start -->
 ## Generating the code
 
-Open **Edit** > **Project Settings...**, choose the **UI** page, and press **Generate UI** beside **Registry**. The
+Open **Window** > **Project Settings**, choose the **UI** page, and press **Generate UI** beside **Registry**. The
 line underneath says when your UI names are out of date, and what became of the last generation.
 
 **Recompile scripts after UI regeneration**, under **Registry**, compiles your scripts as soon as the new names are

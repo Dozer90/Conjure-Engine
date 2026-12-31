@@ -1,0 +1,165 @@
+{
+  "project": "samples/games/grid_sweeper",
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "component.remove",
+      "args": {
+        "entity": "Drone",
+        "type": "script"
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "scene.save"
+    },
+    {
+      "id": "r3",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r4",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Drone"
+        ]
+      }
+    },
+    {
+      "click": [
+        352,
+        81
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r5",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "drone",
+      "cursor": false
+    },
+    {
+      "id": "r6",
+      "cmd": "script.write",
+      "args": {
+        "path": "Flight.cs",
+        "source": "using Conjure;\n\nnamespace Game;\n\n// One behaviour on the drone handles each press once, even if several keys arrive together.\npublic sealed class Flight : ScriptBehaviour\n{\n    private Survey _board = null!;\n    private BoardView _view = null!;\n\n    protected override void OnStart()\n    {\n        _view = new BoardView(Entity);\n        StartFlight(0);\n    }\n\n    protected override void OnReload()\n    {\n        OnStart();\n    }\n\n    private void StartFlight(int route)\n    {\n        _board = new Survey(route);\n        Refresh();\n    }\n\n    private static bool Pressed(Key arrow, Key letter, GamepadButton pad) =>\n        (!UI.CapturesKeyboard && (Input.IsKeyPressed(arrow) || Input.IsKeyPressed(letter)))\n        || (!UI.CapturesGamepad && Input.IsGamepadButtonPressed(0, pad));\n\n    protected override void OnUpdate(float deltaTime)\n    {\n        if (!UI.CapturesKeyboard)\n        {\n            if (Input.IsKeyPressed(Key.Num1))\n            {\n                StartFlight(0);\n                return;\n            }\n            if (Input.IsKeyPressed(Key.Num2))\n            {\n                StartFlight(1);\n                return;\n            }\n            if (Input.IsKeyPressed(Key.Num3))\n            {\n                StartFlight(2);\n                return;\n            }\n            if (Input.IsKeyPressed(Key.R))\n            {\n                StartFlight(_board.Route);\n                return;\n            }\n\n        }\n        if (_board.State != Result.Flying)\n        {\n            return;\n        }\n        if ((!UI.CapturesKeyboard && Input.IsKeyPressed(Key.Space))\n            || (!UI.CapturesGamepad && Input.IsGamepadButtonPressed(0, GamepadButton.X)))\n        {\n            if (_board.Ping())\n            {\n                Refresh();\n            }\n            else\n            {\n                Log.Info(_board.Charge < Survey.PingCost ? \"A ping costs 3 charge.\" : \"No unknown squares beside you.\");\n            }\n            return;\n        }\n\n        int column = Survey.Column(_board.Position);\n        int row = Survey.Row(_board.Position);\n        int target;\n        if (Pressed(Key.Up, Key.W, GamepadButton.DpadUp))\n        {\n            target = Survey.Index(column, row - 1);\n        }\n        else if (Pressed(Key.Right, Key.D, GamepadButton.DpadRight))\n        {\n            target = Survey.Index(column + 1, row);\n        }\n        else if (Pressed(Key.Down, Key.S, GamepadButton.DpadDown))\n        {\n            target = Survey.Index(column, row + 1);\n        }\n        else if (Pressed(Key.Left, Key.A, GamepadButton.DpadLeft))\n        {\n            target = Survey.Index(column - 1, row);\n        }\n        else if (!UI.CapturesPointer && Input.IsMouseButtonPressed(MouseButton.Left))\n        {\n            target = BoardView.Pick();\n        }\n        else\n        {\n            return;\n        }\n\n        if (_board.Step(target))\n        {\n            Refresh();\n        }\n        else\n        {\n            Log.Info(\"Choose a safe square beside the drone.\");\n        }\n    }\n\n    private void Refresh()\n    {\n        _view.Draw(_board);\n        int cell = _board.Position;\n        Log.Info($\"{_board.Name} {Survey.Label(cell)}. Reading {_board.Reading(cell)}. \" +\n            $\"Charge {_board.Charge}. Relics {_board.Collected}/{_board.Total}. {_board.State}.\");\n    }\n}\n"
+      }
+    },
+    {
+      "id": "r7",
+      "cmd": "script.compile"
+    },
+    {
+      "id": "r8",
+      "cmd": "script.reload"
+    },
+    {
+      "id": "r9",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r10",
+      "cmd": "script.attach",
+      "args": {
+        "entity": "Drone",
+        "className": "Game.Flight"
+      }
+    },
+    {
+      "id": "r11",
+      "cmd": "scene.save"
+    },
+    {
+      "id": "r12",
+      "cmd": "console.clear"
+    },
+    {
+      "click": [
+        1653,
+        864
+      ]
+    },
+    {
+      "id": "r13",
+      "cmd": "play.start"
+    },
+    {
+      "click": [
+        352,
+        81
+      ]
+    },
+    {
+      "click": [
+        400,
+        760
+      ]
+    },
+    {
+      "id": "r14",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r15",
+      "cmd": "input.inject",
+      "args": {
+        "key": "RIGHT",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r16",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "id": "r17",
+      "cmd": "input.inject",
+      "args": {
+        "key": "SPACE",
+        "holdFrames": 4
+      }
+    },
+    {
+      "id": "r18",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r19",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "ping",
+      "cursor": false
+    }
+  ]
+}

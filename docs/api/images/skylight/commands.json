@@ -1,0 +1,160 @@
+{
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "project.create",
+      "args": {
+        "path": "${work}",
+        "name": "Coast",
+        "template": "simple"
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "id": "r3",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r4",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "cube",
+        "name": "Cube",
+        "position": [
+          0,
+          0.5,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r5",
+      "cmd": "entity.set_enabled",
+      "args": {
+        "entity": "Sun",
+        "enabled": false
+      }
+    },
+    {
+      "id": "r6",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "skylight",
+        "name": "Skylight"
+      }
+    },
+    {
+      "id": "r7",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Skylight",
+        "position": [
+          0,
+          6,
+          0
+        ],
+        "rotation": [
+          75,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r8",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Skylight"
+        ]
+      }
+    },
+    {
+      "click": [
+        1495,
+        113
+      ]
+    },
+    {
+      "click": [
+        1527,
+        113
+      ]
+    },
+    {
+      "id": "r9",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          -4.6,
+          2.4,
+          1.6
+        ],
+        "target": [
+          0,
+          0.2,
+          -1.4
+        ]
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r10",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "afternoon",
+      "cursor": false
+    },
+    {
+      "id": "r11",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Skylight",
+        "path": "skylight.glow",
+        "value": 1
+      }
+    },
+    {
+      "id": "r12",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          0.9,
+          0.9,
+          -5
+        ],
+        "target": [
+          0.2,
+          1.5,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r13",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "glow",
+      "cursor": false
+    }
+  ]
+}

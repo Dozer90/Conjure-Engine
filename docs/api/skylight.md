@@ -20,6 +20,7 @@ shadow, let a day pass during Play, or use a script to bring in haze at dawn.
    watch the shadows move. Under **Sun**, tick **Shadows** if you turned them off.
 
 <!-- screenshot: skylight/afternoon: the Skylight settings and a cube casting a long shadow; Simple scene in Edit with Sun disabled, cube at (0, 0.5, 0), root Skylight selected at 17 h, Scene visible, Midnight theme, 100 % scale -->
+![A cube casting a long shadow in late afternoon light, with the Skylight settings beside it](images/skylight/afternoon.jxl)
 
 The Skylight takes the place of the scene's sky picture. Select the scene's name and look under **Sky**
 to see which object supplies the sky. Turn off all Skylights to see the picture again.
@@ -66,6 +67,7 @@ from sunlight after it passes through the air, so a sunset can give you a warm g
 makes the halo brighter and lets it reach further. The maximum is **10**. At **0**, the default, it’s off.
 
 <!-- screenshot: skylight/glow: a soft halo around the setting sun; Simple scene in Edit with Sun disabled, Skylight selected at 17 h with Glow 1 and Sun settings visible, Scene looking towards the sun, Midnight theme, 100 % scale -->
+![A soft halo around the low sun](images/skylight/glow.jxl)
 
 Use **Size** for the width of the disc in degrees. **Glow** changes the sun you see in the sky. The light on objects
 and the sun in reflections stay the same. To change the daylight itself, adjust **Colour** and **Strength**.

@@ -9,6 +9,7 @@ each child yourself or let a container arrange its children. This page covers th
 display and [game menus](game-menus.md).
 
 <!-- screenshot: ui-elements/score-hud: the Game panel while playing, showing the score display of the UI documents page (the dark root panel, the light backdrop strip, the yellow icon, "Score 1,250", the green bar a little over half full, "Playing" and the red button at the top right); a project with that document as assets/ui/hud.ui.json, registered as Hud, a script that sets Score to 1250 and MaxScore to 2000 and shows Hud, the scene saved, F5 pressed, Game tab clicked; Midnight theme, 100 % scale, window 1920x1080 -->
+![The score display with its icon, text, and bar while the game plays](images/ui-elements/score-hud.jxl)
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->

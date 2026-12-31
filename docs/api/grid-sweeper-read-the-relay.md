@@ -22,6 +22,7 @@ and read the flight instruments in the **Console**.
    The drone sits a little to the right and below the centre of the square so you can still read the zero.
 
 <!-- screenshot: grid-sweeper-read-the-relay/drone: Drone above the bottom-left plate with the zero still visible; Grid Sweeper editing relay with Drone selected, Sprite expanded and Game visible, Midnight theme, 100 % scale -->
+![The drone over the bottom-left square, with the zero still readable](images/grid-sweeper-read-the-relay/drone.jxl)
 
 ## Give the Drone a Board to Read
 
@@ -231,6 +232,7 @@ last brace to finish the class, then save.
    You can see that `B5` is safe and `C6` is broken.
 
 <!-- screenshot: grid-sweeper-read-the-relay/ping: a safe tile above the drone and a broken tile to its right after a ping; Grid Sweeper playing relay without menus after Right and Space, Drone selected, Game and Console visible, Midnight theme, 100 % scale -->
+![The board after a ping, with the safe square above the drone and the broken one to its right](images/grid-sweeper-read-the-relay/ping.jxl)
 
 ## Fly All Three Routes
 

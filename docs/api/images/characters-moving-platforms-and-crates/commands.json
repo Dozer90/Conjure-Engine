@@ -1,0 +1,439 @@
+{
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "project.create",
+      "args": {
+        "path": "${work}",
+        "name": "Pier",
+        "template": "simple"
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "id": "r3",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r4",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Ground",
+        "position": [
+          0,
+          0,
+          -7
+        ]
+      }
+    },
+    {
+      "id": "r5",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Camera",
+        "position": [
+          5,
+          5.5,
+          5
+        ],
+        "rotation": [
+          -28,
+          35,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r6",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "cube",
+        "name": "Deck",
+        "position": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r7",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Deck",
+        "position": [
+          -3,
+          -0.25,
+          0
+        ],
+        "scale": [
+          4,
+          0.5,
+          4
+        ]
+      }
+    },
+    {
+      "id": "r8",
+      "cmd": "entity.create",
+      "args": {
+        "name": "Rider"
+      }
+    },
+    {
+      "id": "r9",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Rider",
+        "position": [
+          -3,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r10",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "capsule",
+        "name": "Coat",
+        "parent": "Rider"
+      }
+    },
+    {
+      "id": "r11",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Rider/Coat",
+        "position": [
+          0,
+          0.9,
+          0
+        ],
+        "scale": [
+          1.2,
+          1.8,
+          1.2
+        ]
+      }
+    },
+    {
+      "id": "r12",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "cube",
+        "name": "Crate",
+        "position": [
+          0,
+          0.5,
+          -4
+        ]
+      }
+    },
+    {
+      "id": "r13",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "cube",
+        "name": "Plate",
+        "position": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r14",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Plate",
+        "position": [
+          0,
+          0.05,
+          -7
+        ],
+        "scale": [
+          2,
+          0.1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "r15",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "point",
+        "name": "Lamp",
+        "position": [
+          0,
+          1.6,
+          -7
+        ]
+      }
+    },
+    {
+      "id": "r16",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Deck",
+        "path": "mesh_renderer.colour",
+        "value": [
+          0.35,
+          0.55,
+          0.85,
+          1
+        ]
+      }
+    },
+    {
+      "id": "r17",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Crate",
+        "path": "mesh_renderer.colour",
+        "value": [
+          0.75,
+          0.48,
+          0.22,
+          1
+        ]
+      }
+    },
+    {
+      "id": "r18",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Plate",
+        "path": "mesh_renderer.colour",
+        "value": [
+          0.35,
+          0.7,
+          0.4,
+          1
+        ]
+      }
+    },
+    {
+      "id": "r19",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Rider",
+        "type": "character_controller"
+      }
+    },
+    {
+      "id": "r20",
+      "cmd": "component.remove",
+      "args": {
+        "entity": "Rider/Coat",
+        "type": "capsule_collider"
+      }
+    },
+    {
+      "id": "r21",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Deck",
+        "type": "rigid_body"
+      }
+    },
+    {
+      "id": "r22",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Deck",
+        "path": "rigid_body.motionType",
+        "value": "KINEMATIC"
+      }
+    },
+    {
+      "id": "r23",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Deck",
+        "type": "moving_platform"
+      }
+    },
+    {
+      "id": "r24",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Crate",
+        "type": "rigid_body"
+      }
+    },
+    {
+      "id": "r25",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Plate",
+        "path": "box_collider.isTrigger",
+        "value": true
+      }
+    },
+    {
+      "id": "r26",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Lamp",
+        "path": "light.lightData.intensity",
+        "value": 40
+      }
+    },
+    {
+      "id": "r27",
+      "cmd": "entity.set_enabled",
+      "args": {
+        "entity": "Lamp",
+        "enabled": false
+      }
+    },
+    {
+      "id": "r28",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Deck"
+        ]
+      }
+    },
+    {
+      "id": "r29",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          5,
+          6,
+          6
+        ],
+        "target": [
+          -1,
+          0,
+          -3
+        ]
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r30",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "deck",
+      "cursor": false
+    },
+    {
+      "id": "r31",
+      "cmd": "script.write",
+      "args": {
+        "path": "Crossing.cs",
+        "source": "using System;\nusing System.Numerics;\nusing Conjure;\n\nnamespace Game;\n\npublic sealed class Crossing : ScriptBehaviour\n{\n    public float Lift = 0;\n\n    private Entity deck;\n    private Entity rider;\n    private bool moving;\n\n    protected override void OnCreate()\n    {\n        deck = Entity.Find(\"Deck\");\n        rider = Entity.Find(\"Rider\");\n    }\n\n    protected override void OnFixedUpdate(float dt)\n    {\n        if (Input.IsKeyDown(Key.E))\n        {\n            moving = true;\n        }\n\n        var target = deck.Transform.World;\n        if (moving && target.Position.X < 0)\n        {\n            target.Position.X = MathF.Min(0, target.Position.X + dt);\n            target.Position.Y += Lift * dt;\n            deck.Rigidbody.MoveKinematic(target);\n        }\n\n        var controller = rider.CharacterController;\n        float y = controller.IsGrounded ? 0 : controller.Velocity.Y;\n        float z = Input.IsKeyDown(Key.W) ? -2 : 0;\n        controller.Move(new Vector3(0, y, z));\n        if (Input.IsKeyPressed(Key.Space))\n        {\n            controller.TryJump(4f);\n        }\n    }\n\n    protected override void OnTriggerEnter(Entity other)\n    {\n        if (other.Name == \"Crate\")\n        {\n            var lamp = Entity.Find(\"Lamp\");\n            lamp.Enabled = true;\n            Log.Info(\"Crate on plate\");\n        }\n    }\n}\n"
+      }
+    },
+    {
+      "id": "r32",
+      "cmd": "script.compile"
+    },
+    {
+      "id": "r33",
+      "cmd": "script.reload"
+    },
+    {
+      "id": "r34",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r35",
+      "cmd": "script.attach",
+      "args": {
+        "entity": "Plate",
+        "className": "Game.Crossing"
+      }
+    },
+    {
+      "id": "r36",
+      "cmd": "scene.save"
+    },
+    {
+      "id": "r37",
+      "cmd": "selection.clear"
+    },
+    {
+      "id": "r38",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r39",
+      "cmd": "play.start"
+    },
+    {
+      "click": [
+        352,
+        81
+      ]
+    },
+    {
+      "click": [
+        921,
+        500
+      ]
+    },
+    {
+      "id": "r40",
+      "cmd": "input.inject",
+      "args": {
+        "key": "E",
+        "holdFrames": 5
+      }
+    },
+    {
+      "id": "r41",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 200
+      }
+    },
+    {
+      "id": "r42",
+      "cmd": "input.inject",
+      "args": {
+        "key": "W",
+        "holdFrames": 190
+      }
+    },
+    {
+      "id": "r43",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 220
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "arrival",
+      "cursor": false
+    }
+  ]
+}

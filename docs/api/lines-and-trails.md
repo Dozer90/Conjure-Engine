@@ -18,6 +18,7 @@ for the path a moving object leaves behind, such as a sword swing. Both appear i
    move the whole triangle.
 
 <!-- screenshot: lines-and-trails/bent-line: the three corners of a closed Line and the expanded Points list; Simple scene in Edit, empty object at (0, 1, 0) selected with the three points above and Closed ticked, Scene visible, Midnight theme, 100 % scale -->
+![A closed Line with three corners, and its Points in the Inspector](images/lines-and-trails/bent-line.jxl)
 
 The scene saves up to 64 positions on each Line. **Point count** tells Conjure how many to use, starting
 at **[0]**. Consecutive identical positions count as one corner. An open path needs at least two points.
@@ -37,6 +38,7 @@ Press **Play** and move the sword. Each point stays where the tip passed, even a
   Switching off the component, its object, or a parent clears the stroke immediately.
 
 <!-- screenshot: lines-and-trails/sword-swing: a Trail tapering behind a moving blade; sword scene paused during a swing, child at the tip selected, Trail open with Lifetime 1 and Min distance 0.05, Scene visible, Midnight theme, 100 % scale -->
+![A Trail behind the tip of a swinging blade](images/lines-and-trails/sword-swing.jxl)
 
 A long step can draw a line right across the game. If a script jumps the object to another place, call
 `Entity.Trail.Clear()` in that same move to remove the old path. For a physics body, a jump that resets

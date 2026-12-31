@@ -1,0 +1,275 @@
+{
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "project.create",
+      "args": {
+        "path": "${work}",
+        "name": "Lantern",
+        "template": "simple"
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "id": "r3",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r4",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "cube",
+        "name": "Cube",
+        "position": [
+          0,
+          0.5,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r5",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Camera",
+        "path": "post_process.overridePostProcess",
+        "value": false
+      }
+    },
+    {
+      "id": "r6",
+      "cmd": "selection.clear"
+    },
+    {
+      "id": "r7",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          4,
+          3,
+          6
+        ],
+        "target": [
+          0,
+          0.4,
+          0
+        ]
+      }
+    },
+    {
+      "click": [
+        352,
+        81
+      ]
+    },
+    {
+      "click": [
+        287,
+        13
+      ]
+    },
+    {
+      "click": [
+        300,
+        152
+      ]
+    },
+    {
+      "click": [
+        560,
+        628
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "click": [
+        740,
+        373
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r8",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "rendering",
+      "crop": [
+        510,
+        282,
+        900,
+        560
+      ],
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "click": [
+        292,
+        81
+      ]
+    },
+    {
+      "id": "r9",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Camera",
+        "path": "post_process.overridePostProcess",
+        "value": true
+      }
+    },
+    {
+      "id": "r10",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Camera"
+        ]
+      }
+    },
+    {
+      "id": "r11",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          9,
+          6,
+          13
+        ],
+        "target": [
+          0,
+          1.4,
+          2
+        ]
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r12",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "camera",
+      "cursor": false
+    },
+    {
+      "id": "r13",
+      "cmd": "entity.create",
+      "args": {
+        "name": "Lamp Glow"
+      }
+    },
+    {
+      "id": "r14",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Lamp Glow",
+        "position": [
+          0,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r15",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Lamp Glow",
+        "type": "post_process_volume"
+      }
+    },
+    {
+      "id": "r16",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Lamp Glow",
+        "path": "post_process_volume.fadeDistance",
+        "value": 4
+      }
+    },
+    {
+      "id": "r17",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Lamp Glow",
+        "path": "post_process_volume.overrideExposureCompensation",
+        "value": true
+      }
+    },
+    {
+      "id": "r18",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Lamp Glow",
+        "path": "post_process_volume.exposureCompensation",
+        "value": 2
+      }
+    },
+    {
+      "id": "r19",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Lamp Glow"
+        ]
+      }
+    },
+    {
+      "id": "r20",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          12,
+          9,
+          16
+        ],
+        "target": [
+          0,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r21",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "volume",
+      "cursor": false
+    }
+  ]
+}

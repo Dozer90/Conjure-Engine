@@ -60,6 +60,7 @@ Attach it to an entity in your scene and press Play. The screen shows **Score 12
 **Paused**.
 
 <!-- screenshot: showing-a-screen/paused: the Game panel while playing, showing the score display with "Score 120" and "Paused" after its red button was clicked; a project with the UI documents page's example as assets/ui/hud.ui.json, registered as Hud, the generated UI code, and this page's ScoreKeeper script compiled and attached to an entity, the scene saved, F5 pressed, Game tab clicked, the red button clicked once; Midnight theme, 100 % scale, window 1920x1080 -->
+![The score display after a click on its red button, showing Paused](images/showing-a-screen/paused.jxl)
 
 ## Reaching a screen
 

@@ -1,0 +1,365 @@
+{
+  "project": "samples/games/grid_sweeper",
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "Drone"
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "scene.save"
+    },
+    {
+      "id": "r3",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r4",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "A6"
+        ]
+      }
+    },
+    {
+      "click": [
+        352,
+        81
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r5",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "start",
+      "cursor": false
+    },
+    {
+      "id": "r6",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "B1"
+      }
+    },
+    {
+      "id": "r7",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "C1"
+      }
+    },
+    {
+      "id": "r8",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "D1"
+      }
+    },
+    {
+      "id": "r9",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "E1"
+      }
+    },
+    {
+      "id": "r10",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "F1"
+      }
+    },
+    {
+      "id": "r11",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "A2"
+      }
+    },
+    {
+      "id": "r12",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "B2"
+      }
+    },
+    {
+      "id": "r13",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "C2"
+      }
+    },
+    {
+      "id": "r14",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "D2"
+      }
+    },
+    {
+      "id": "r15",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "E2"
+      }
+    },
+    {
+      "id": "r16",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "F2"
+      }
+    },
+    {
+      "id": "r17",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "A3"
+      }
+    },
+    {
+      "id": "r18",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "B3"
+      }
+    },
+    {
+      "id": "r19",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "C3"
+      }
+    },
+    {
+      "id": "r20",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "D3"
+      }
+    },
+    {
+      "id": "r21",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "E3"
+      }
+    },
+    {
+      "id": "r22",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "F3"
+      }
+    },
+    {
+      "id": "r23",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "A4"
+      }
+    },
+    {
+      "id": "r24",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "B4"
+      }
+    },
+    {
+      "id": "r25",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "C4"
+      }
+    },
+    {
+      "id": "r26",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "D4"
+      }
+    },
+    {
+      "id": "r27",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "E4"
+      }
+    },
+    {
+      "id": "r28",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "F4"
+      }
+    },
+    {
+      "id": "r29",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "A5"
+      }
+    },
+    {
+      "id": "r30",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "B5"
+      }
+    },
+    {
+      "id": "r31",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "C5"
+      }
+    },
+    {
+      "id": "r32",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "D5"
+      }
+    },
+    {
+      "id": "r33",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "E5"
+      }
+    },
+    {
+      "id": "r34",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "F5"
+      }
+    },
+    {
+      "id": "r35",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "A6"
+      }
+    },
+    {
+      "id": "r36",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "B6"
+      }
+    },
+    {
+      "id": "r37",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "C6"
+      }
+    },
+    {
+      "id": "r38",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "D6"
+      }
+    },
+    {
+      "id": "r39",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "E6"
+      }
+    },
+    {
+      "id": "r40",
+      "cmd": "entity.destroy",
+      "args": {
+        "entity": "F6"
+      }
+    },
+    {
+      "id": "r41",
+      "cmd": "scene.save"
+    },
+    {
+      "id": "r42",
+      "cmd": "console.clear"
+    },
+    {
+      "click": [
+        83,
+        939
+      ]
+    },
+    {
+      "id": "r43",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "A1"
+        ]
+      }
+    },
+    {
+      "click": [
+        292,
+        81
+      ]
+    },
+    {
+      "click": [
+        282,
+        113
+      ]
+    },
+    {
+      "id": "r44",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          0,
+          0,
+          10
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r45",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "prefab",
+      "cursor": false
+    }
+  ]
+}

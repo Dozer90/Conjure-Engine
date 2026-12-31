@@ -1,0 +1,109 @@
+{
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "project.create",
+      "args": {
+        "path": "${work}",
+        "name": "Gem Drop",
+        "template": "simple"
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "id": "r3",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r4",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "cube",
+        "name": "Gem",
+        "position": [
+          0,
+          1.5,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r5",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Gem",
+        "path": "box_collider.isTrigger",
+        "value": true
+      }
+    },
+    {
+      "id": "r6",
+      "cmd": "entity.create",
+      "args": {
+        "kind": "cube",
+        "name": "Player",
+        "position": [
+          0,
+          4,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r7",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Player",
+        "type": "rigid_body"
+      }
+    },
+    {
+      "id": "r8",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Gem"
+        ]
+      }
+    },
+    {
+      "id": "r9",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          5,
+          4,
+          8
+        ],
+        "target": [
+          0,
+          2.2,
+          0
+        ]
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r10",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "shot": "gem",
+      "cursor": false
+    }
+  ]
+}

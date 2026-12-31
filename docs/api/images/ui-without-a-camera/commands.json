@@ -1,0 +1,426 @@
+{
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "project.create",
+      "args": {
+        "path": "${work}",
+        "name": "Score Show",
+        "template": "empty"
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 60
+      }
+    },
+    {
+      "id": "r3",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r4",
+      "cmd": "ui.create",
+      "args": {
+        "path": "ui/hud",
+        "kind": "SCREEN",
+        "contract": "ScoreHud"
+      }
+    },
+    {
+      "id": "r5",
+      "cmd": "ui.edit",
+      "args": {
+        "path": "ui/hud.ui.json",
+        "expectedRevision": "d0f2a40fc315e4a7",
+        "ops": [
+          {
+            "op": "add_member",
+            "category": "PROPERTY",
+            "member": {
+              "name": "Score",
+              "kind": "INT",
+              "direction": "in",
+              "default": 0
+            }
+          },
+          {
+            "op": "add_member",
+            "category": "PROPERTY",
+            "member": {
+              "name": "MaxScore",
+              "kind": "INT",
+              "direction": "in",
+              "default": 200
+            }
+          },
+          {
+            "op": "add_member",
+            "category": "PROPERTY",
+            "member": {
+              "name": "Paused",
+              "kind": "BOOL",
+              "direction": "in",
+              "default": false
+            }
+          },
+          {
+            "op": "add_member",
+            "category": "EVENT",
+            "member": {
+              "name": "PauseRequested",
+              "payload": []
+            }
+          },
+          {
+            "op": "set",
+            "node": "Root",
+            "prop": "colour",
+            "value": [
+              0.02,
+              0.025,
+              0.035,
+              1
+            ]
+          },
+          {
+            "op": "add_node",
+            "parent": "Root",
+            "node": {
+              "type": "panel",
+              "name": "Backdrop",
+              "colour": [
+                1,
+                1,
+                1,
+                0.08
+              ],
+              "layout": {
+                "x": {
+                  "anchor": [
+                    0,
+                    1
+                  ],
+                  "insets": [
+                    24,
+                    24
+                  ]
+                },
+                "y": {
+                  "anchor": 0,
+                  "position": 24,
+                  "size": {
+                    "mode": "FIXED",
+                    "value": 136
+                  }
+                },
+                "pivot": [
+                  0,
+                  0
+                ]
+              }
+            }
+          },
+          {
+            "op": "add_node",
+            "parent": "Root",
+            "node": {
+              "type": "image",
+              "name": "Icon",
+              "colour": [
+                0.95,
+                0.75,
+                0.2,
+                1
+              ],
+              "layout": {
+                "x": {
+                  "anchor": 0,
+                  "position": 48,
+                  "size": {
+                    "mode": "FIXED",
+                    "value": 48
+                  }
+                },
+                "y": {
+                  "anchor": 0,
+                  "position": 44,
+                  "size": {
+                    "mode": "FIXED",
+                    "value": 48
+                  }
+                },
+                "pivot": [
+                  0,
+                  0
+                ]
+              }
+            }
+          },
+          {
+            "op": "add_node",
+            "parent": "Root",
+            "node": {
+              "type": "label",
+              "name": "ScoreLabel",
+              "text": "Score",
+              "size": 40,
+              "colour": [
+                1,
+                1,
+                1,
+                0.85
+              ],
+              "layout": {
+                "x": {
+                  "anchor": 0,
+                  "position": 120,
+                  "size": {
+                    "mode": "FIT"
+                  }
+                },
+                "y": {
+                  "anchor": 0,
+                  "position": 44
+                },
+                "pivot": [
+                  0,
+                  0
+                ]
+              }
+            }
+          },
+          {
+            "op": "add_node",
+            "parent": "Root",
+            "node": {
+              "type": "image",
+              "name": "ScoreBar",
+              "colour": [
+                0.3,
+                0.8,
+                0.4,
+                1
+              ],
+              "layout": {
+                "x": {
+                  "anchor": [
+                    0,
+                    1
+                  ],
+                  "insets": [
+                    48,
+                    0
+                  ]
+                },
+                "y": {
+                  "anchor": 0,
+                  "position": 116,
+                  "size": {
+                    "mode": "FIXED",
+                    "value": 20
+                  }
+                },
+                "pivot": [
+                  0,
+                  0
+                ]
+              }
+            }
+          },
+          {
+            "op": "add_node",
+            "parent": "Root",
+            "node": {
+              "type": "label",
+              "name": "PauseLabel",
+              "text": "Playing",
+              "size": 32,
+              "layout": {
+                "x": {
+                  "anchor": 1,
+                  "position": -136,
+                  "size": {
+                    "mode": "FIT"
+                  }
+                },
+                "y": {
+                  "anchor": 0,
+                  "position": 52
+                },
+                "pivot": [
+                  1,
+                  0
+                ]
+              }
+            }
+          },
+          {
+            "op": "add_node",
+            "parent": "Root",
+            "node": {
+              "type": "button",
+              "name": "PauseButton",
+              "colour": [
+                0.85,
+                0.3,
+                0.3,
+                1
+              ],
+              "layout": {
+                "x": {
+                  "anchor": 1,
+                  "position": -48,
+                  "size": {
+                    "mode": "FIXED",
+                    "value": 64
+                  }
+                },
+                "y": {
+                  "anchor": 0,
+                  "position": 40,
+                  "size": {
+                    "mode": "FIXED",
+                    "value": 64
+                  }
+                },
+                "pivot": [
+                  1,
+                  0
+                ]
+              }
+            }
+          },
+          {
+            "op": "bind",
+            "node": "ScoreLabel",
+            "prop": "text",
+            "source": "Score",
+            "convert": [
+              {
+                "fmt": "Score {0, number}"
+              }
+            ]
+          },
+          {
+            "op": "bind",
+            "node": "ScoreBar",
+            "prop": "layout.x.anchor.end",
+            "source": "Score",
+            "convert": [
+              {
+                "ratio": "MaxScore"
+              }
+            ]
+          },
+          {
+            "op": "bind",
+            "node": "PauseLabel",
+            "prop": "text",
+            "source": "Paused",
+            "convert": [
+              {
+                "select": {
+                  "true": "Paused",
+                  "false": "Playing"
+                }
+              }
+            ]
+          },
+          {
+            "op": "set_route",
+            "node": "PauseButton",
+            "on": "clicked",
+            "do": [
+              {
+                "do": "emit",
+                "event": "PauseRequested"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "r6",
+      "cmd": "ui.registry.edit",
+      "args": {
+        "op": "set_instance",
+        "name": "Hud",
+        "asset": "assets://ui/hud.ui.json"
+      }
+    },
+    {
+      "id": "r7",
+      "cmd": "ui.generate"
+    },
+    {
+      "id": "r8",
+      "cmd": "script.write",
+      "args": {
+        "path": "ScoreKeeper.cs",
+        "source": "using Conjure;\n\nnamespace Game;\n\npublic sealed class ScoreKeeper : ScriptBehaviour\n{\n    private UiSubscription _pause;\n\n    protected override void OnCreate()\n    {\n        ScoreHud hud = UI.Instances.Hud;\n        hud.Score = 120;\n        _pause = hud.PauseRequested.Subscribe(this, OnPauseRequested);\n        UI.ShowScreen(hud);\n    }\n\n    protected override void OnDestroy()\n    {\n        _pause.Dispose();\n    }\n\n    private void OnPauseRequested(in ScoreHud.PauseRequestedArgs args)\n    {\n        ScoreHud hud = UI.Instances.Hud;\n        hud.Paused = true;\n    }\n}\n"
+      }
+    },
+    {
+      "id": "r9",
+      "cmd": "script.compile"
+    },
+    {
+      "id": "r10",
+      "cmd": "script.reload"
+    },
+    {
+      "id": "r11",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r12",
+      "cmd": "entity.create",
+      "args": {
+        "name": "Score"
+      }
+    },
+    {
+      "id": "r13",
+      "cmd": "script.attach",
+      "args": {
+        "entity": "Score",
+        "className": "Game.ScoreKeeper"
+      }
+    },
+    {
+      "id": "r14",
+      "cmd": "scene.save"
+    },
+    {
+      "id": "r15",
+      "cmd": "play.start"
+    },
+    {
+      "click": [
+        352,
+        81
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r16",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "game-panel",
+      "cursor": false
+    }
+  ]
+}

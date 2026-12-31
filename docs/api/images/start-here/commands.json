@@ -1,0 +1,1217 @@
+{
+  "files": {
+    "Shared Game/": ""
+  },
+  "requests": [
+    {
+      "click": [
+        845,
+        333
+      ]
+    },
+    {
+      "click": [
+        760,
+        526
+      ]
+    },
+    {
+      "click": [
+        950,
+        406
+      ]
+    },
+    {
+      "key": "end"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "text": "C:\\Games"
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "start-screen",
+      "crop": [
+        660,
+        80,
+        600,
+        660
+      ],
+      "cursor": false
+    },
+    {
+      "click": [
+        950,
+        375
+      ]
+    },
+    {
+      "key": "end"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "text": "Shared Game"
+    },
+    {
+      "click": [
+        950,
+        406
+      ]
+    },
+    {
+      "key": "end"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "text": "${work}"
+    },
+    {
+      "click": [
+        1180,
+        699
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "trust-question",
+      "crop": [
+        560,
+        340,
+        800,
+        400
+      ],
+      "cursor": false,
+      "waitFrames": 20
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "id": "r1",
+      "cmd": "project.create",
+      "args": {
+        "path": "${work}/My Game",
+        "name": "My Game",
+        "template": "empty",
+        "starter": [
+          "pictures.player"
+        ]
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r2",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 120
+      }
+    },
+    {
+      "id": "r3",
+      "cmd": "console.clear"
+    },
+    {
+      "shot": "new-project",
+      "cursor": false
+    },
+    {
+      "id": "r4",
+      "cmd": "entity.create",
+      "args": {
+        "name": "Camera"
+      }
+    },
+    {
+      "id": "r5",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Camera"
+        ]
+      }
+    },
+    {
+      "click": [
+        1750,
+        360
+      ]
+    },
+    {
+      "text": "camera"
+    },
+    {
+      "shot": "add-component",
+      "crop": [
+        1580,
+        68,
+        340,
+        560
+      ],
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "id": "r6",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Camera",
+        "type": "camera"
+      }
+    },
+    {
+      "id": "r7",
+      "cmd": "entity.create",
+      "args": {
+        "name": "Picture"
+      }
+    },
+    {
+      "id": "r8",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Picture",
+        "type": "sprite"
+      }
+    },
+    {
+      "id": "r9",
+      "cmd": "component.set",
+      "args": {
+        "entity": "Picture",
+        "path": "sprite.texture",
+        "value": "9745e48f-e3f6-5d4f-88b7-4384f4d2757e"
+      }
+    },
+    {
+      "id": "r10",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Picture"
+        ]
+      }
+    },
+    {
+      "id": "r11",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          1.6,
+          1.3,
+          3.2
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r12",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "sprite-texture",
+      "cursor": false
+    },
+    {
+      "id": "r13",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Camera",
+        "position": [
+          0,
+          0,
+          3
+        ]
+      }
+    },
+    {
+      "id": "r14",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Camera"
+        ]
+      }
+    },
+    {
+      "id": "r15",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          4.5,
+          2.6,
+          6.5
+        ],
+        "target": [
+          0,
+          0,
+          1.4
+        ]
+      }
+    },
+    {
+      "id": "r16",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "move-gizmo",
+      "cursor": false
+    },
+    {
+      "id": "r17",
+      "cmd": "selection.clear"
+    },
+    {
+      "click": [
+        352,
+        81
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r18",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "game-view",
+      "crop": [
+        263,
+        68,
+        1317,
+        752
+      ],
+      "cursor": false
+    },
+    {
+      "id": "r19",
+      "cmd": "scene.save"
+    },
+    {
+      "click": [
+        292,
+        81
+      ]
+    },
+    {
+      "id": "r20",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          1.6,
+          1.3,
+          3.2
+        ],
+        "target": [
+          0,
+          0.4,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r21",
+      "cmd": "play.start"
+    },
+    {
+      "id": "r22",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "click": [
+        292,
+        81
+      ]
+    },
+    {
+      "id": "r23",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Picture"
+        ]
+      }
+    },
+    {
+      "id": "r24",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Picture",
+        "position": [
+          0,
+          0.8,
+          0
+        ]
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r25",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "playing",
+      "cursor": false
+    }
+  ]
+}
