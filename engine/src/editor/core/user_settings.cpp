@@ -294,6 +294,11 @@ namespace conjure::editor {
             }
             settings.groupDuplicates = root["groupDuplicates"].as_bool(true);
             settings.checkGameStartup = root["checkGameStartup"].as_bool(true);
+            for (const auto &[key, item] : root["exportTargets"].members()) {
+                if (!key.empty() && item.is_string()) {
+                    settings.exportTargets.emplace(key, item.as_string());
+                }
+            }
             settings.recompileScriptsAfterUi = root["recompileScriptsAfterUi"].as_bool(true);
             settings.showOnPlay = root["showOnPlay"].as_bool(true);
             settings.smoothViewChange = root["smoothViewChange"].as_bool(true);
@@ -365,7 +370,7 @@ namespace conjure::editor {
         /// Writes the members this version owns into 'document' (an object), keeping every other member.
         /// </summary>
         void fill_document(
-          core::json::document &document, const editor_user_settings &settings, const game_previews &originalPreviews
+          core::json::document &document, const editor_user_settings &settings, const editor_user_settings &original
         ) {
             core::json::document projects = core::json::document::array();
             for (const recent_project &project : settings.recentProjects) {
@@ -430,11 +435,18 @@ namespace conjure::editor {
             if (!settings.checkGameStartup || document.root().contains("checkGameStartup")) {
                 document.set("checkGameStartup", settings.checkGameStartup);
             }
+            if (settings.exportTargets != original.exportTargets) {
+                core::json::document targets = core::json::document::object();
+                for (const auto &[key, choice] : settings.exportTargets) {
+                    targets.set(key, std::string_view(choice));
+                }
+                document.set("exportTargets", targets);
+            }
             if (!settings.recompileScriptsAfterUi || document.root().contains("recompileScriptsAfterUi")) {
                 document.set("recompileScriptsAfterUi", settings.recompileScriptsAfterUi);
             }
             // Rebuilding an unchanged list would lose shapes and keys only a newer editor knows.
-            if (settings.previews != originalPreviews) {
+            if (settings.previews != original.previews) {
                 write_previews(document, settings.previews);
             }
             if (!settings.showOnPlay || document.root().contains("showOnPlay")) {
@@ -573,7 +585,7 @@ namespace conjure::editor {
                   USER_SETTINGS_BACKUP_FILE_NAME
                 );
             }
-            fill_document(document, settings, file.load.settings.previews);
+            fill_document(document, settings, file.load.settings);
             std::string text = document.to_string(true);
             if (text.empty()) {
                 return invalid_settings("the settings hold text that is not UTF-8");

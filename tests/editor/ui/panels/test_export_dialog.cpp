@@ -1077,6 +1077,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         const testing::temp_directory package = {};
         editor_test::headless_editor editor = {};
         const auto installed = packaged_player(package, true);
+        const auto parked = park_exports(editor);
         usize reads = 0;
         export_dialog dialog([&](const editor_context &context) {
             ++reads;
@@ -1092,8 +1093,13 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(find_text(kit::widget_kind::LIST_ROW, VULKAN_TARGET) != nullptr);
         const auto *direct = find_text(kit::widget_kind::LIST_ROW, "Windows (Direct3D 12)");
         CHECK((direct != nullptr) == (CONJURE_PLATFORM_WINDOWS == 1));
-        press_escape(editor, dialog, scope);
-        CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == "Choose...");
+        const auto *chosen = direct != nullptr ? direct : find_text(kit::widget_kind::LIST_ROW, VULKAN_TARGET);
+        REQUIRE(chosen != nullptr);
+        press_item(editor, dialog, scope, chosen->id);
+        press_button(editor, dialog, scope, export_dialog::EXPORT_KEY);
+        REQUIRE(parked->reply.is_valid());
+        CHECK(parked->args.root()["graphicsBackend"].as_string() == (CONJURE_PLATFORM_WINDOWS ? "d3d12" : "vulkan"));
+        succeed(*parked, editor, dialog, scope);
     }
 
     TEST_CASE("export_dialog - a missing player disables submission and explains the remedy") {
@@ -1132,6 +1138,182 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(shown.dialog.asks_to_replace());
         CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == "Choose...");
         CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+    }
+
+    TEST_CASE("export_dialog - only the successful selection returns for this project on this host") {
+        const testing::temp_directory config = {};
+        const testing::temp_directory package = {};
+        const auto installed = packaged_player(package);
+        {
+            editor_test::headless_editor editor = {};
+            auto &context = editor.context();
+            context.set_user_config_directory(config.path());
+            context.set_keeps_column_widths(true);
+            const auto parked = park_exports(editor);
+            imgui_frame_scope scope{};
+            editor_test::ui_kit uiKit;
+            {
+                export_dialog dialog(installed);
+                dialog.set_open(true);
+                draw_frames(editor, dialog, scope, 3);
+                choose_vulkan(editor, dialog, scope);
+                press_button(editor, dialog, scope, export_dialog::EXPORT_KEY);
+                REQUIRE(parked->reply.is_valid());
+                CHECK(load_user_settings(config.path()).settings.exportTargets.empty());
+                // An unrelated choice from another editor must survive the save.
+                CONJURE_REQUIRE_OK(update_user_settings(config.path(), [](editor_user_settings &settings) {
+                    settings.checkGameStartup = false;
+                }));
+                parked->reply.succeed(core::json::object({{"runtimePath", "out/game"}}));
+                finish_export(editor, dialog);
+                REQUIRE_FALSE(dialog.failed());
+            }
+            const auto saved = load_user_settings(config.path()).settings;
+            CHECK_FALSE(saved.checkGameStartup);
+            REQUIRE(saved.exportTargets.size() == 1);
+            const auto &entry = *saved.exportTargets.begin();
+            constexpr std::string_view HOST =
+              CONJURE_PLATFORM_WINDOWS ? "windows:" : CONJURE_PLATFORM_LINUX ? "linux:" : "macos:";
+            CHECK(entry.first.starts_with(HOST));
+            CHECK(entry.second == "vulkan");
+            context.set_user_settings(saved);
+            export_dialog again(installed);
+            again.set_open(true);
+            draw_frames(editor, again, scope, 3);
+            CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == VULKAN_TARGET);
+            CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+        }
+        // Another project in the same user account starts unchosen.
+        editor_test::headless_editor other = {};
+        other.context().set_user_settings(load_user_settings(config.path()).settings);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        export_dialog fresh(installed);
+        fresh.set_open(true);
+        draw_frames(other, fresh, scope, 3);
+        CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == "Choose...");
+        CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+    }
+
+    TEST_CASE("export_dialog - abandoned or unsuccessful choices never become defaults") {
+        const testing::temp_directory package = {};
+        shown_export shown(package);
+        auto &context = shown.editor.context();
+        context.set_keeps_column_widths(true);
+        CHECK(context.user_settings().exportTargets.empty());
+        SUBCASE("close the form") {
+            shown.press(export_dialog::CANCEL_KEY);
+        }
+        SUBCASE("the export fails") {
+            shown.start();
+            shown.fails("export step 'cook_assets' failed: The disk is full.");
+        }
+        SUBCASE("the export is stopped") {
+            shown.start();
+            shown.parked->reply.fail(protocol_error_code::CANCELLED, "Export cancelled.");
+            shown.draw(3);
+        }
+        SUBCASE("no player was copied") {
+            shown.start();
+            shown.parked->reply.succeed(core::json::object({{"runtimePath", nullptr}}));
+            shown.draw(3);
+        }
+        CHECK_FALSE(shown.dialog.is_running());
+        CHECK(context.user_settings().exportTargets.empty());
+        CHECK(load_user_settings(context.user_config_directory()).settings.exportTargets.empty());
+    }
+
+    TEST_CASE("export_dialog - losing a saved platform forgets it even when the player returns") {
+        const testing::temp_directory package = {};
+        const auto installed = packaged_player(package, true);
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        context.set_keeps_column_widths(true);
+        const auto parked = park_exports(editor);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        {
+            export_dialog dialog(installed);
+            dialog.set_open(true);
+            draw_frames(editor, dialog, scope, 3);
+            choose_vulkan(editor, dialog, scope);
+            dialog.start_export(context);
+            succeed(*parked, editor, dialog, scope);
+        }
+        const auto &config = context.user_config_directory();
+        REQUIRE(load_user_settings(config).settings.exportTargets.size() == 1);
+        REQUIRE(std::filesystem::remove(package.file("player/shaders/a.spv")));
+        {
+            export_dialog changed(installed);
+            changed.set_open(true);
+            draw_frames(editor, changed, scope, 3);
+            CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == "Choose...");
+            CHECK(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+            constexpr std::string_view WHY = CONJURE_PLATFORM_WINDOWS ?
+              "The player has changed. Choose a new platform target." :
+              "The player is missing or incomplete. Reinstall Conjure.";
+            CHECK(find_text(kit::widget_kind::LABEL, WHY) != nullptr);
+            CHECK(context.user_settings().exportTargets.empty());
+        }
+        CONJURE_REQUIRE_OK(package.write_text("player/shaders/a.spv", "x"));
+        const auto saved = load_user_settings(config).settings;
+        CHECK(saved.exportTargets.empty());
+        context.set_user_settings(saved);
+        export_dialog restored(installed);
+        restored.set_open(true);
+        draw_frames(editor, restored, scope, 3);
+        CHECK_FALSE(recorded(export_dialog::BACKEND_KEY).has(kit::item_state_flags::DISABLED));
+        CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == "Choose...");
+    }
+
+    TEST_CASE("export_dialog - forgetting an unavailable target leaves a newer choice on disk alone") {
+        const testing::temp_directory package = {};
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto &config = context.user_config_directory();
+        context.set_keeps_column_widths(true);
+        const auto installed = packaged_player(package);
+        const auto parked = park_exports(editor);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        {
+            export_dialog original(installed);
+            original.set_open(true);
+            draw_frames(editor, original, scope, 3);
+            choose_vulkan(editor, original, scope);
+            original.start_export(context);
+            succeed(*parked, editor, original, scope);
+        }
+        REQUIRE(context.user_settings().exportTargets.size() == 1);
+        // Another instance of the editor has already exported with the replacement player.
+        const auto key = context.user_settings().exportTargets.begin()->first;
+        CONJURE_REQUIRE_OK(update_user_settings(config, [&](editor_user_settings &settings) {
+            settings.exportTargets[key] = "d3d12";
+        }));
+        REQUIRE(std::filesystem::remove(package.file("player/shaders/a.spv")));
+        export_dialog again(installed);
+        again.set_open(true);
+        draw_frames(editor, again, scope, 3);
+        CHECK(context.user_settings().exportTargets.empty());
+        const auto saved = load_user_settings(config).settings;
+        REQUIRE(saved.exportTargets.contains(key));
+        CHECK(saved.exportTargets.at(key) == "d3d12");
+    }
+
+    TEST_CASE("export_dialog - a failed Platform Target save keeps the successful export and warns") {
+        const testing::temp_directory package = {};
+        const testing::temp_directory config = {};
+        REQUIRE(std::filesystem::create_directories(config.file(USER_SETTINGS_FILE_NAME)));
+        shown_export shown(package);
+        auto &context = shown.editor.context();
+        context.set_user_config_directory(config.path());
+        context.set_keeps_column_widths(true);
+        shown.start();
+        shown.works();
+        CHECK_FALSE(shown.dialog.failed());
+        CHECK(context.user_settings().exportTargets.size() == 1);
+        CHECK(shown.editor.log().contains(core::log_level::WARN, "Couldn't save Platform Target. "));
+        CHECK(std::filesystem::is_directory(config.file(USER_SETTINGS_FILE_NAME)));
     }
 
     TEST_CASE("export_dialog - Export is disabled in Safe Mode, and its tooltip says why") {

@@ -192,6 +192,8 @@ namespace conjure::editor {
         u32 consoleLevels = DEFAULT_CONSOLE_LEVELS;
         bool groupDuplicates = true;
         bool checkGameStartup = true;                             // run the staged player from the Export window
+        // Last successful Platform Target for each host and project root. Absent until an explicit export succeeds.
+        std::map<std::string, std::string, std::less<>> exportTargets = {};
         bool recompileScriptsAfterUi = true;                      // compile once Generate UI has written new names
         bool showOnPlay = true;                                   // bring Game forward at the start of Play
         bool smoothViewChange = true;                             // animate turns on the Scene view's axis disc

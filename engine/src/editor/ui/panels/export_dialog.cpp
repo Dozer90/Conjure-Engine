@@ -110,6 +110,56 @@ namespace conjure::editor::ui {
             return CONJURE_PLATFORM_WINDOWS ? "Windows (Vulkan)" : "Linux (Vulkan)";
         }
 
+        [[nodiscard]] std::string target_key(const editor_user_settings &settings, const std::filesystem::path &root) {
+            constexpr std::string_view HOST =
+              CONJURE_PLATFORM_WINDOWS ? "windows:" : CONJURE_PLATFORM_LINUX ? "linux:" : "macos:";
+            const auto key = std::string(HOST) + support::utf8_from_path(normalise_recent_root(root));
+            if (!settings.exportTargets.contains(key)) {
+                // As with Recent Projects, another spelling by case can still be the same folder.
+                for (const auto &entry : settings.exportTargets) {
+                    const std::string_view saved = entry.first;
+                    if (core::str::iequals(saved, key) &&
+                        same_recent_root(root, support::path_from_utf8(saved.substr(HOST.size())))) {
+                        return entry.first;
+                    }
+                }
+            }
+            return key;
+        }
+
+        // Only a successful local export sets a preference. Removing a vanished option must not drop a newer
+        // choice another editor saved while this one was open.
+        void remember_target(editor_context &context, const std::string &key, std::string_view choice) {
+            auto &settings = context.user_settings();
+            const auto previous = settings.exportTargets.find(key);
+            const std::string old = previous == settings.exportTargets.end() ? "" : previous->second;
+            const auto change = [&](editor_user_settings &current) {
+                if (!choice.empty()) {
+                    current.exportTargets.insert_or_assign(key, std::string(choice));
+                } else {
+                    auto &targets = current.exportTargets;
+                    if (const auto it = targets.find(key); it != targets.end() && it->second == old) {
+                        targets.erase(it);
+                    }
+                }
+            };
+            change(settings);
+            const auto &folder = context.user_config_directory();
+            if (context.keeps_column_widths() && !folder.empty()) {
+                const auto saved = update_user_settings(folder, change);
+                if (!saved.has_value()) {
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR, "{}",
+                      support::failure_text(
+                        "Couldn't save Platform Target.",
+                        saved.get_error().message(),
+                        support::SESSION_CHOICE
+                      )
+                    );
+                }
+            }
+        }
+
         constexpr std::string_view SAFE_MODE_TEXT =
           "The game can't be exported in Safe Mode: the project's scripts and modules are off.";
 
@@ -385,6 +435,12 @@ namespace conjure::editor::ui {
         }
         const protocol_response &response = *mState->response;
         if (response.ok) {
+            // A no-player export can succeed as a command without producing a runnable game.
+            const auto result = response.result.root();
+            if (mSubmittedBackend && (!result.contains("runtimePath") || result["runtimePath"].is_string())) {
+                const auto key = target_key(context.user_settings(), mTargetRoot);
+                remember_target(context, key, engine::to_string(*mSubmittedBackend));
+            }
             // A count as people read it: "1 asset, 64 bytes".
             const u64 assets = response.result.root()["assetCount"].as_u64(0);
             const u64 bytes = response.result.root()["bytes"].as_u64(0);
@@ -665,7 +721,8 @@ namespace conjure::editor::ui {
 
     void export_dialog::refresh_targets(editor_context &context) {
         const auto &root = context.project()->root_directory();
-        if (mTargetRoot != root) {
+        const bool first = mTargetRoot != root;
+        if (first) {
             mTargetRoot = root;
             mBackend.reset();
             mPlayerChanged = false;
@@ -675,6 +732,19 @@ namespace conjure::editor::ui {
         for (const auto choice : {backend::D3D12, backend::VULKAN}) {
             if (std::ranges::find(offered, choice) != offered.end()) {
                 mTargets.push_back(choice);
+            }
+        }
+        const auto &targets = context.user_settings().exportTargets;
+        const auto key = target_key(context.user_settings(), root);
+        if (const auto saved = targets.find(key); saved != targets.end()) {
+            const auto found = std::ranges::find_if(mTargets, [&saved](backend choice) {
+                return engine::to_string(choice) == saved->second;
+            });
+            if (found == mTargets.end()) {
+                remember_target(context, key, {});
+                mPlayerChanged = !mBackend;
+            } else if (first) {
+                mBackend = *found;
             }
         }
         if (mBackend && std::ranges::find(mTargets, *mBackend) == mTargets.end()) {

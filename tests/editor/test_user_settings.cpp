@@ -634,6 +634,33 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("user_settings - export targets are optional and independent of startup checks and other hosts") {
+        CHECK(serialise_user_settings({}).find("exportTargets") == std::string::npos);
+        const auto malformed = parse_user_settings(R"({"exportTargets":{"bad":false},"checkGameStartup":false})");
+        CONJURE_REQUIRE_OK(malformed);
+        CHECK(malformed.value().exportTargets.empty());
+        CHECK_FALSE(malformed.value().checkGameStartup);
+        const testing::temp_directory directory = {};
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &settings) {
+            settings.exportTargets["windows:C:/Demo"] = "d3d12";
+            settings.exportTargets["linux:/home/demo"] = "vulkan";
+        }));
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &settings) {
+            settings.checkGameStartup = false;
+        }));
+        auto saved = load_user_settings(directory.path()).settings;
+        REQUIRE(saved.exportTargets.size() == 2);
+        CHECK(saved.exportTargets["windows:C:/Demo"] == "d3d12");
+        CHECK(saved.exportTargets["linux:/home/demo"] == "vulkan");
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &settings) {
+            settings.exportTargets.erase("windows:C:/Demo");
+        }));
+        saved = load_user_settings(directory.path()).settings;
+        CHECK_FALSE(saved.checkGameStartup);
+        REQUIRE(saved.exportTargets.size() == 1);
+        CHECK(saved.exportTargets["linux:/home/demo"] == "vulkan");
+    }
+
     TEST_CASE("user_settings - compiling the scripts after Generate UI defaults on and persists just this preference") {
         CHECK(editor_user_settings{}.recompileScriptsAfterUi);
         CHECK(serialise_user_settings({}).find("recompileScriptsAfterUi") == std::string::npos);
