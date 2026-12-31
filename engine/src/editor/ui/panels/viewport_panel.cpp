@@ -675,6 +675,15 @@ namespace conjure::editor::ui {
             return shown ? placement{*ground, true} : placement{orbit, false};
         }
 
+        [[nodiscard]] f32 placement_coordinate(f32 value, bool snapped) noexcept {
+            // Keep the grid's exact step. At 2^10 m even adjacent floats are more than 0.0001 m apart.
+            if (!snapped && std::abs(value) < 1024.0f) {
+                constexpr f64 STEPS_PER_METRE = 10000.0;
+                value = static_cast<f32>(std::round(static_cast<f64>(value) * STEPS_PER_METRE) / STEPS_PER_METRE);
+            }
+            return value == 0.0f ? 0.0f : value;
+        }
+
         [[nodiscard]] placement placement_position(
           editor_context &context,
           const math::vec2 &uv,
@@ -684,12 +693,16 @@ namespace conjure::editor::ui {
             auto result = drop_position(context, uv, twoD);
             auto &position = result.point;
             const f32 step = gizmo.snap_translate();
-            if (gizmo.snap_enabled() && step > 0.0f && std::isfinite(step)) {
+            const bool snap = gizmo.snap_enabled() && step > 0.0f && std::isfinite(step);
+            if (snap) {
                 // Snap in the grid plane to preserve the surface height in 3D and the prefab depth in 2D.
                 f32 &secondAxis = twoD ? position.y : position.z;
                 position.x = std::round(position.x / step) * step;
                 secondAxis = std::round(secondAxis / step) * step;
             }
+            position.x = placement_coordinate(position.x, snap);
+            position.y = placement_coordinate(position.y, snap && twoD);
+            position.z = placement_coordinate(position.z, snap && !twoD);
             return result;
         }
 

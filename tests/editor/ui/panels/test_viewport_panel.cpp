@@ -2658,6 +2658,68 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     }
 #endif
 
+    TEST_CASE("viewport_panel - floor drops remove ray noise and keep far and snapped coordinates exact") {
+        editor_test::headless_editor editor = {};
+        const std::string prefab = placement_prefab(editor);
+        place_level_camera(editor);
+        auto &camera = editor.context().camera();
+        math::vec3 eye(0.0f, 4.0f, 10.0f);
+        math::vec3 target(0.0f, 4.0f, 0.0f);
+        bool snap = false;
+        bool farAway = false;
+        SUBCASE("across the floor") {
+            eye = math::vec3(7.0f, 5.25f, -8.0f);
+            target = math::vec3(0.0f);
+        }
+        SUBCASE("steeply down") {
+            eye = math::vec3(-2.0f, 12.3f, 3.0f);
+            target = math::vec3(0.0f);
+        }
+        SUBCASE("a shallow angle far from the origin") {
+            eye.x = 2048.125f;
+            target.x = eye.x;
+            farAway = true;
+        }
+        SUBCASE("a step between tenths of a millimetre and a negative coordinate snapped to zero") {
+            eye.z = 110.0f;
+            target.z = 100.0f;
+            snap = true;
+        }
+        camera.set_look_at(eye, target);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100.0f, 650.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        constexpr f32 STEP = 100.00003f;
+        panel.gizmo().set_snap(snap, STEP, 15.0f, 0.1f);
+        const auto point = glm::floor(picture_of(panel).centre() + math::vec2(snap ? -2.0f : 73.0f, 81.0f));
+        const auto uv = (point - panel.rect_min()) / panel.rect_size();
+        const auto ray = camera.screen_ray(uv, editor.context().viewport_aspect());
+        REQUIRE(ray.direction.y < 0.0f);
+        const auto ground = ray.at(-ray.origin.y / ray.direction.y);
+        const auto rounded = [](f32 value) {
+            return static_cast<f32>(std::round(static_cast<f64>(value) * 10000.0) / 10000.0);
+        };
+        math::vec3 expected(farAway ? ground.x : rounded(ground.x), 0.0f, rounded(ground.z));
+        if (snap) {
+            REQUIRE(ground.x < 0.0f);
+            REQUIRE(ground.x > -0.5f * STEP);
+            expected.x = 0.0f;
+            expected.z = std::round(ground.z / STEP) * STEP;
+            REQUIRE(expected.z != rounded(expected.z));
+        }
+        check_scene_drop(editor, panel, scope, prefab, point, expected);
+        const auto local = editor.scene().local_transform_of(editor.scene().roots().back().entity);
+        REQUIRE(local.has_value());
+        CHECK(local->position.x == expected.x);
+        CHECK(local->position.y == 0.0f);
+        CHECK_FALSE(std::signbit(local->position.y));
+        CHECK(local->position.z == expected.z);
+        if (snap) {
+            CHECK_FALSE(std::signbit(local->position.x));
+        }
+    }
+
     TEST_CASE("viewport_panel - asset placement in 3D picks a surface, the ground or the orbit plane") {
         editor_test::headless_editor editor = {};
         const std::string prefab = placement_prefab(editor);
