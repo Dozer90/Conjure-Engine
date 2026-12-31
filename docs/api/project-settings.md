@@ -312,11 +312,17 @@ left, the game goes on without sound, and the sound returns within a few seconds
 | Row | What it is | At first |
 |---|---|---|
 | **Hot reload** | imports changed assets while the project is open. Reopen the project after changing this switch. Scripts have their own [Hot reload](#scripting) switch. | on |
-| **Always include** | the assets that every export packs, because the export cannot find them by itself ([Exporting](exporting.md#what-goes-into-the-pack)) | none |
+| **Always Export** | files to pack even if the export cannot tell which ones a script will load ([Exporting](exporting.md#always-export-and-other-content)) | none |
 
-**Always include** has one row for each asset, **Asset 1**, **Asset 2**, and so on. To add one, choose it in the empty
-**Add asset** row at the end, drop it there, or type its path. Clear a row to take its asset out, or right-click it for
-**Move up**, **Move down**, and **Remove**. The next export uses the new list.
+Choose **Add Files...** beside **Always Export**. In **Include Files**, tick the files you want or tick a
+folder to select all the files it offers, including those in its subfolders. Untick any exceptions, then choose
+**Add to Always Export**. The list skips files already on it. One **Undo** reverses the whole addition.
+
+The list saves the files in the folder now. If you put another file there later, add it to the list separately.
+
+Each file has a row, **Asset 1**, **Asset 2**, and so on. You can also choose a file in the empty **Add asset**
+row, drop it there, or type its path. Click the bin (**Remove From List**) to take a file off the list.
+The file stays in your project. Right-click a row for **Move up**, **Move down**, and **Remove**.
 
 Each entry is a full asset path such as `assets://...` or `engine://...`. A path that names no asset is marked as
 missing, and the export warns about it. If you write the list in the project file yourself, as `assets.always_include`,
