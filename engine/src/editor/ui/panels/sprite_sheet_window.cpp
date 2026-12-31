@@ -63,7 +63,6 @@ namespace conjure::editor::ui {
 
         constexpr std::string_view PREVIOUS_ICON = "sprite_sheet.previous";
         constexpr std::string_view NEXT_ICON = "sprite_sheet.next";
-        constexpr std::string_view DELETE_ICON = "sprite_sheet.delete";
 
         constexpr kit::widget_options SHEET_BLOCK = {
             .kind = kit::widget_kind::CONTAINER, .interactive = false, .hoverable = false, .focusable = false,
@@ -86,12 +85,6 @@ namespace conjure::editor::ui {
                 drawing{NEXT_ICON,
                   R"(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" )"
                   R"(stroke-linejoin="round" stroke-linecap="round"><path d="M5.5 3 10.5 8l-5 5"/></svg>)"},
-                drawing{DELETE_ICON,
-                  R"(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" )"
-                  R"(stroke-linejoin="round" stroke-linecap="round">)"
-                  R"(<path d="M5.75 1.25h4.5"/><path d="M0.9 3.75h14.2"/>)"
-                  R"(<path d="M2.75 4 3.75 14.5h8.5L13.25 4"/>)"
-                  R"(<path d="M6.5 6.5v5.25"/><path d="M9.5 6.5v5.25"/></svg>)"},
             };
             auto &icons = kit::require_kit().icons();
             for (const auto &icon : DRAWINGS) {
@@ -1079,15 +1072,9 @@ namespace conjure::editor::ui {
                 number("first", clip.first, 1, MOST_FRAMES, clip_slot(line, 303.0f, 211.0f));
                 number("last", clip.last, 1, MOST_FRAMES, clip_slot(line, 203.0f, 111.0f));
                 number("fps", clip.fps, 1, MOST_FPS, clip_slot(line, 103.0f, 34.0f));
-                if (kit::icon_button("delete", {
-                      .icon = DELETE_ICON,
-                      .label = "Delete Clip",
-                      .iconSize = kit::metric::ICON,
-                      .iconColour = kit::colour_token::MUTED
-                    }, clip_slot(line, 26.0f, 0.0f))) {
+                if (support::bin_button("delete", "Delete Clip", clip_slot(line, 26.0f, 0.0f))) {
                     gone = clip.key;
                 }
-                (void) kit::tooltip("Delete Clip");
             }
             if (gone) {
                 std::erase_if(clips, [&gone](const clip_row &clip) { return clip.key == *gone; });

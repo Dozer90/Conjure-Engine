@@ -960,7 +960,7 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
             CAPTURE(query);
             const auto &field = CONJURE_REQUIRE_NOT_NULL(record().find(SEARCH_FIELD));
             type_into(editor, panel, scope, field.id, query);
-            CHECK(record().text_of(record().items()[group_index("always_include")]) == "Always Export");
+            CHECK(record().text_of(record().items()[group_index("found/always_include")]) == "Always Export");
             CHECK(has_row("/assets/always_include/0"));
             CHECK_FALSE(has_row("/assets/hot_reload"));
         }
@@ -2846,6 +2846,117 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         frames(editor, panel, scope, 2);
         CHECK(label_holds("There is no picture at assets://textures/gone.png."));
         CHECK(record().find("icon_128") != nullptr);
+    }
+
+    TEST_CASE("project_settings_panel - Add Files takes current folder contents with exceptions in one Undo") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("assets":{"always_include":["assets://Coast/a.bytes"]})";
+        layers_view view(options);
+        auto &editor = view.editor;
+        const auto coast = editor.project_directory() / "assets/Coast";
+        for (const auto *name : {"a.bytes", "b.bytes", "bay/c.bytes", "skip.bytes", "unknown.nopack"}) {
+            editor_test::write_file_with_folders(coast / name, "content");
+        }
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        view.show("assets");
+        const auto file = editor.context().project()->file_path();
+        const auto before = editor.context().undo().size();
+        const auto original = editor_test::read_text_file(file);
+        const auto named = [](std::string_view label) -> const kit::record_item * {
+            for (const auto &item : record().items()) {
+                if (record().text_of(item) == label &&
+                  (item.kind == kit::widget_kind::CHECKBOX || item.kind == kit::widget_kind::BUTTON)) {
+                    return &item;
+                }
+            }
+            return nullptr;
+        };
+        const auto click = [&](std::string_view label) {
+            CAPTURE(label);
+            view.click(CONJURE_REQUIRE_NOT_NULL(named(label)));
+        };
+        click("Add Files...");
+        CHECK_FALSE(named("assets://Coast/a.bytes"));
+        CHECK_FALSE(named("assets://Coast/unknown.nopack"));
+        click("assets://Coast/");
+        CHECK(label_holds("3 files selected"));
+        click("assets://Coast/skip.bytes");
+        CHECK(label_holds("2 files selected"));
+        // A new file after the tick is not part of the choice, even when the database has already noticed it.
+        editor_test::write_file_with_folders(coast / "later.bytes", "later");
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        click("Add to Always Export");
+        const std::vector<std::string> chosen = {
+          "assets://Coast/a.bytes", "assets://Coast/b.bytes", "assets://Coast/bay/c.bytes"
+        };
+        CHECK(label_holds("2 files added to Always Export."));
+        CHECK(description(editor).alwaysInclude == chosen);
+        CHECK(editor.context().undo().size() == before + 1);
+        const auto reopened = engine::project::load(editor.project_directory());
+        CONJURE_REQUIRE_OK(reopened);
+        CHECK(reopened.value().description().alwaysInclude == chosen);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+        (void) editor.ok("history.redo");
+        CHECK(description(editor).alwaysInclude == chosen);
+
+        view.draw();
+        const auto &remove = CONJURE_REQUIRE_NOT_NULL(record().find("slot_clear"));
+        CHECK(remove.kind == kit::widget_kind::ICON_BUTTON);
+        CHECK(record().text_of(remove) == "Remove From List");
+        view.scope.set_mouse(remove.bounds.centre(), false);
+        view.draw(40);
+        CHECK(tooltip_text() == "Remove From List");
+        view.click(CONJURE_REQUIRE_NOT_NULL(record().find("slot_clear")));
+        CHECK(description(editor).alwaysInclude.size() == 2);
+        CHECK(editor_test::read_text_file(coast / "a.bytes") == "content");
+        (void) editor.ok("history.undo");
+        CHECK(description(editor).alwaysInclude == chosen);
+    }
+
+    TEST_CASE("project_settings_panel - Include Files cancels or refuses a stale choice without a partial edit") {
+        layers_view view;
+        auto &editor = view.editor;
+        const auto dir = editor.project_directory() / "assets/Coast";
+        editor_test::write_file_with_folders(dir / "a.bytes", "a");
+        editor_test::write_file_with_folders(dir / "b.bytes", "b");
+        CONJURE_REQUIRE_OK(editor.context().asset_database()->scan());
+        view.show("assets");
+        view.click(CONJURE_REQUIRE_NOT_NULL(record().find("add_item")));
+        const auto &search = CONJURE_REQUIRE_NOT_NULL(record().find("##search_files"));
+        type_into(editor, view.panel, view.scope, search.id, "COAST");
+        const auto &folder = CONJURE_REQUIRE_NOT_NULL(record().find("include"));
+        REQUIRE(record().text_of(folder) == "assets://Coast/");
+        view.click(folder);
+        REQUIRE(label_holds("2 files selected"));
+        const auto file = editor.context().project()->file_path();
+        const auto before = editor.context().undo().size();
+        const auto original = editor_test::read_text_file(file);
+        SUBCASE("cancel") {
+            view.click(CONJURE_REQUIRE_NOT_NULL(record().find("cancel")));
+            CHECK_FALSE(record().find("##search_files"));
+            CHECK(editor.context().undo().size() == before);
+        }
+        SUBCASE("deleted before rescan") {
+            REQUIRE(std::filesystem::remove(dir / "b.bytes"));
+            view.click(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")));
+            CHECK(label_holds("b.bytes"));
+            CHECK(label_holds("missing"));
+            CHECK(editor.context().undo().size() == before);
+        }
+        SUBCASE("list changed by another edit") {
+            REQUIRE(view.panel.apply_setting(
+              editor.context(), "assets", "always_include", core::json::array({"assets://Coast/a.bytes"})
+            ));
+            const auto changed = editor_test::read_text_file(file);
+            view.click(CONJURE_REQUIRE_NOT_NULL(record().find("confirm")));
+            CHECK(label_holds("Always Export changed"));
+            CHECK(editor_test::read_text_file(file) == changed);
+            REQUIRE(editor.context().undo().size() == before + 1);
+            (void) editor.ok("history.undo");
+        }
+        CHECK(description(editor).alwaysInclude.empty());
+        CHECK(editor_test::read_text_file(file) == original);
     }
 
     TEST_CASE("project_settings_panel - #487 X removes only the chosen broken include and Undo keeps duplicates") {

@@ -1970,6 +1970,7 @@ namespace conjure::editor::kit {
         bool valueClicks = false;               // as a property_row's, for the whole group
         std::string_view pasteScope = {};       // as a property_row's
         bool canAdd = false;                    // reserve an Add button in the values
+        std::string_view addLabel = {};         // a named action in place of the standard Add button
         bool emptyList = false;                 // no rows to fold yet
         std::string_view actionScope = {};      // a press on Add must end on the same owner
         bool category = false;                  // a heading whose change dot moves to the rows while open

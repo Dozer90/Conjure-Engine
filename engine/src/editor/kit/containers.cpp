@@ -3829,6 +3829,10 @@ namespace conjure::editor::kit {
         button_props add = {.label = "Add", .icon = "action.add", .height = control_height::TINY,
           .iconSize = metric::ICON_SMALL, .compact = true};
         if (props.canAdd) {
+            if (!props.addLabel.empty()) {
+                add.label = props.addLabel;
+                add.icon = {};
+            }
             const f32 left = std::max(slots.values.min.x, area.max.x - measure(add, kit.metrics(), tokens).x);
             mAddArea = rect{math::vec2(left, area.min.y), area.max};
             toggle.max.x = left;

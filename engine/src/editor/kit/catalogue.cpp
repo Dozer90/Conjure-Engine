@@ -756,7 +756,7 @@ namespace conjure::editor::kit {
             {"pasted", "Shift+click on the row: paste over its value."},
         }};
 
-        constexpr std::array<prop_desc, 14> PROPERTY_GROUP_PROPS = {{
+        constexpr std::array<prop_desc, 15> PROPERTY_GROUP_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The group row's label."},
             {"detail", STRING, "", {}, BOUND, "A muted summary in the values (\"3 items\")."},
             {"hint", STRING, "", {}, BOUND, "The row's tooltip."},
@@ -767,6 +767,7 @@ namespace conjure::editor::kit {
             {"valueClicks", BOOL, "false", {}, FIXED, "Shift+right click copies the value, Shift+click pastes."},
             {"pasteScope", STRING, "", {}, FIXED, "The owner on which a Shift+click must finish."},
             {"canAdd", BOOL, "false", {}, BOUND, "Offers Add at the end of the heading."},
+            {"addLabel", STRING, "", {}, BOUND, "A named action in place of the standard Add button."},
             {"emptyList", BOOL, "false", {}, BOUND, "An empty list has no rows to fold."},
             {"actionScope", STRING, "", {}, FIXED, "The owner on which an Add press must finish."},
             {"category", BOOL, "false", {}, FIXED, "An open category shows change dots on its rows."},

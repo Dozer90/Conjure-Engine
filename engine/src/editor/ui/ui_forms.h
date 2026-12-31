@@ -27,6 +27,9 @@ namespace conjure::editor::ui {
 
 namespace conjure::editor::ui::support {
 
+    /// <summary>The bin button with its action as both the accessible name and the tooltip.</summary>
+    [[nodiscard]] bool bin_button(std::string_view key, std::string_view label, const kit::rect &area);
+
     /// <summary>
     /// The least width of the workspace's dialogs at 100 % UI scale: their fields fill it, and Script errors' list is
     /// at least its body wide.

@@ -940,8 +940,8 @@ namespace conjure::editor::help {
           "Import changed files while the project is open. Script compilation has its own Hot reload setting. "
           "Applies when the project opens next."},
         {"assets", "always_include",
-          "Assets an export always contains, even when no scene uses them, for those only a script loads. Applies to "
-          "the next export."},
+          "Assets the next export contains even if only a script loads them. Use Add Files, drop an asset, or type "
+          "its path. Right-click a row to move or remove it."},
         // scripting
         {"scripting", "enabled",
           "Turns C# scripts on for the project. Applies when the project opens next."},

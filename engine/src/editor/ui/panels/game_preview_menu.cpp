@@ -4,12 +4,12 @@
 #include "editor/kit/choice_menu.h"
 #include "editor/kit/prompt_box.h"
 #include "editor/ui/ui_common.h"
+#include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/log_category.h"
 
-#include "conjure/core/assert.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
@@ -28,7 +28,6 @@ namespace conjure::editor::ui {
     namespace {
         constexpr std::string_view MENU = "game_previews";
         constexpr std::string_view DIALOG = "customise_previews";
-        constexpr std::string_view PREVIEW_DELETE_ICON = "game_preview.delete";
         constexpr f32 BODY_WIDTH = 454.0f;
 
         [[nodiscard]] f32 px(f32 base) {
@@ -163,16 +162,6 @@ namespace conjure::editor::ui {
             mRows.push_back({shape, shape.name, ++mNextKey, preview_visible(session, shape.name)});
         }
         mProblem.clear();
-        auto &icons = kit::require_kit().icons();
-        if (!icons.contains(PREVIEW_DELETE_ICON)) {
-            const auto added = icons.add(PREVIEW_DELETE_ICON,
-              R"(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" )"
-              R"(stroke-linejoin="round" stroke-linecap="round">)"
-              R"(<path d="M6 1.5h4M1 4h14M3 4l1 10h8l1-10M6.5 7v4M9.5 7v4"/></svg>)"
-            );
-            CONJURE_ASSERT(added.has_value(), "the Game preview delete icon must be a kit icon");
-            (void) added;
-        }
     }
 
     void game_preview_menu::visibility(const std::string &name, std::string_view label, const kit::rect &area) {
@@ -287,13 +276,9 @@ namespace conjure::editor::ui {
             kit::label({.text = shape.pixels ? "×" : ":", .align = kit::text_align::CENTRE},
               part(area, 354.0f, 0.0f, 16.0f));
             side("height", shape.height, 370.0f);
-            if (kit::icon_button("remove_preview", {
-                  .icon = PREVIEW_DELETE_ICON, .label = "Delete Preview", .iconSize = kit::metric::ICON,
-                  .iconColour = kit::colour_token::MUTED
-                }, part(area, 428.0f, 0.0f, 26.0f))) {
+            if (support::bin_button("remove_preview", "Delete Preview", part(area, 428.0f, 0.0f, 26.0f))) {
                 remove = entry.key;
             }
-            (void) kit::tooltip("Delete Preview");
         }
         if (remove.has_value()) {
             std::erase_if(mRows, [&](const row &entry) { return entry.key == *remove; });

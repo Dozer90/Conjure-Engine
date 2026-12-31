@@ -31,6 +31,7 @@ namespace conjure::editor::ui {
                 bool sky = false;             // the Scene Inspector's environment picture
                 bool file = false;             // a file of the project's assets, not a part of one or an engine asset
                 u64 revision = 0;              // a material or ordered list's edit generation
+                bool separateClear = false;    // the list supplies its own removal button
             };
 
             enum class change : u8 {

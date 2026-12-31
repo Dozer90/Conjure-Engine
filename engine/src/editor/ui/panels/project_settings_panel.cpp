@@ -6,6 +6,7 @@
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/include_files.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/project_list_sections.h"
 #include "editor/ui/project_icon.h"
@@ -1008,7 +1009,8 @@ namespace conjure::editor::ui {
         mWindow(std::make_unique<settings_window>()),
         mLists(std::make_unique<project_list_sections>()),
         mIcon(std::make_unique<project_icon>()),
-        mUi(std::make_unique<ui_settings>()) {}
+        mUi(std::make_unique<ui_settings>()),
+        mFiles(std::make_unique<include_files>()) {}
 
     void project_settings_panel::update(editor_context &context) {
         mUi->advance(context);
@@ -1223,6 +1225,11 @@ namespace conjure::editor::ui {
             mLists->begin(context);
             draw_page(context, grid, page->key, page->title, file);
             mLists->end(context, grid);
+        }
+        if (mFiles->draw(context)) {
+            ++mEditsSent;
+            mErrorPointer.clear();
+            mLastError.clear();
         }
         if (!mEditSeen) {
             // The dragged field stopped being drawn (another page shows, its member went): its edit ends with it.
@@ -1632,12 +1639,21 @@ namespace conjure::editor::ui {
           .label = label_of("assets", "always_include"),
           .hint = hint,
           .defaultOpen = true,
+          .canAdd = true,
+          .addLabel = "Add Files...",
+          .actionScope = POINTER,
         });
+        if (group.added()) {
+            mFiles->request(context);
+        }
         draw_copy_name_menu(group.menu_requested(), COPY_SETTING_NAME_ITEM, NAME);
+        if (const auto feedback = mFiles->feedback(context); !feedback.empty()) {
+            const f32 left = section.header().min.x + kit::require_kit().tokens().px(kit::metric::PAD_CONTROL);
+            support::section_note(section, feedback, kit::colour_token::ONLINE, "check.tick", left);
+        }
         if (!group.open()) {
             return;
         }
-
         // Only an outside change or a shift in indices invalidates an open row menu or edit.
         // Committing the previous field must leave the field just clicked in the same session.
         const bool sameRows = std::equal(
@@ -1692,6 +1708,9 @@ namespace conjure::editor::ui {
             props.refusal = "Choose an asset with a file.";
             if (!append && database != nullptr) {
                 const auto id = database->find_by_path(path);
+                if (const auto record = id ? database->find(*id) : std::nullopt) {
+                    props.icon = look_of_asset(asset_type_of_importer(record->importerId)).icon;
+                }
                 props.missing =
                   !id.has_value() || database->status_of(*id) == assets::asset_record_status::MISSING_SOURCE;
             }
@@ -1700,10 +1719,19 @@ namespace conjure::editor::ui {
               : std::format("{}{}\nRight-click to move or remove this entry.", prefix, path);
             const kit::property_row row(section, pointer, {.label = label, .hint = rowHint});
             ++mFieldsDrawn;
+            auto field = row.line(0);
+            bool removed = false;
+            if (!append) {
+                const auto &tokens = kit::require_kit().tokens();
+                auto bin = field;
+                bin.min.x = std::max(field.min.x, field.max.x - kit::popup_px(26.0f, tokens));
+                field.max.x = std::max(field.min.x, bin.min.x - tokens.px(kit::metric::GAP_ROW));
+                removed = support::bin_button("slot_clear", "Remove From List", bin);
+            }
             const auto changeMade = asset_fields(context).draw(
-              VALUE_KEY, path, props, row.line(0), {.path = true, .revision = mIncludeGeneration}
+              VALUE_KEY, path, props, field, {.path = true, .revision = mIncludeGeneration, .separateClear = !append}
             );
-            if (changeMade == asset_picker::change::CLEARED && !append) {
+            if (removed || (changeMade == asset_picker::change::CLEARED && !append)) {
                 change = action::REMOVE;
                 position = index;
             } else if (changeMade != asset_picker::change::NONE) {

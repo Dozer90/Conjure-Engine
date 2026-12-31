@@ -8,6 +8,7 @@
 #include "conjure/editor/kit/widget.h"
 #include "conjure/editor/ui/prompt.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/string_utils.h"
 
 #include <algorithm>
@@ -16,6 +17,27 @@
 #include <utility>
 
 namespace conjure::editor::ui::support {
+
+    bool bin_button(std::string_view key, std::string_view label, const kit::rect &area) {
+        constexpr std::string_view BIN = "action.bin";
+        auto &icons = kit::require_kit().icons();
+        if (!icons.contains(BIN)) {
+            const auto added = icons.add(BIN,
+              R"(<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" )"
+              R"(stroke-linejoin="round" stroke-linecap="round">)"
+              R"(<path d="M5.75 1.25h4.5"/><path d="M0.9 3.75h14.2"/>)"
+              R"(<path d="M2.75 4 3.75 14.5h8.5L13.25 4"/>)"
+              R"(<path d="M6.5 6.5v5.25"/><path d="M9.5 6.5v5.25"/></svg>)"
+            );
+            CONJURE_ASSERT(added.has_value(), "the bin must be a kit icon");
+            (void) added;
+        }
+        const bool pressed = kit::icon_button(key, {
+          .icon = BIN, .label = label, .iconSize = kit::metric::ICON, .iconColour = kit::colour_token::MUTED
+        }, area);
+        (void) kit::tooltip(label);
+        return pressed;
+    }
 
     namespace {
         /// <summary>
