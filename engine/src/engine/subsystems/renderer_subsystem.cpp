@@ -869,7 +869,29 @@ ecs::system_desc renderer_subsystem::describe_extract() {
       ecs::system_phase::EXTRACT,
       [this](ecs::system_context &systemContext) {
           if (mServices->extractTarget != nullptr) {
-              this->extract(systemContext, *mServices->extractTarget);
+              auto preview = std::move(mServices->previewWorld);
+              if (preview == nullptr) {
+                  this->extract(systemContext, *mServices->extractTarget);
+                  return;
+              }
+              // The panel supplied an independent read-only document for this frame. Its entity
+              // handles may coincide with the game's. Even the scratch queries belong to this world.
+              ecs::command_buffer commands(*preview);
+              ecs::system_scratch scratch = {};
+              ecs::system_context isolated(
+                *preview, systemContext.frame(), 0, preview->bump_version(), commands, nullptr,
+                systemContext.desc(), scratch, false, 1024
+              );
+              auto &target = *mServices->extractTarget;
+              this->extract(isolated, target, true);
+              if (target.lights.empty()) {
+                  renderer::light fill = {};
+                  fill.type = renderer::light_type::DIRECTIONAL;
+                  fill.direction = glm::normalize(math::vec3(-1.0f, -2.0f, -1.0f));
+                  fill.intensity = 3.0f;
+                  target.lights.push_back(fill);
+                  ++mStats.lights;
+              }
           }
       }
     );
@@ -954,7 +976,7 @@ std::optional<math::vec4> renderer_subsystem::default_back_buffer_clear(const en
     return EDITOR_BACK_BUFFER_CLEAR;
 }
 
-void renderer_subsystem::extract(ecs::system_context &context, renderer::render_scene &target) {
+void renderer_subsystem::extract(ecs::system_context &context, renderer::render_scene &target, bool preview) {
     using render_transform = scene::render_world_transform;
     using post_process = renderer::post_process_component;
     renderer::renderer &instance = *mServices->renderer;
@@ -1193,7 +1215,7 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
           if (animation != nullptr) {
               const auto found = mPlaybacks.entries.find(entity.to_u64());
               // A UI action can install the object or clear its clock after SYNC.
-              item.uvRect = found != mPlaybacks.entries.end() ?
+              item.uvRect = !preview && found != mPlaybacks.entries.end() ?
                 found->second.uv(sprite) : animation->authored_uv(sprite);
           }
           item.colour = sprite.colour;
@@ -1214,7 +1236,9 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
     if (mServices->world.get() == &world) {
         mTrails.extract(context, instance, target, lag);
     }
-    mParticles.extract(world, instance, target, lag);
+    if (!preview) {
+        mParticles.extract(world, instance, target, lag);
+    }
 
     // Environment: the first enabled component wins.
     context.view<const renderer::environment_component>()
@@ -1230,7 +1254,7 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
           mStats.environmentSeen = true;
       });
 
-    if (mServices->debugDraw != nullptr) {
+    if (!preview && mServices->debugDraw != nullptr) {
         const renderer::debug_text_view textView = text_view_of(mainView ? &*mainView : nullptr, screen);
         mServices->debugDraw->append_to(target.debugDraw, textView);
     }

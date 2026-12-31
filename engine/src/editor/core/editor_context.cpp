@@ -1,6 +1,7 @@
 #include "conjure/editor/editor_context.h"
 
 #include "editor/core/prefab_follow.h"
+#include "editor/core/prefab_view.h"
 #include "editor/core/project_rename.h"
 
 #include "editor/core/scene_autosave.h"
@@ -465,6 +466,7 @@ namespace conjure::editor {
 
     void editor_context::rebind(engine::application &engine) {
         discard_edit_queries();
+        mPrefabViews.clear();
         mEngine = &engine;
         mPlay->drop_file_edits();
         mUndo.clear();
@@ -1031,7 +1033,12 @@ namespace conjure::editor {
 
         // The copies in the open scene follow the prefabs that arrived since the last frame, before a request sees
         // them: all copies at once, after the last reload of a batch.
-        mPrefabFollow->tick(*this);
+        // Leave reloads queued while the level is parked. Its copies follow on the first tick back.
+        if (mPrefabViews.empty()) {
+            mPrefabFollow->tick(*this);
+        } else {
+            mPrefabViews.back()->assets.look_again();
+        }
 
         // 2. Completed asynchronous replies.
         mResponses.clear();
@@ -1426,6 +1433,7 @@ namespace conjure::editor {
         discard_edit_queries();
         mSceneAssetsSubscription.release();
         mGravitySubscription.release();
+        mPrefabViews.clear();
         mPrefabFollow->attach(nullptr);
         // The kept text holds the prefabs the scene was joined with, whose parts are the engine's to destroy.
         mSceneText = nullptr;

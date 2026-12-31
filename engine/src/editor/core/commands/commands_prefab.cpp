@@ -3,6 +3,7 @@
 #include "editor/core/commands/prefab_files.h"
 #include "editor/core/component_access.h"
 #include "editor/core/prefab_follow.h"
+#include "editor/core/prefab_view.h"
 #include "editor/core/undo_payload_store.h"
 
 #include "conjure/editor/command_dispatcher.h"
@@ -1227,6 +1228,22 @@ namespace conjure::editor::support {
                     mPublished(scene::published_prefabs(context.assets())),
                     mRegistry(&context.components()) {}
 
+                // Opening is a fresh read, even when the last good version is still published. A
+                // placeholder for a missing inner prefab would give a false picture of the source.
+                [[nodiscard]] core::result<std::shared_ptr<const ecs::entity_archive>> open(
+                  const assets::asset_id &id
+                ) {
+                    mPublished = {};
+                    const auto source = tree_of(id);
+                    if (!mHoldThemselves.empty()) {
+                        return invalid_args("This prefab contains itself. Remove the circular reference first.");
+                    }
+                    if (!source || !source->archive || !mProblem.empty()) {
+                        return invalid_args(mProblem.empty() ? "The prefab could not be read." : mProblem);
+                    }
+                    return source->archive;
+                }
+
                 [[nodiscard]] scene::prefab_texts lookup() noexcept {
                     return {.find = &project_texts::find, .user = this};
                 }
@@ -1258,8 +1275,16 @@ namespace conjure::editor::support {
                         mHoldThemselves.insert(onTheWay, mJoining.end());
                         return nullptr;
                     }
+                    if (mPublished.find == nullptr && mReading.size() + mJoining.size() >=
+                      scene::MAX_PREFAB_PATH_LENGTH) {
+                        mProblem = "The prefabs are nested too deeply.";
+                        return nullptr;
+                    }
                     const entry &read = of(prefab);
                     if (read.text == nullptr) {
+                        if (mPublished.find == nullptr && mProblem.empty()) {
+                            mProblem = std::format("Cannot open prefab {}. {}", prefab.to_string(), read.why);
+                        }
                         return nullptr;
                     }
                     mJoining.push_back(prefab);
@@ -1269,6 +1294,9 @@ namespace conjure::editor::support {
                         return mJoined.insert_or_assign(prefab, nullptr).first->second;
                     }
                     if (!made.has_value()) {
+                        if (mPublished.find == nullptr && mProblem.empty()) {
+                            mProblem = std::string(made.get_error().message());
+                        }
                         return nullptr;
                     }
                     return mJoined
@@ -1314,6 +1342,7 @@ namespace conjure::editor::support {
                 std::vector<assets::asset_id> mJoining = {};                    // the joins that are under way
                 std::unordered_set<assets::asset_id> mHoldThemselves = {};      // prefabs found inside themselves
                 const entry mHoldsItself = {.why = "it holds itself"};
+                std::string mProblem = {};
 
                 [[nodiscard]] static const scene::prefab_file *find(void *user, const assets::asset_id &prefab) {
                     return static_cast<project_texts *>(user)->of(prefab).text.get();
@@ -3625,6 +3654,14 @@ namespace conjure::editor::support {
                 return {.find = &shown_prefabs::find, .user = this};
             }
         };
+    }
+
+    core::result<std::shared_ptr<const ecs::entity_archive>> prefab_source(
+      editor_context &context,
+      const assets::asset_id &id
+    ) {
+        project_texts texts(context, *context.asset_database());
+        return texts.open(id);
     }
 
     bool prefab_can_be_unpacked(editor_context &context, const assets::asset_id &prefab, bool openScene) {

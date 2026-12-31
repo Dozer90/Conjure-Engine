@@ -381,6 +381,12 @@ namespace conjure::engine {
             void set_game_ui_surface(const game_ui_surface &surface) noexcept;
 
             /// <summary>
+            /// Extracts this frame's editor views from a separate, already posed world sharing this
+            /// application's registry. Keeps the document alive until extraction, even on a Back click.
+            /// </summary>
+            void preview_world(std::shared_ptr<ecs::world> preview);
+
+            /// <summary>
             /// The surface set_game_ui_surface last set; WINDOW by default.
             /// </summary>
             [[nodiscard]] const game_ui_surface &current_game_ui_surface() const noexcept {

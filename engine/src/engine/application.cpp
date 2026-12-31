@@ -785,6 +785,16 @@ void application::clear_game_input() noexcept {
     cancel_ui_input();
 }
 
+void application::preview_world(std::shared_ptr<ecs::world> preview) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    if (mContext.config->editor && mServices->renderer != nullptr) {
+        mServices->previewWorld = std::move(preview);
+    }
+#else
+    CONJURE_UNUSED(preview);
+#endif
+}
+
 void application::set_game_ui_surface(const game_ui_surface &surface) noexcept {
     mGameUiSurface = surface;
 }

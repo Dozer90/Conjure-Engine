@@ -124,6 +124,7 @@ namespace conjure::engine {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         std::unique_ptr<renderer::renderer> renderer = nullptr;
         std::unique_ptr<renderer::debug_draw> debugDraw = nullptr;
+        std::shared_ptr<ecs::world> previewWorld = nullptr;
         renderer::render_scene *extractTarget = nullptr;       // the write slot between begin_extract and end_extract
 #endif
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING

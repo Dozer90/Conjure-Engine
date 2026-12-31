@@ -69,6 +69,7 @@ namespace conjure::editor {
     /// What lets the open scene's copies follow their prefabs (editor/core/prefab_follow.h).
     /// </summary>
     class prefab_follow;
+    struct prefab_view;
     class scene_autosave;
     class script_build;
 
@@ -446,6 +447,8 @@ namespace conjure::editor {
             u32 mEditingWork = 0;                           // see editing_work
             editor_camera mCamera = {};
             bool mSceneFlying = false;
+            std::vector<std::shared_ptr<prefab_view>> mPrefabViews = {};
+            u64 mNextPrefabView = 0;
             std::unique_ptr<command_dispatcher> mDispatcher = nullptr;
             std::unique_ptr<play_controller> mPlay = nullptr;
             std::unique_ptr<screenshot_service> mScreenshots = nullptr;
@@ -564,6 +567,23 @@ namespace conjure::editor {
             [[nodiscard]] const engine::engine_context &engine_context() const noexcept {
                 return mEngine->context();
             }
+
+            /// <summary>
+            /// Opens the source in its own read-only world. Scene, selection, camera, and history accessors below
+            /// still address the level, even when the visible prefab uses the same entity handles.
+            /// </summary>
+            [[nodiscard]] core::result<void> open_prefab(const assets::asset_id &id);
+
+            /// <summary>The top prefab document, or null when looking at the level.</summary>
+            [[nodiscard]] prefab_view *viewed_prefab() const noexcept {
+                return mPrefabViews.empty() ? nullptr : mPrefabViews.back().get();
+            }
+
+            /// <summary>Returns to the preceding document without reopening or saving either one.</summary>
+            void leave_prefab();
+
+            /// <summary>Shows the current prefab instead of the level in this frame's Scene picture.</summary>
+            void submit_prefab_view();
 
             /// <summary>
             /// The one scene over the world (asserts that the scene manager exists).

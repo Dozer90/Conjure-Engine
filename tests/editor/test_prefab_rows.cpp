@@ -4,6 +4,7 @@
 
 #include "editor/core/commands/asset_usage.h"
 #include "editor/core/prefab_follow.h"
+#include "editor/core/prefab_view.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/uuid.h"
@@ -23,6 +24,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -98,6 +100,91 @@ namespace prefab_rows {
 
 TEST_SUITE("editor/prefab_rows") {
     using namespace prefab_rows;
+
+    TEST_CASE("Open Prefab - nested views leave the dirty level and each previous document intact") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto wheel = import_parts(editor, "Wheel");
+        scene::prefab_file car = {};
+        car.name = "Car";
+        car.instances.push_back(copy(1, wheel));
+        const auto path = editor.project_directory() / "assets" / "Car.prefab.json";
+        CONJURE_REQUIRE_OK(document_of(car).write_file(path));
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "Car.prefab.json"}}));
+        const auto vehicle = core::uuid::parse(imported.root()["uuid"].as_string()).value();
+
+        const auto guid = core::uuid::parse(editor.create_entity("Unsaved")).value();
+        context.selection().set(std::span(&guid, 1));
+        context.selection().rebuild(context.scene());
+        const auto before = context.camera().position();
+        const auto steps = context.undo().size();
+        const auto generation = context.scene_generation();
+        REQUIRE(context.scene_dirty());
+        CONJURE_REQUIRE_OK(context.open_prefab(vehicle));
+        auto &parent = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        CHECK(&parent.world != &context.world());
+        CHECK(parent.scene.name_of(parent.root).view() == "Copy");
+        const auto children = parent.scene.tree().children_of(parent.root);
+        REQUIRE(children.size() == 2);
+        parent.selected = children.back();
+        parent.camera.orbit(0.5f, 0.2f);
+        const auto turned = parent.camera.position();
+        CONJURE_REQUIRE_OK(context.open_prefab(wheel));
+        auto &part = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        CHECK(&part.world != &parent.world);
+        CHECK(part.scene.name_of(part.root).view() == "Wheel");
+        CHECK_FALSE(part.world.has<scene::prefab_instance>(part.root));
+        CHECK(part.path.ends_with("Car / Wheel"));
+        CHECK(part.selected == part.root);
+        part.camera.zoom(0.75f);
+        context.leave_prefab();
+        REQUIRE(context.viewed_prefab() == &parent);
+        CHECK(parent.camera.position() == turned);
+        CHECK(parent.selected == children.back());
+        context.leave_prefab();
+        CHECK(context.viewed_prefab() == nullptr);
+        CHECK(context.scene_generation() == generation);
+        CHECK(context.camera().position() == before);
+        CHECK(context.selection().primary() == guid);
+        CHECK(context.scene().name_of(context.scene().find_guid(guid)).view() == "Unsaved");
+        CHECK(context.scene_dirty());
+        CHECK(context.undo().size() == steps);
+        (void) editor.ok("history.undo");
+        CHECK(context.scene().find_guid(guid).is_null());
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(context.scene().find_guid(guid).is_null());
+    }
+
+    TEST_CASE("Open Prefab - looking inside without a level creates no scene or history") {
+        editor_test::headless_editor editor({.withScene = false});
+        auto &context = editor.context();
+        const auto id = import_parts(editor, "Alone");
+        const auto steps = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        CHECK(view.scene.roots().size() == 1);
+        CHECK_FALSE(context.has_scene());
+        context.leave_prefab();
+        CHECK_FALSE(context.has_scene());
+        CHECK(context.undo().size() == steps);
+    }
+
+    TEST_CASE("Open Prefab - a failed open keeps the document under it") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto first = import_parts(editor, "First");
+        const auto second = import_parts(editor, "Second");
+        CONJURE_REQUIRE_OK(context.open_prefab(first));
+        const auto *shown = context.viewed_prefab();
+        CHECK_FALSE(context.open_prefab(first).has_value());
+        CHECK_FALSE(context.open_prefab(id(900)).has_value());
+        CONJURE_REQUIRE_OK(core::json::document::array().write_file(
+          editor.project_directory() / "assets" / "Second.prefab.json"
+        ));
+        CHECK_FALSE(context.open_prefab(second).has_value());
+        CHECK(context.viewed_prefab() == shown);
+        context.leave_prefab();
+    }
 
     TEST_CASE("Used By - several direct instances in a closed scene give the prefab one user") {
         editor_test::headless_editor editor = {};

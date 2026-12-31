@@ -316,7 +316,7 @@ namespace conjure::engine {
             /// condition. Needs the renderer (register_systems adds the system only then); a steady state allocates
             /// nothing.
             /// </summary>
-            void extract(ecs::system_context &context, renderer::render_scene &target);
+            void extract(ecs::system_context &context, renderer::render_scene &target, bool preview = false);
 
         private:
             void extract_scene_settings(ecs::system_context &context, renderer::render_scene &target);

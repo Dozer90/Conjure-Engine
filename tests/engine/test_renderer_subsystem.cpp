@@ -685,6 +685,37 @@ TEST_SUITE("engine/renderer_subsystem") {
         }
     }
 
+    TEST_CASE("renderer_subsystem - a preview shows its own light or a soft fill for one frame") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        config.editor = true;
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        auto &subsystem = CONJURE_REQUIRE_NOT_NULL(renderer_subsystem::find(app.subsystems()));
+        CONJURE_UNUSED(create_camera(app));
+        auto isolated = std::make_shared<ecs::world>(*app.context().components);
+        app.preview_world(isolated);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(subsystem.stats().views == 0);
+        CHECK(subsystem.stats().lights == 1);
+        for (u32 index = 0; index < 2; ++index) {
+            const auto lamp = isolated->create_entity();
+            CONJURE_REQUIRE_OK(lamp);
+            CONJURE_REQUIRE_OK(isolated->add<scene::render_world_transform>(lamp.value()));
+            CONJURE_REQUIRE_OK(isolated->add<renderer::light_component>(lamp.value()));
+        }
+        app.preview_world(isolated);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(subsystem.stats().lights == 2);
+        CHECK(isolated.use_count() == 1);
+        isolated.reset();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(subsystem.stats().views == 1);
+        CHECK(subsystem.stats().lights == 0);
+        app.shutdown();
+    }
+
     TEST_CASE("renderer_subsystem - the editor's extraction counts its cameras and submits none") {
         REQUIRE_FALSE(engine_test::shader_directory().empty());
         log_capture logs = {};
