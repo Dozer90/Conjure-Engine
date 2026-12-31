@@ -3869,6 +3869,47 @@ TEST_SUITE("editor/kit/containers") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("property_row - a cut number shows itself on hover, one that fits leaves the row's hint") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        constexpr std::string_view HINT = "Metres per second";
+        f64 speed = 4.0;
+        const std::function<void()> body = [&] {
+            property_grid grid("inspector");
+            property_section section(grid, "mover", {.title = "Mover", .defaultOpen = true});
+            const property_row row(section, "speed", {.label = "Speed", .hint = HINT});
+            const rect values = row.line(0);
+            const rect narrow = rect::at(values.min, math::vec2(60.0f, values.height()));
+            (void) number_field("value", speed, {}, narrow);
+        };
+        const auto shown = [&](std::string_view text) {
+            const frame_record &record = frame.kit().record();
+            return std::ranges::any_of(record.items(), [&](const record_item &item) {
+                return item.kind == widget_kind::LABEL && record.text_of(item) == text;
+            });
+        };
+        const auto rest_on = [&](const math::vec2 &at) {
+            frame.set_mouse(at, false);
+            for (i32 index = 0; index < 40; ++index) {
+                (void) frame.frame(body);
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const math::vec2 value = first_of(frame, widget_kind::NUMBER_FIELD)->bounds.centre();
+        rest_on(value);
+        CHECK(shown(HINT));
+        speed = -4.76837158203125e-07;
+        rest_on(value + math::vec2(1.0f, 0.0f));
+        CHECK(shown("-4.76837158203125e-07"));
+        CHECK_FALSE(shown(HINT));
+        // Its help is still over the label.
+        rest_on(math::vec2(40.0f, value.y));
+        CHECK(shown(HINT));
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("regression - phase3a props-11 a surface picture is never a target of keyboard navigation") {
         kit_test::kit_test_frame frame(math::vec2(800.0f, 600.0f));
         const fixed_text_metrics metrics;

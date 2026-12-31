@@ -5380,6 +5380,101 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(shown(12.3456, "00.0") == "12.3");
     }
 
+    TEST_CASE("vector_field - a tiny position rounds only on the face and keeps its exact hover and copy") {
+        const fixed_text_metrics metrics;
+        kit_test::kit_test_frame frame;
+        frame.kit().set_metrics(&metrics);
+        capture_clipboard();
+        constexpr f32 HEIGHT = -4.7683716e-07f;
+        constexpr std::string_view EXACT = "-4.7683716e-07";
+        std::array<f32, 3> position = {1.0f, HEIGHT, 3.0f};
+        const rect area = rect::at(math::vec2(106.0f, 40.0f), math::vec2(197.0f, 22.0f));
+        u32 yId = 0;
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                (void) vector_field("position", position, {}, area);
+                const id_scope ids("position");
+                yId = field_id("y");
+            });
+        };
+        draw();
+        const frame_record &record = frame.kit().record();
+        const record_item *y = record.find_id(yId);
+        REQUIRE(y != nullptr);
+        CHECK(record.text_of(*y) == "0");
+        frame.set_mouse(y->bounds.centre(), false);
+        wait(draw);
+        wait(draw);
+        CHECK(recorded_text(frame, EXACT));
+        enter_on(yId);
+        draw();
+        draw();
+        REQUIRE(frame.kit().edits().buffer() == EXACT);
+        const auto modifier = ImGui::GetIO().ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+        kit_test::key(modifier, true);
+        draw();
+        tap(ImGuiKey_C, draw);
+        kit_test::key(modifier, false);
+        draw();
+        CHECK(sClipboard == EXACT);
+        tap(ImGuiKey_Escape, draw);
+        CHECK(position[1] == HEIGHT);
+    }
+
+    TEST_CASE("number_field - narrow numbers lose decimals or show dots alone without a misleading prefix") {
+        const fixed_text_metrics metrics;
+        kit_test::kit_test_frame frame;
+        frame.kit().set_metrics(&metrics);
+        const auto check = [&](
+          auto number,
+          std::string_view cells,
+          std::string_view expected,
+          const number_field_props &props = {}
+        ) {
+            CAPTURE(cells);
+            CAPTURE(expected);
+            auto value = number;
+            const f32 width = metrics.measure(type_role::MONO, cells).x + frame.kit().tokens().px(metric::PAD_FIELD);
+            const rect area = rect::at(math::vec2(20.0f, 60.0f), math::vec2(width, 22.0f));
+            (void) frame.frame([&] {
+                (void) number_field("narrow", value, props, area);
+            });
+            CHECK(frame.kit().record().text_of(recorded(frame, "##narrow")) == expected);
+            CHECK(value == number);
+        };
+        check(-4.7683716e-07f, "00000", "0");
+        check(-4.7683716e-07f, "00000", "0 m", {.unit = "m"});
+        check(-4.7683716e-07f, "000000000000000", "-4.7683716e-07");
+        check(-0.0f, "0", "0");
+        check(-0.0f, "00000", "0");
+        check(12.345678, "0000", "12.3");
+        check(12.345678, "00000", "12.35");
+        check(1.5e+12, "0000000", "1.5e+12");
+        check(1.5e+12, "000000", "...");
+        check(1e-20, "00000", "1e-20");
+        check(1e-20, "0000", "0");
+        check(1e+300, "00000", "...", {.rounded = true});
+        check(123456789.0, "00000000", "...", {.unit = "m", .rounded = true});
+        check(i64{123456789}, "00000000", "...");
+        check(i64{123456789}, "000000000", "123456789");
+        check(std::numeric_limits<u64>::max(), "00000", "...");
+    }
+
+    TEST_CASE("number_field - a track held while the value grows never clips the new number") {
+        track_probe<f64> probe(0.25);
+        probe.press_at(110.0f);
+        REQUIRE(active_id() == probe.id);
+        probe.value = 123456789.0;
+        probe.draw();
+        CHECK(probe.count(probe.line()) > 0);
+        CHECK(probe.text() == "...");
+        probe.point(110.0f, false);
+        probe.draw();
+        CHECK(probe.count(probe.line()) == 0);
+        CHECK(probe.text() == "123456789");
+        CHECK(probe.value == 123456789.0);
+    }
+
     TEST_CASE("number_field - a long number borrows half the left padding before cutting any digits") {
         kit_test::kit_test_frame frame;
         const theme &midnight = kit_test::builtin("Midnight");

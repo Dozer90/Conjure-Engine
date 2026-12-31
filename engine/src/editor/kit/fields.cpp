@@ -166,7 +166,7 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// The share of a number field's padding its text at rest may run into before it is cut: always on the right,
+        /// The share of a number field's padding its text may use before rounding: always on the right,
         /// and on the left too once the number doesn't fit otherwise. The code font's advances are snapped to whole
         /// pixels at each raster size, so a number that fits at 100 % (the mockup's "-1.25" in a 48 px vector
         /// component, 0.7 px to spare) outgrew the scaled text area by about a pixel at 125, 150 and 200 % (the phase 5
@@ -1200,7 +1200,7 @@ namespace conjure::editor::kit {
 
         /// <summary>
         /// Where a field's track runs, empty where the field has no room for it: beside the value it shows now, unless
-        /// 'anyText' says that a cut one does (while the pointer holds the track, and for mixed values).
+        /// 'anyText' keeps the track even without room (while the pointer holds it, and for mixed values).
         /// </summary>
         template <typename ValueType>
         [[nodiscard]] rect number_track_of(
@@ -1550,7 +1550,7 @@ namespace conjure::editor::kit {
                         text = track_number_text(
                           value, range, track.width(), props, roomy.width(), kit.metrics(), buffer
                         );
-                    } else if (props.rounded) {
+                    } else if (props.rounded && std::abs(static_cast<f64>(value)) <= static_cast<f64>(FLT_MAX)) {
                         // Decimals give way to the unit: "202.3°" says more than "202.27". Where not even the whole
                         // number leaves it room, the unit goes instead.
                         const f64 exact = static_cast<f64>(value);
@@ -1587,10 +1587,37 @@ namespace conjure::editor::kit {
                 }
                 if (scope.visible()) {
                     const rect usual = slider ? roomy : text_area_of(bounds, padding, tight);
-                    const bool fits = number_text_width(kit.metrics(), text, props.unit) <=
-                      usual.width() + NUMBER_FIT_TOLERANCE;
-                    const rect &shown = fits ? usual : roomy;
-                    paint_number_text(paint, kit.metrics(), shown, colours.text, text, props.unit, scope.disabled());
+                    const text_metrics &metrics = kit.metrics();
+                    const auto cut = [&](std::string_view digits) {
+                        return cuts_text(metrics.measure(type_role::MONO, digits).x, roomy.width());
+                    };
+                    // A prefix of "-4.7683716e-07" looks like a different position. Try fewer decimals even in a
+                    // plain field, after borrowing the padding. Never narrow an integer or show a large double as inf.
+                    std::string_view unit = props.unit;
+                    bool fits = !cuts_text(number_text_width(metrics, text, unit), usual.width());
+                    if (!fits && cut(text)) {
+                        if constexpr (std::is_floating_point_v<ValueType>) {
+                            const f64 exact = static_cast<f64>(value);
+                            if (std::abs(exact) <= static_cast<f64>(FLT_MAX)) {
+                                text = rounded_number(exact, roomy.width(), metrics, buffer);
+                            }
+                        }
+                        if (cut(text)) {
+                            text = "...";
+                            unit = {};
+                        }
+                        fits = !cuts_text(number_text_width(metrics, text, unit), usual.width());
+                    }
+                    paint_number_text(paint, metrics, fits ? usual : roomy, colours.text, text, unit, scope.disabled());
+                    if (scope.hovered()) {
+                        std::array<char, 64> full = {};
+                        const std::string_view exact = number_text(value, {}, full);
+                        // Asked only with something to show: ImGui times one item's hover at a time, and a number that
+                        // fits leaves it to its row's hint.
+                        if (exact != text && cut(exact) && tooltip_due()) {
+                            show_tooltip(exact);
+                        }
+                    }
                 }
                 return result;
             }
