@@ -168,6 +168,27 @@ TEST_SUITE("engine/ribbons") {
         }
     }
 
+    TEST_CASE("line - a closed line with two corners stays visible as an open one") {
+        for (const u32 count : {2u, 3u}) {
+            CAPTURE(count);
+            ribbon_fixture rig = {};
+            renderer::line_component line = {};
+            line.pointCount = count;                // the third corner is the first one again
+            line.closed = true;
+            line.roundEnd = true;
+            CONJURE_REQUIRE_OK(rig.world().add<renderer::line_component>(rig.owner, line));
+            rig.tick(0.0f);
+            REQUIRE(rig.picture.ribbons.size() == 1);
+            const auto &strip = rig.picture.ribbons.front();
+            CHECK_FALSE(strip.closed);
+            CHECK(strip.roundEnd);
+            REQUIRE(strip.count == 2);
+            REQUIRE(rig.picture.ribbonPoints.size() == 2);
+            CHECK(rig.picture.ribbonPoints[0] == renderer::ribbon_point{math::vec3(0.0f), 0.0f});
+            CHECK(rig.picture.ribbonPoints[1] == renderer::ribbon_point{math::vec3(1.0f, 0.0f, 0.0f), 1.0f});
+        }
+    }
+
     TEST_CASE("line - closed shape drops duplicate corners and uses distance for its ramp") {
         ribbon_fixture rig = {};
         auto line = saved_path();
@@ -199,7 +220,12 @@ TEST_SUITE("engine/ribbons") {
         CHECK(rig.picture.ribbonPoints[1].progress == 0.25f);
         CHECK(rig.picture.ribbonPoints[2].progress == 1.0f);
         auto &live = CONJURE_REQUIRE_NOT_NULL(rig.world().get<renderer::line_component>(rig.owner));
-        live.pointCount = 3;
+        live.pointCount = 3;                        // two different corners are left
+        rig.draw();
+        REQUIRE(rig.picture.ribbons.size() == 1);
+        CHECK_FALSE(rig.picture.ribbons.front().closed);
+        live.points[1] = live.points[0];
+        live.points[2] = live.points[0];
         rig.draw();
         CHECK(rig.picture.ribbons.empty());
         CHECK(rig.picture.ribbonPoints.empty());

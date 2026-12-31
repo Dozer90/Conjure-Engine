@@ -46,7 +46,9 @@ namespace {
             --strip.count;
             distance = target.ribbonPoints.back().progress;
         }
-        if (strip.count < (strip.closed ? 3u : 2u) || !std::isfinite(distance) || distance <= 0.0f) {
+        // Two corners have no last side to add: such a line is drawn as an open one instead of vanishing.
+        strip.closed = strip.closed && strip.count > 2;
+        if (strip.count < 2 || !std::isfinite(distance) || distance <= 0.0f) {
             target.ribbonPoints.resize(strip.first);
             return;
         }
