@@ -156,7 +156,7 @@ TEST_SUITE("editor/prefab_rows") {
 
     TEST_CASE("prefab changes - replacement names both files with full paths and raw identifiers") {
         editor_test::headless_editor editor = {};
-        auto data = example("conjure.scene.name", core::json::object(), core::json::object());
+        auto data = example("conjure.scene.name", core::json::document::object(), core::json::document::object());
         auto &part = data.parts.front();
         part.edit.part.ids.push_back(id(2));
         const auto old = import_parts(editor, "Red Paint");
