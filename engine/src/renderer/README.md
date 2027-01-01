@@ -587,6 +587,11 @@ transparency. Each level weights linear colour by alpha, covers odd edges by are
 colour again. Fully clear regions keep their area average. Opaque colour and linear data keep the
 original two-by-two filter byte for byte. `ENVIRONMENT_IMPORTER_VERSION` is 4: 3 since the
 bake reads samples that way, 4 since the engine reads Radiance files with its own reader instead of stb.
+
+`texture_asset::read_picture` and `read_tile` let a picture tab request a cooked texture's
+metadata and visible regions separately. Each tile covers up to 256 × 256 pixels of one
+level. ImGui can register the same texture with point sampling for a magnified view.
+
 `environment_asset::read_preview` reads one +Z face of the cooked sky for a thumbnail, without the rest of the file: the
 smallest mip at least as wide as asked, tone-mapped to sRGB; it refuses a face wider than 512 pixels.
 

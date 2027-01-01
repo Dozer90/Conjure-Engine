@@ -629,7 +629,7 @@ content, such as the engine font, is not listed: you name it by its `engine://` 
   system's file dialog. Choosing a file only fills the field: press **Import** to copy it into the open folder, or Enter
   while you are typing in the field.
 - Double-click a file, or select it and press Enter. A scene replaces the current one. A prefab opens for
-  [editing](#editing-a-prefab), a picture opens in its own tab, and a script opens in the program
+  [editing](#editing-a-prefab), a picture opens in [its own tab](#picture-tabs), and a script opens in the program
   your system uses for `.cs` files. For a file's settings, right-click it and choose **Properties**.
 - To give the tree more room, drag the line beside it; a double click on that line gives the tree its width back. To
   resize **Type** or **Status** in the list, drag the line just before its name. In a narrow panel the tree is hidden.
@@ -802,6 +802,22 @@ so that you get all the parts.
 entity and the prefab. When you have changed one of the two files outside the editor since, Undo keeps both, and the
 Console says so.
 
+#### Picture Tabs
+
+Double-click a picture in **Assets** to open it. Open another picture to compare them in
+separate tabs. Opening the same picture again brings its tab forward.
+
+- Roll the mouse wheel over a detail to zoom towards it. Drag with the left or middle
+  mouse button to pan.
+- Choose **100 %** for one screen pixel per picture pixel. Choose **Fit**, or press **F**
+  with the tab focused, to see the whole picture.
+- Use **Show checkerboard** to see transparent areas. For a sprite sheet, turn on
+  **Show frames** and point at a cell to see its name and the pixel coordinates.
+
+Use the settings on the right to change how Conjure imports the picture. These are the same
+edits you see in [Properties](#properties). Press **Apply** to reimport with the new settings.
+If the import fails, check **Properties** for the reason.
+
 #### Tiles
 
 Press **Tiles** to see the open folder as tiles, and **List** to go back. The editor remembers your choice, for every
@@ -927,13 +943,13 @@ editor, move the file you don't want out of the project together with its `.meta
 
 ### Properties
 
-**Properties** shows one file of your project: what it is, how it is imported, and what went wrong if its import failed.
-To open it, double-click a sound, a texture, a model, or a material in the [Assets](#assets) panel, or right-click any
-file and choose **Properties**. It opens as a tab beside the Inspector.
+Right-click a file in [Assets](#assets) and choose **Properties** to see its import settings
+and messages. Double-clicking a sound, model, or material opens **Properties** too.
+Double-clicking a picture opens a [picture tab](#picture-tabs).
 
-While the panel is open, it follows you: click another file in Assets, and it shows that one. To keep it on one file,
-press the lock at the top, **Keep showing this file**. A double-click and the menu item still show the file you use them
-on, and the lock then holds that one.
+Click another file in Assets to show it in the open panel. To stay on one file, press the
+lock at the top, **Keep showing this file**. Choosing **Properties** on a different file
+moves the lock to that file.
 
 From top to bottom you see:
 

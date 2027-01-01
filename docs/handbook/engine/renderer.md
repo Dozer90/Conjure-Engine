@@ -377,6 +377,18 @@ file decoded to one row followed by uninitialised memory, and two bakes of the s
 stb_image still decodes every other format here, and `core::image::load_png` uses it too. That function refuses
 data without the PNG signature, so no engine path hands a Radiance file to stb_image.
 
+### Picture Tiles
+
+For the editor's [picture tabs](../editor/user-interface.md#picture-tabs),
+`texture_asset::read_picture` reads the imported texture's dimensions and sheet information.
+`texture_asset::read_tile` checks the requested mip level and tile indices. It reads each
+tile row by row, up to 256 × 256 RGBA pixels, shortening the last row or column of tiles at
+the edges. For a level below the smallest stored image, it samples at a fixed stride
+from that image. The preview clamps at its edges.
+
+When the editor magnifies a picture, it requests point sampling through the ImGui texture
+registration. That choice belongs to the registration, leaving the game's sampler alone.
+
 ### Ambient occlusion
 
 `passes/ssao_pass.cpp` adds three compute passes at half resolution. The textures are `ao_half` and `ao_blurred_h`

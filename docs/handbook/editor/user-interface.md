@@ -333,6 +333,24 @@ to rename that file to `<name>.cnjr`.
 `editor_workspace::draw_unrecorded_prompt` once the trust question is answered ([The
 workspace UI](editor/guides/workspace-ui.md#the-default-layout-and-the-menus)).
 
+### Picture Tabs
+
+A picture opens a session panel keyed by asset UUID. The workspace focuses an existing tab
+for the same asset. The Properties panel owns pending import changes and shares them with
+the tab, even when Properties is closed. The picture has its own pan and zoom. A new import
+attempt, changed payload hash, or replacement renderer backend invalidates the preview.
+
+The canvas uses a resident texture when available. Otherwise a worker reads the cooked
+header and requested [picture tiles](../engine/renderer.md#picture-tiles). A job that falls
+back to running on the main thread defers the read. With no workers the panel explains
+why it cannot open the picture.
+
+The canvas reserves one of 256 slots for a whole-picture preview. As the zoom changes,
+it keeps the previous rectangle until the new tiles are ready, trimming old rows if
+necessary. The preview fills only uncovered strips so translucent pixels draw once.
+The tabs share an upload allowance of one tile per frame, admitted within the first
+millisecond of the upload window. An upload already under way can finish later.
+
 ### The Scene and Game pictures
 
 The Scene and Game panels share the private `ui/scene_picture`: a `scene_view` (`core/scene_view.h`, private)

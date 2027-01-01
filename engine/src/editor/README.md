@@ -107,6 +107,13 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
                        widget_gallery_panel the kit's Widget gallery
 ```
 
+## Picture Tabs
+
+Picture tabs use the asset UUID to share the Properties panel's pending import edits.
+Each canvas can use the renderer's resident texture or hold up to 256 preview tiles,
+including one for the full image. The worker handles file reads. The main thread admits
+at most one tile upload across the tabs per frame.
+
 ## Prefab Documents
 
 `prefab.open` returns a document number. The dispatcher routes commands carrying that number
