@@ -532,6 +532,45 @@ TEST_SUITE("renderer/texture_asset") {
         CHECK_FALSE(parsed.value() == texture_asset());
     }
 
+    TEST_CASE("texture_asset - tile reads only the requested imported block and validates the entire chain") {
+        constexpr u32 WIDTH = 518;
+        constexpr u32 HEIGHT = 66;
+        std::vector<std::byte> pixels(usize{WIDTH} * HEIGHT * 4);
+        for (usize row = 0; row < HEIGHT; ++row) {
+            pixels[(row * WIDTH + 516) * 4] = std::byte{200};
+        }
+        const auto made = texture_asset::from_rgba8(WIDTH, HEIGHT, pixels, texture_colour_space::LINEAR, true);
+        CONJURE_REQUIRE_OK(made);
+        const auto blob = made.value().write_blob();
+        counting_file file(blob);
+        const auto read = texture_asset::read_tile(file, 0, blob.size(), 1, {1, 0});
+        CONJURE_REQUIRE_OK(read);
+        CHECK(read.value().width() == 3);
+        CHECK(read.value().height() == 33);
+        CHECK(read.value().format() == rhi::texture_format::RGBA8_UNORM);
+        CHECK(read.value().pixel(2, 32) == core::rgba8{100, 0, 0, 0});
+        CHECK(file.bytes_read() < 1024);
+        CHECK_FALSE(texture_asset::read_tile(file, 0, blob.size(), 1, {2, 0}).has_value());
+        CHECK_FALSE(texture_asset::read_tile(file, 0, blob.size(), 32, {0, 0}).has_value());
+        counting_file cut(std::vector<std::byte>(blob.begin(), blob.end() - 1));
+        CONJURE_CHECK_ERROR(texture_asset::read_tile(cut, 0, cut.size(), 0, {0, 0}), renderer_error::INVALID_ASSET);
+        CONJURE_CHECK_ERROR(texture_asset::read_tile(cut, 0, blob.size(), 0, {0, 0}), renderer_error::INVALID_ASSET);
+    }
+
+    TEST_CASE("texture_asset - a tile from a picture without mips samples the whole source extent") {
+        std::vector<std::byte> pixels(1025 * 3 * 4);
+        pixels[1020 * 4 + 2] = std::byte{192};
+        const auto made = texture_asset::from_rgba8(1025, 3, pixels, texture_colour_space::SRGB, false);
+        CONJURE_REQUIRE_OK(made);
+        const auto blob = made.value().write_blob();
+        counting_file file(blob);
+        const auto read = texture_asset::read_tile(file, 0, blob.size(), 2, {0, 0});
+        CONJURE_REQUIRE_OK(read);
+        CHECK(read.value().width() == 256);
+        CHECK(read.value().height() == 1);
+        CHECK(read.value().pixel(255, 0) == core::rgba8{0, 0, 192, 0});
+    }
+
     TEST_CASE("texture_asset - read_preview reads the smallest level that is large enough, and its middle square") {
         // 64 x 32, the left quarter red, the right one blue, the middle green: only the middle is in the square.
         constexpr u32 WIDTH = 64;
@@ -992,6 +1031,11 @@ TEST_SUITE("renderer/texture_asset") {
         counting_file file(bytes);
         CONJURE_REQUIRE_OK(importer.describe_cooked(&file, 0, bytes.size()));
         CONJURE_REQUIRE_OK(texture_asset::read_preview(file, 0, 2));
+        const auto picture = texture_asset::read_picture(file, 0, bytes.size());
+        CONJURE_REQUIRE_OK(picture);
+        REQUIRE(picture.value().sheet.has_value());
+        CHECK(picture.value().sheet->names == sheet.names);
+        CHECK(picture.value().size == math::uvec2(loaded.value().width(), loaded.value().height()));
         bytes.pop_back();
         CONJURE_CHECK_ERROR(texture_asset::parse_blob(bytes), renderer_error::INVALID_ASSET);
         CONJURE_CHECK_ERROR(importer.describe_cooked(&file, 0, bytes.size()), renderer_error::INVALID_ASSET);

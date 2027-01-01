@@ -212,6 +212,32 @@ namespace conjure::renderer {
             [[nodiscard]] static core::result<math::uvec2> read_dimensions(core::vfs::file &file, u64 offset, u64 size);
 
             /// <summary>
+            /// The full picture's dimensions and optional sheet, without loading the pixels.
+            /// </summary>
+            struct picture_info {
+                math::uvec2 size = {};
+                std::optional<sprite_sheet> sheet = {};
+            };
+
+            /// <summary>
+            /// Inspect the cooked levels and sheet within one bounded .ctex payload.
+            /// </summary>
+            [[nodiscard]] static core::result<picture_info> read_picture(core::vfs::file &file, u64 offset, u64 size);
+
+            /// <summary>
+            /// Width and height of one tile at the requested mip, except at the right and bottom edges.
+            /// </summary>
+            static constexpr u32 TILE_SIDE = 256;
+
+            /// <summary>
+            /// Read one tile by column and row from an imported picture. When the importer omitted the
+            /// requested mip, subsample the last stored one without allocating the full image.
+            /// </summary>
+            [[nodiscard]] static core::result<texture_asset> read_tile(
+              core::vfs::file &file, u64 offset, u64 size, u32 mip, math::uvec2 tile
+            );
+
+            /// <summary>
             /// A small square picture of a cooked texture, for a thumbnail: the middle of the smallest level
             /// whose shorter side has at least 'side' texels (all of a smaller texture's), or its first
             /// square, at the left or the top, where the middle is transparent all over, with its own mips

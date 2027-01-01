@@ -360,6 +360,9 @@ namespace {
         u32 width = 0;
         u32 height = 0;
         u64 pixelsAt = 0;
+        std::array<u64, 15> levels = {};
+        u64 sheetAt = 0;
+        u32 sheetSize = 0;
         u64 memory = 0;
     };
 
@@ -461,6 +464,7 @@ namespace {
             }
             width = levelWidth;
             height = levelHeight;
+            info.levels[mip] = position;
             if (mip == 0 || !allLevels) {
                 info.width = width;
                 info.height = height;
@@ -482,6 +486,8 @@ namespace {
             if (size == 0 || size > MAX_SHEET_BYTES || size > end - position) {
                 return reader.invalid("invalid sprite sheet length");
             }
+            info.sheetAt = position;
+            info.sheetSize = size;
             position += size;
         }
         if (allLevels && position != end) {
@@ -497,6 +503,70 @@ core::result<math::uvec2> texture_asset::read_dimensions(core::vfs::file &file, 
     }
     CONJURE_TRY_ASSIGN(const ctex_info info, read_ctex_info(file, offset, offset + size, 0));
     return math::uvec2(info.width, info.height);
+}
+
+core::result<texture_asset::picture_info> texture_asset::read_picture(core::vfs::file &file, u64 offset, u64 size) {
+    if (offset > file.size() || size > file.size() - offset) {
+        return core::make_error(renderer_error::INVALID_ASSET, "truncated picture");
+    }
+    CONJURE_TRY_ASSIGN(const ctex_info info, read_ctex_info(file, offset, offset + size, 0));
+    picture_info picture = {.size = {info.width, info.height}};
+    if (info.sheetSize != 0) {
+        u64 position = info.sheetAt;
+        std::string text(info.sheetSize, '\0');
+        CONJURE_TRY(read_ctex_bytes(file, position, offset + size, std::as_writable_bytes(std::span(text))));
+        CONJURE_TRY_ASSIGN(const auto doc, core::json::document::parse(text));
+        CONJURE_TRY_ASSIGN(auto sheet, sprite_sheet::from_json(doc.root()));
+        CONJURE_TRY(sheet.layout(info.width, info.height));
+        picture.sheet = std::move(sheet);
+    }
+    return picture;
+}
+
+core::result<texture_asset> texture_asset::read_tile(
+  core::vfs::file &file, u64 offset, u64 size, u32 mip, math::uvec2 tile
+) {
+    if (offset > file.size() || size > file.size() - offset) {
+        return core::make_error(renderer_error::INVALID_ASSET, "truncated tile source");
+    }
+    CONJURE_TRY_ASSIGN(const ctex_info info, read_ctex_info(file, offset, offset + size, 0));
+    if (mip >= mip_count_for(info.width, info.height)) {
+        return core::make_error(core::error_code::INVALID_ARGUMENT, "tile level outside picture");
+    }
+    const u32 width = std::max(1u, info.width >> mip);
+    const u32 height = std::max(1u, info.height >> mip);
+    if (tile.x > (width - 1) / TILE_SIDE || tile.y > (height - 1) / TILE_SIDE) {
+        return core::make_error(core::error_code::INVALID_ARGUMENT, "tile outside picture");
+    }
+    const u32 level = std::min(mip, info.mipCount - 1);
+    const u32 step = 1u << (mip - level);
+    const u32 pitch = std::max(1u, info.width >> level);
+    const u32 left = tile.x * TILE_SIDE;
+    const u32 top = tile.y * TILE_SIDE;
+    texture_asset result = {};
+    result.mFormat = info.format;
+    result.mColourSpace = info.format == rhi::texture_format::RGBA8_SRGB ?
+      texture_colour_space::SRGB : texture_colour_space::LINEAR;
+    result.mWrap = texture_wrap::CLAMP;
+    auto &out = result.mMips.emplace_back();
+    out.width = std::min(TILE_SIDE, width - left);
+    out.height = std::min(TILE_SIDE, height - top);
+    out.pixels.resize(static_cast<usize>(out.width) * out.height * 4);
+    // RGBA8 blocks are one texel. Read directly into the upload buffer for a stored mip.
+    std::vector<std::byte> scratch(step == 1 ? 0u : ((out.width - 1) * step + 1) * 4);
+    for (u32 y = 0; y < out.height; ++y) {
+        u64 position = info.levels[level] + (static_cast<u64>(top + y) * pitch + left) * step * 4;
+        const auto row = std::span(out.pixels).subspan(static_cast<usize>(y) * out.width * 4, out.width * 4);
+        if (step == 1) {
+            CONJURE_TRY(read_ctex_bytes(file, position, offset + size, row));
+        } else {
+            CONJURE_TRY(read_ctex_bytes(file, position, offset + size, scratch));
+            for (u32 x = 0; x < out.width; ++x) {
+                std::memcpy(row.data() + x * 4, scratch.data() + x * step * 4, 4);
+            }
+        }
+    }
+    return result;
 }
 
 core::result<texture_asset> texture_asset::read_preview(core::vfs::file &file, u64 offset, u32 side) {

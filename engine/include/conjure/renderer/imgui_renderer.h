@@ -133,9 +133,10 @@ namespace conjure::renderer {
             /// Makes a renderer texture usable as an ImTextureID (returned packed as a u64). The id stays
             /// valid until unregister_texture or destruction; a stale texture draws with the font atlas
             /// texture instead. Use premultiplied for a view with KEEP_COVERAGE_ALPHA, whose colour
-            /// already includes the contribution of its translucent surfaces.
+            /// already includes the contribution of its translucent surfaces. Set point to magnify pixel
+            /// art without changing how the game samples the texture.
             /// </summary>
-            [[nodiscard]] u64 register_texture(gpu_texture_id texture, bool premultiplied = false);
+            [[nodiscard]] u64 register_texture(gpu_texture_id texture, bool premultiplied = false, bool point = false);
 
             /// <summary>
             /// Forgets a registered texture; unknown handles are ignored.

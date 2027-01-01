@@ -62,6 +62,7 @@ namespace {
         sampler_filter filter = sampler_filter::LINEAR;     // the filter the binding set was built for
         bool linear = false;                        // 'bound' samples as linear values (*_SRGB or float format)
         bool premultiplied = false;
+        bool point = false;
         bool fallback = false;
         u32 width = 0;
         u32 height = 0;
@@ -104,7 +105,7 @@ struct imgui_renderer::impl {
         if (texture.external.is_valid() && resolver) {
             const imgui_sampled_texture resolved = resolver(texture.external);
             current = resolved.texture;
-            filter = resolved.filter;
+            filter = texture.point ? sampler_filter::POINT : resolved.filter;
         }
         texture.fallback = current == nullptr;
         if (texture.fallback) {
@@ -597,10 +598,11 @@ void imgui_renderer::attach_to_current_context() noexcept {
     io.BackendFlags |= backend_flags();
 }
 
-u64 imgui_renderer::register_texture(gpu_texture_id texture, bool premultiplied) {
+u64 imgui_renderer::register_texture(gpu_texture_id texture, bool premultiplied, bool point) {
     imgui_texture record = {};
     record.external = texture;
     record.premultiplied = premultiplied;
+    record.point = point;
     return mImpl->textures.emplace(std::move(record)).to_u64();
 }
 

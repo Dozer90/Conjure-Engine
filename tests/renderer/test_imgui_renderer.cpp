@@ -521,6 +521,14 @@ TEST_SUITE("renderer/imgui_renderer") {
             instance.set_imgui_draw_data(imgui_scope::frame(true, static_cast<ImTextureID>(shown)));
             CONJURE_REQUIRE_OK(instance.render(render_scene()));
             CHECK(instance.imgui()->stats().pointSampledDraws == (filter == sampler_filter::POINT ? 1u : 0u));
+            const u64 sharp = instance.imgui()->register_texture(uploaded, false, true);
+            instance.set_imgui_draw_data(imgui_scope::frame(true, static_cast<ImTextureID>(sharp)));
+            CONJURE_REQUIRE_OK(instance.render(render_scene()));
+            CHECK(instance.imgui()->stats().pointSampledDraws == 1);
+            instance.imgui()->unregister_texture(sharp);
+            instance.set_imgui_draw_data(imgui_scope::frame(true, static_cast<ImTextureID>(shown)));
+            CONJURE_REQUIRE_OK(instance.render(render_scene()));
+            CHECK(instance.imgui()->stats().pointSampledDraws == (filter == sampler_filter::POINT ? 1u : 0u));
             instance.imgui()->unregister_texture(shown);
         }
 
