@@ -321,7 +321,7 @@ namespace conjure::editor::ui {
                 const bool major = tick % divisions == 0;
                 const f32 x = plot.min.x + plot.width() * static_cast<f32>(time / length);
                 const f32 y = plot.min.y;
-                paint.line({x, y}, {x, plot.max.y}, major ? sound_ink::LINE2 : sound_ink::GHOST_HOVERED);
+                paint.line({x, y}, {x, plot.max.y}, major ? sound_ink::LINE : sound_ink::PANEL);
                 paint.line({x, y - (major ? 7.0f : 4.0f) * scale}, {x, y}, sound_ink::CONTROL_LINE);
                 if (!major) {
                     continue;
@@ -329,7 +329,8 @@ namespace conjure::editor::ui {
                 const auto seconds = static_cast<u64>(time);
                 const auto text = interval < 1.0 ? std::format("{} ms", std::lround(time * 1000.0))
                   : std::format("{}:{:02}", seconds / 60, seconds % 60);
-                const f32 left = std::max(plot.min.x, x - 29 * scale);
+                // The last one ends inside the picture too.
+                const f32 left = std::max(plot.min.x, std::min(x, plot.max.x - 11 * scale) - 29 * scale);
                 const auto label = kit::rect::at({left, y - 28 * scale}, {58 * scale, 20 * scale});
                 paint.text_in(kit::type_role::MONO_SMALL, label, sound_ink::MUTED, text,
                   tick == 0 ? kit::text_align::LEFT : kit::text_align::CENTRE);
@@ -343,7 +344,7 @@ namespace conjure::editor::ui {
             const f32 half = lane.height() * 0.47f;
             for (const f32 offset : {-0.25f, 0.25f}) {
                 paint.line({lane.min.x, y + lane.height() * offset}, {lane.max.x, y + lane.height() * offset},
-                  sound_ink::GHOST_HOVERED);
+                  sound_ink::PANEL);
             }
             paint.line({lane.min.x, y}, {lane.max.x, y}, sound_ink::CONTROL_LINE);
             // Collapse the whole interval under each pixel, including its quietest
@@ -388,12 +389,12 @@ namespace conjure::editor::ui {
         const f32 cursor = plot.min.x + plot.width() * static_cast<f32>(mPlayer.position() / length);
         paint.fill({area.min, {area.max.x, top}}, sound_ink::HEAD);
         if (cursor > plot.min.x) {
-            paint.fill({plot.min, {cursor, plot.max.y}}, sound_ink::SUNKEN_HELD);
+            paint.fill({plot.min, {cursor, plot.max.y}}, sound_ink::ROW_HOVERED);
         }
         sound_ruler(paint, plot, length, scale);
         if (stereo) {
             const f32 mid = plot.centre().y;
-            paint.line({area.min.x, mid}, {area.max.x, mid}, sound_ink::LINE2);
+            paint.line({area.min.x, mid}, {area.max.x, mid}, sound_ink::CONTROL_LINE);
             const kit::rect left = {plot.min, {plot.max.x, mid}};
             const kit::rect right = {{plot.min.x, mid}, plot.max};
             paint.text_in(kit::type_role::MONO_SMALL, {{area.min.x, top}, {plot.min.x, mid}},

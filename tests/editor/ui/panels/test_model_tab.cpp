@@ -15,6 +15,8 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_ref.h"
+#include "conjure/assets/asset_slot.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/archetype.h"
@@ -216,12 +218,71 @@ TEST_SUITE("editor/model_tab") {
         const auto marked = model_ground(box, true);
         REQUIRE(plain.has_value());
         REQUIRE(marked.has_value());
-        CHECK(plain->triangle_count() == 2);
-        CHECK(marked->triangle_count() > 2);
+        CHECK(marked->triangle_count() > plain->triangle_count());
         CHECK(marked->bounds().max.y < box.min.y);
         CHECK(marked->bounds().max.y > plain->bounds().max.y);
         CHECK(marked->bounds().min.x < box.min.x);
         CHECK(marked->bounds().max.x > box.max.x);
+    }
+
+    TEST_CASE("model_tab - the ground and its lines are lost in the dark away from the model") {
+        const math::aabb box = {{100, 2, 3}, {102, 4, 5}};
+        const auto ground = model_ground(box, true);
+        REQUIRE(ground.has_value());
+        const auto &data = ground->streams();
+        const f32 top = ground->bounds().max.y;
+        // The lightest line and the lightest ground at a distance, in the model's largest measure.
+        const auto lightest = [&](f32 from, f32 to, bool line) {
+            u32 found = 0;
+            for (usize index = 0; index < data.positions.size(); ++index) {
+                const math::vec3 way = (data.positions[index] - box.center()) / 2.0f;
+                const f32 away = std::hypot(way.x, way.z);
+                if (away >= from && away <= to && (data.positions[index].y == top) == line) {
+                    found = std::max(found, (data.attributes[index].colour >> 8u) & 0xFFu);
+                }
+            }
+            return found;
+        };
+        CHECK(lightest(0.0f, 1.0f, true) > lightest(0.0f, 1.0f, false) + 40u);
+        CHECK(lightest(2.61f, 9.0f, false) * 5 < lightest(0.0f, 1.0f, false));
+        CHECK(lightest(2.55f, 9.0f, true) <= lightest(2.55f, 9.0f, false) + 2u);
+    }
+
+    TEST_CASE("model_tab - Fit goes as near as the model's own points allow") {
+        // A flat diamond: its box has four corners where the model has nothing.
+        renderer::mesh_geometry shape = {};
+        shape.positions = {{-10, 0, 0}, {0, 0, 10}, {10, 0, 0}, {0, 0, -10}};
+        shape.normals.assign(4, math::vec3(0, 1, 0));
+        shape.indices = {0, 1, 2, 0, 2, 3};
+        auto mesh = renderer::mesh_asset::from_geometry(shape, "Diamond");
+        CONJURE_REQUIRE_OK(mesh);
+        assets::asset_slot slot = {};
+        slot.id = core::uuid(1, 1);
+        slot.object.store(&mesh.value());
+        slot.version.fetch_add(1);
+        slot.state.store(assets::asset_state::LOADED);
+        std::vector<model_instance> parts(1);
+        parts.front().matrix = glm::translate(math::mat4(1.0f), math::vec3(5, 0, 0));
+        parts.front().surface.mesh = assets::asset_ref<renderer::mesh_asset>(slot.id, &slot);
+        REQUIRE(parts.front().surface.mesh.get() != nullptr);
+        const math::aabb box = {{-5, 0, -10}, {15, 0, 10}};
+        for (const f32 aspect : {0.65f, 1.7f}) {
+            model_camera whole = {};
+            whole.fit(box, aspect);
+            model_camera close = {};
+            close.fit(box, aspect, parts);
+            CHECK(close.camera.target() == box.center());
+            CHECK(glm::distance(close.camera.position(), box.center()) <
+              0.95f * glm::distance(whole.camera.position(), box.center()));
+            const auto clip = close.camera.projection_matrix(aspect) * close.camera.view_matrix();
+            f32 furthest = 0.0f;
+            for (const auto &point : shape.positions) {
+                const auto p = clip * parts.front().matrix * math::vec4(point, 1);
+                furthest = std::max({furthest, std::abs(p.x / p.w), std::abs(p.y / p.w)});
+            }
+            CHECK(furthest < 1.0f);
+            CHECK(furthest > 0.85f);
+        }
     }
 
     TEST_CASE("model_tab - two instances share the imported mesh and paint in an independent lit world") {

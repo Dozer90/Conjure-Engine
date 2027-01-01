@@ -13,6 +13,7 @@
 #include "conjure/renderer/renderer.h"
 
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -22,18 +23,19 @@ namespace conjure::editor {
 
 namespace conjure::editor::ui {
 
-    struct model_camera {
-        editor_camera camera = {};
-        bool fitting = true;
-
-        void fit(const math::aabb &box, f32 aspect);
-        void move(math::vec2 delta, bool middle, f32 height, f32 wheel);
-    };
-
     struct model_instance {
         math::mat4 matrix = math::mat4(1);
         renderer::mesh_renderer_component surface = {};
         u32 meshIndex = 0;
+    };
+
+    struct model_camera {
+        editor_camera camera = {};
+        bool fitting = true;
+
+        // Shows every point of the parts, or the whole box when there are none or too many to walk.
+        void fit(const math::aabb &box, f32 aspect, std::span<const model_instance> parts = {});
+        void move(math::vec2 delta, bool middle, f32 height, f32 wheel);
     };
 
     [[nodiscard]] core::result<renderer::mesh_asset> model_ground(const math::aabb &bounds, bool grid);

@@ -247,7 +247,7 @@ namespace conjure::editor::ui {
         toolbar({body.min, {body.max.x, top}});
         if (mStage && mReason.empty()) {
             if (mFit || (resized && mView.fitting)) {
-                mView.fit(mStage->bounds, canvas.width() / canvas.height());
+                mView.fit(mStage->bounds, canvas.width() / canvas.height(), mStage->instances);
                 mDirty = true;
                 mFit = false;
             }

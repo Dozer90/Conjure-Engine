@@ -19,13 +19,19 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <utility>
 
 namespace conjure::editor::ui {
 
-    void model_camera::fit(const math::aabb &box, f32 aspect) {
+    namespace {
+        // A model with more points than this is framed by its box, so Fit keeps up with a window being resized.
+        constexpr usize MOST_FIT_POINTS = 1000000;
+    }
+
+    void model_camera::fit(const math::aabb &box, f32 aspect, std::span<const model_instance> parts) {
         const math::vec3 centre = box.center();
         const auto back = glm::normalize(math::vec3(-0.72f, 0.56f, 0.86f));
         camera.set_vertical_fov(0.7f);
@@ -33,11 +39,29 @@ namespace conjure::editor::ui {
         const auto basis = math::mat3(camera.view_matrix());
         const f32 slope = std::tan(camera.vertical_fov() * 0.5f);
         f32 distance = 0.02f;
-        // Fit every corner at its own depth, including the end nearest the eye.
-        for (const auto &corner : box.corners()) {
-            const auto local = basis * (corner - centre);
+        // Every point at its own depth, including the end nearest the eye.
+        const auto show = [&](const math::vec3 &point) {
+            const auto local = basis * (point - centre);
             const f32 radius = std::max(std::abs(local.x) / std::max(0.001f, aspect), std::abs(local.y));
             distance = std::max(distance, local.z + 1.12f * radius / slope);
+        };
+        usize points = 0;
+        for (const model_instance &part : parts) {
+            const auto *mesh = part.surface.mesh.get();
+            points += mesh ? mesh->streams().positions.size() : 0;
+        }
+        if (points == 0 || points > MOST_FIT_POINTS) {
+            for (const auto &corner : box.corners()) {
+                show(corner);
+            }
+        } else {
+            for (const model_instance &part : parts) {
+                if (const auto *mesh = part.surface.mesh.get()) {
+                    for (const math::vec3 &point : mesh->streams().positions) {
+                        show(math::vec3(part.matrix * math::vec4(point, 1.0f)));
+                    }
+                }
+            }
         }
         camera.set_look_at(centre + back * distance, centre);
         camera.set_planes(std::min(0.05f, distance * 0.001f), distance * 100.0f);
@@ -69,15 +93,34 @@ namespace conjure::editor::ui {
             return std::max({size.x, size.y, size.z, 0.01f});
         }
 
+        // The ground loses itself in the dark away from the model, and its lines in the ground, so that no far line
+        // breaks up into dots. Distances from the model's centre, in its largest measure.
+        constexpr f32 GROUND_NEAR = 1.0f;
+        constexpr f32 GROUND_FAR = 2.6f;
+        constexpr std::array<f32, 15> GROUND_CUTS = {
+          -6.0f, -GROUND_FAR, -2.2f, -1.8f, -1.4f, -GROUND_NEAR, -0.5f, 0.0f,
+          0.5f, GROUND_NEAR, 1.4f, 1.8f, 2.2f, GROUND_FAR, 6.0f
+        };
+
+        // The colour of the ground at a place of it, 'line' times as light where a line is.
+        [[nodiscard]] math::vec4 ground_colour(f32 x, f32 z, f32 line) {
+            constexpr math::vec3 GROUND_COLOUR(0.187f, 0.235f, 0.32f);
+            const f32 away = glm::smoothstep(GROUND_NEAR, GROUND_FAR, std::hypot(x, z));
+            return {GROUND_COLOUR * glm::mix(1.0f, 0.15f, away) * glm::mix(line, 1.0f, away), 1.0f};
+        }
+
         // Inset strips belong to the ground mesh. The model occludes them and casts
         // its shadow over them, even where the surface meets the floor.
-        void model_strip(renderer::mesh_geometry &mesh, f32 left, f32 right, f32 front, f32 back, f32 value) {
+        void model_strip(renderer::mesh_geometry &mesh, f32 left, f32 right, f32 front, f32 back, f32 line) {
             const auto first = static_cast<u32>(mesh.positions.size());
             mesh.positions.insert(mesh.positions.end(), {
               {left, 0, front}, {right, 0, front}, {right, 0, back}, {left, 0, back}
             });
             mesh.normals.insert(mesh.normals.end(), 4, math::vec3(0, 1, 0));
-            mesh.colours.insert(mesh.colours.end(), 4, math::vec4(value, value, value, 1));
+            mesh.colours.insert(mesh.colours.end(), {
+              ground_colour(left, front, line), ground_colour(right, front, line),
+              ground_colour(right, back, line), ground_colour(left, back, line)
+            });
             mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
         }
 
@@ -231,23 +274,32 @@ namespace conjure::editor::ui {
         renderer::mesh_geometry mesh = {};
         const f32 span = model_span(bounds);
         const auto centre = bounds.center();
-        const f32 step = std::pow(10.0f, std::floor(std::log10(span / 4)));
-        const f32 width = span * 0.00075f;
-        const f32 extent = span * 6;
-        model_strip(mesh, -extent, extent, extent, -extent, 0.17f);
-        if (grid) {
-            for (i32 line = -60; line <= 60; ++line) {
-                const f32 at = static_cast<f32>(line) * step;
-                if (std::abs(at) < extent) {
-                    const f32 shade = line % 5 == 0 ? 0.36f : 0.25f;
-                    model_strip(mesh, at - width, at + width, extent, -extent, shade);
-                    model_strip(mesh, -extent, extent, at + width, at - width, shade);
-                }
+        // Everything is laid out in spans round the model's centre first.
+        const f32 step = std::pow(10.0f, std::floor(std::log10(span / 4))) / span;
+        constexpr f32 HALF_LINE = 0.00075f;
+        for (usize column = 1; column < GROUND_CUTS.size(); ++column) {
+            for (usize row = 1; row < GROUND_CUTS.size(); ++row) {
+                model_strip(
+                  mesh, GROUND_CUTS[column - 1], GROUND_CUTS[column], GROUND_CUTS[row], GROUND_CUTS[row - 1], 1.0f
+                );
+            }
+        }
+        const usize floor = mesh.positions.size();
+        const i32 lines = grid ? static_cast<i32>(GROUND_FAR / step) : -1;
+        for (i32 line = -lines; line <= lines; ++line) {
+            const f32 at = static_cast<f32>(line) * step;
+            const f32 shade = line % 5 == 0 ? 2.1f : 1.5f;
+            for (usize cut = 2; cut + 1 < GROUND_CUTS.size(); ++cut) {
+                const f32 from = GROUND_CUTS[cut - 1];
+                const f32 to = GROUND_CUTS[cut];
+                model_strip(mesh, at - HALF_LINE, at + HALF_LINE, to, from, shade);
+                model_strip(mesh, from, to, at + HALF_LINE, at - HALF_LINE, shade);
             }
         }
         for (usize index = 0; index < mesh.positions.size(); ++index) {
-            const f32 gap = index < 4 ? 0.0005f : 0.00025f;
-            mesh.positions[index] += math::vec3(centre.x, bounds.min.y - span * gap, centre.z);
+            const f32 gap = index < floor ? 0.0005f : 0.00025f;
+            mesh.positions[index] = mesh.positions[index] * span +
+              math::vec3(centre.x, bounds.min.y - span * gap, centre.z);
         }
         return renderer::mesh_asset::from_geometry(mesh, "Preview ground");
     }
