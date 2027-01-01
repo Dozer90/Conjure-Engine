@@ -2559,6 +2559,52 @@ TEST_SUITE("scene/prefab_scene_text") {
         CHECK(matched == 3);
     }
 
+    TEST_CASE("compare_scene_copy - a move out retains the original part and shows the new parent") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        cook(fixture, asset(2), car());
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level_file());
+        const auto kept = open_level(fixture, fs);
+        const auto root = root_named(fixture, "car");
+        drag(fixture, only_child(fixture, root), root_named(fixture, "box"));
+        const auto result = scene::compare_scene_copy(
+          fixture.active(), *kept, root, scene::published_prefabs(&fixture.assets)
+        );
+        CONJURE_REQUIRE_OK(result);
+        usize movedCount = 0;
+        for (const auto &row : result.value().parts) {
+            if (row.edit.part == at({20, 11})) {
+                REQUIRE(row.inherited.has_value());
+                REQUIRE(row.current.has_value());
+                CHECK(row.movedOut);
+                CHECK(row.inherited->parentName == "car");
+                CHECK(row.current->parentName == "box");
+                ++movedCount;
+            }
+        }
+        CHECK(movedCount == 1);
+    }
+
+    TEST_CASE("compare_scene_copy - missing source refuses comparison and keeps the text") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        cook(fixture, asset(2), car());
+        scene::prefab_file level = level_file();
+        level.instances.push_back(copy_of(70, 9, under({}, 4096), "lost"));
+        level.changes.push_back(values({70, 2}, set_speed(9.0f)));
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level);
+        const auto kept = open_level(fixture, fs);
+        const auto result = scene::compare_scene_copy(
+          fixture.active(), *kept, root_named(fixture, "lost"), scene::published_prefabs(&fixture.assets)
+        );
+        CONJURE_CHECK_ERROR(result, scene::scene_error::PREFAB_NOT_LOADED);
+        CHECK(read(write(fixture, *kept).text).changes.size() == 1);
+    }
+
     TEST_CASE("count_scene_changes - only the root of a copy has a count") {
         scene_fixture fixture = {};
         register_types(fixture);

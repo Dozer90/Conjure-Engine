@@ -1,0 +1,386 @@
+#include "editor/ui/copy_changes_window.h"
+
+#include "editor/kit/prompt_box.h"
+#include "editor/kit/typography.h"
+#include "editor/kit/widget_look.h"
+
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/kit/kit.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/selection_set.h"
+
+#include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_slot.h"
+#include "conjure/ecs/world.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/hierarchy.h"
+#include "conjure/scene/scene.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <format>
+#include <map>
+#include <string_view>
+#include <utility>
+
+namespace conjure::editor::ui {
+    namespace {
+        using kit::colour_token;
+        using kit::type_role;
+
+        constexpr std::string_view WINDOW = "copy_changes";
+        constexpr f32 WIDTH = 680.0f;
+        constexpr f32 ROW = 28.0f;
+        constexpr f32 VISIBLE = 10.5f;
+
+        [[nodiscard]] u64 copy_version(const scene::scene &scene, const core::uuid &guid) {
+            const auto entity = scene.find_guid(guid);
+            const auto *copy = entity.is_null() ? nullptr : scene.world().get<scene::prefab_instance>(entity);
+            if (!copy) {
+                return 0;
+            }
+            // The stripped values become unusable before a replacement version is published.
+            const auto *slot = copy->prefab.slot();
+            const bool stripped = slot && slot->componentValuesStripped.load(std::memory_order_acquire);
+            return static_cast<u64>(copy->prefab.version()) * 2 + (stripped ? 1U : 0U);
+        }
+
+        [[nodiscard]] std::string copy_path(const scene::scene &scene, ecs::entity root) {
+            std::string path = scene.name_of(root).to_string();
+            auto parent = scene.tree().parent_of(root);
+            while (!parent.is_null()) {
+                path = scene.name_of(parent).to_string() + " / " + path;
+                parent = scene.tree().parent_of(parent);
+            }
+            return std::string(scene.name()) + " / " + path;
+        }
+
+        // Narrow dialogs keep all three values. The two unavailable buttons can drop
+        // away before the values become unreadable.
+        struct columns {
+            f32 label = 0.0f;
+            f32 value = 0.0f;
+            f32 gap = 0.0f;
+            f32 actions = 0.0f;
+
+            columns(f32 width, f32 scale) {
+                actions = width >= 450.0f * scale ? 130.0f * scale : 0.0f;
+                gap = std::min(8.0f * scale, width * 0.04f);
+                label = 0.41f * (width - actions);
+                value = (width - actions - label) * 0.5f;
+            }
+        };
+
+        void caption(const kit::rect &area, std::string_view name, std::string_view text) {
+            kit::widget_scope scope(name, area, {.kind = kit::widget_kind::LABEL, .interactive = false,
+                                                .focusable = false});
+            scope.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::MUTED, type_role::BODY);
+            scope.paint().text_in(type_role::BODY, area, colour_token::MUTED, text);
+        }
+
+        void row_actions(const kit::rect &area, f32 scale) {
+            const kit::disabled_scope disabled(true);
+            const f32 top = area.min.y + 3.0f * scale;
+            const auto action = [&](std::string_view text, f32 x, f32 width) {
+                const kit::button_props props = {.label = text, .height = kit::control_height::TINY, .compact = true};
+                const auto button = kit::rect::at({area.max.x - x * scale, top}, {width * scale, 22.0f * scale});
+                (void) kit::button(text, props, button);
+                (void) kit::tooltip("This list is read-only.");
+            };
+            action("Apply", 122.0f, 53.0f);
+            action("Revert", 57.0f, 57.0f);
+        }
+
+        [[nodiscard]] bool property(
+          const changes::line &row, const kit::rect &area, f32 scale, bool expanded
+        ) {
+            kit::widget_scope scope("change", area, {.kind = kit::widget_kind::BUTTON});
+            const auto colour = row.unavailable ? colour_token::MUTED : colour_token::STRONG;
+            scope.describe(colour_token::CLEAR, colour_token::CLEAR, colour, type_role::CONTROL);
+            const auto icon = row.script ? "component.script" : row.oldPosition ? "entity.prefab" :
+              row.component == "conjure.renderer.camera" ? "entity.camera" : "entity.group";
+            const auto tint = row.script ? colour_token::SCRIPT : row.oldPosition ? colour_token::PREFAB : colour;
+            const auto side = 14.0f * scale;
+            const auto top = area.min.y + (area.height() - side) * 0.5f;
+            if (area.width() > side) {
+                scope.paint().icon(icon, {area.min.x, top}, side, tint);
+            }
+            kit::rect name = area;
+            name.min.x += 20.0f * scale;
+            if (row.list || expanded) {
+                name.max.x -= side;
+                if (name.max.x >= name.min.x) {
+                    const auto turn = expanded ? kit::icon_turn::NONE : kit::icon_turn::QUARTER;
+                    scope.paint().icon("chevron.down", {name.max.x, top}, side, colour, turn);
+                }
+            }
+            scope.paint().text_in(type_role::CONTROL, name, colour, row.label);
+            return scope.pressed();
+        }
+    }
+
+    void copy_changes_window::read_selection(editor_context &context) {
+        const auto &scene = context.scene();
+        auto &selected = context.selection();
+        const auto wanted = mChanged || mChoices.empty() ? selected.primary() : mChoices[mIndex].guid;
+        mChoices.clear();
+        mIndex = 0;
+        struct copies {
+            usize count = 0;
+            usize index = 0;
+        };
+        std::map<std::string, copies> names = {};
+        for (const auto &guid : selected.guids()) {
+            const auto entity = scene.find_guid(guid);
+            if (entity.is_null() || !scene.world().has_raw(entity, scene.ids().prefabInstance)) {
+                continue;
+            }
+            if (guid == wanted) {
+                mIndex = mChoices.size();
+            }
+            auto name = copy_path(scene, entity);
+            ++names[name].count;
+            mChoices.push_back({guid, std::move(name)});
+        }
+        for (auto &item : mChoices) {
+            auto &group = names[item.name];
+            if (group.count > 1) {
+                item.name += std::format(" ({})", ++group.index);
+            }
+        }
+        if (mChanged) {
+            mExpanded.clear();
+        }
+        mChanged = false;
+    }
+
+    void copy_changes_window::refresh(editor_context &context) {
+        mProblem.clear();
+        mShown = {};
+        mWidth = 0.0f;
+        if (mChoices.empty()) {
+            return;
+        }
+        const auto &guid = mChoices[mIndex].guid;
+        mVersion = copy_version(context.scene(), guid);
+        const auto root = context.scene().find_guid(guid);
+        auto result = changes::inspect(context, root);
+        if (result.has_value()) {
+            mShown = std::move(result).value();
+        } else {
+            mProblem = result.get_error().message();
+        }
+    }
+
+    void copy_changes_window::header(editor_context &context) {
+        const f32 scale = kit::require_kit().tokens().scale;
+        const f32 width = kit::available_width();
+        const f32 selector = std::min(width * 0.48f, 250.0f * scale);
+        const auto size = math::vec2(width, 26.0f * scale);
+        kit::widget_scope frame(WINDOW, size, kit::detail::frame_options(kit::widget_kind::DIALOG));
+        const kit::layout_guard guard;
+        const auto area = frame.bounds();
+        auto heading = area;
+        heading.max.x -= selector + 8.0f * scale;
+        const std::string title = mShown.source.empty() ? "Changes" : "Changes to " + mShown.source;
+        kit::label({title, type_role::PAGE_TITLE, colour_token::STRONG}, heading);
+        (void) kit::tooltip(mShown.file);
+        auto pick = area;
+        pick.min.x = pick.max.x - selector;
+        const auto &item = mChoices[mIndex];
+        if (kit::dropdown("copy", {
+              .value = item.name,
+              .look = kit::dropdown_look::FIELD,
+              .open = kit::is_popup_open("copies"),
+              .icon = "entity.prefab"
+            }, pick)) {
+            kit::open_popup("copies");
+        }
+        (void) kit::tooltip(item.name);
+        if (kit::is_popup_open("copies")) {
+            std::vector<kit::list_row> rows = {};
+            rows.reserve(mChoices.size());
+            for (const auto &option : mChoices) {
+                rows.push_back({.text = option.name, .icon = "entity.prefab"});
+            }
+            const auto picked = kit::popup_list("copies", rows, {.anchor = pick, .selected = mIndex});
+            if (picked && *picked != mIndex) {
+                mIndex = *picked;
+                mExpanded.clear();
+                refresh(context);
+            }
+        }
+    }
+
+    // Keep the wrapped continuations of the expanded property beside its key. A list has no
+    // per-index operation. Even very long lists scroll inside the same box.
+    void copy_changes_window::lay_out(f32 width) {
+        auto &kit = kit::require_kit();
+        const auto scale = kit.tokens().scale;
+        const auto fonts = kit.type().builds();
+        if (width == mWidth && scale == mScale && fonts == mFonts) {
+            return;
+        }
+        mWidth = width;
+        mScale = scale;
+        mFonts = fonts;
+        mRows.clear();
+        const columns sizes(width, scale);
+        const auto wrap = [&](std::string_view text) {
+            std::vector<std::string> lines = {};
+            kit::detail::for_each_wrapped_line(
+              text, std::max(1.0f, sizes.value - sizes.gap), kit.metrics(), type_role::BODY,
+              [&](std::string_view chunk) { lines.emplace_back(chunk); }
+            );
+            return lines;
+        };
+        bool placement = false;
+        bool unavailable = false;
+        for (usize i = 0; i < mShown.rows.size(); ++i) {
+            const auto &row = mShown.rows[i];
+            if (row.unavailable && !unavailable) {
+                mRows.push_back({.heading = "Unavailable changes. Revert All may discard them."});
+                unavailable = true;
+            } else if (row.placement && !row.unavailable && !placement) {
+                mRows.push_back({.heading = "Root name and placement. Revert All keeps them."});
+                placement = true;
+            }
+            mRows.push_back({.source = i});
+            if (row.key != mExpanded) {
+                continue;
+            }
+            if (row.oldPosition) {
+                mRows.push_back({
+                  i, true, std::format("Position {}", row.oldPosition), std::format("Position {}", row.newPosition)
+                });
+            }
+            const auto left = wrap(row.before);
+            const auto right = wrap(row.after);
+            for (usize index = 0; index < std::max(left.size(), right.size()); ++index) {
+                mRows.push_back({
+                  i, true, index < left.size() ? left[index] : "", index < right.size() ? right[index] : ""
+                });
+            }
+        }
+    }
+
+    void copy_changes_window::table() {
+        const f32 scale = kit::require_kit().tokens().scale;
+        const f32 inset = 12.0f * scale;
+        const f32 width = std::max(1.0f, kit::available_width() - 2.0f * inset);
+        lay_out(width);
+        const columns sizes(width, scale);
+        const f32 height = std::max(1.0f, std::round(ROW * scale));
+        const usize count = mRows.size() + 1;
+        const f32 shown = VISIBLE * height;
+        const kit::detail::prompt_box box(
+          static_cast<f32>(count) * height, shown, {inset, 6.0f * scale}, 5.0f * scale
+        );
+        if (!box.open()) {
+            return;
+        }
+        const kit::layout_guard guard;
+        const auto first = static_cast<usize>(box.scroll() / height);
+        const auto last = std::min(count, first + static_cast<usize>(std::ceil(VISIBLE)) + 1);
+        for (usize i = first; i < last; ++i) {
+            const auto at = box.origin() + math::vec2(0.0f, height * static_cast<f32>(i));
+            const auto area = kit::rect::at(at, {width, height});
+            if (!kit::detail::prompt_box::shows(area)) {
+                continue;
+            }
+            const kit::rect name = kit::rect::at(at, {sizes.label - sizes.gap, height});
+            const math::vec2 value(sizes.value - sizes.gap, height);
+            const auto before = kit::rect::at({at.x + sizes.label, at.y}, value);
+            const auto after = kit::rect::at({before.min.x + sizes.value, at.y}, value);
+            if (i == 0) {
+                caption(name, "part", "Part or Property");
+                caption(before, "prefab", "Prefab");
+                caption(after, "instance", "This Copy");
+                continue;
+            }
+            const auto &display = mRows[i - 1];
+            if (!display.heading.empty()) {
+                kit::label({display.heading, type_role::BODY, colour_token::MUTED}, area);
+                (void) kit::tooltip(display.heading);
+                continue;
+            }
+            if (display.continuation) {
+                kit::label({display.before}, before);
+                kit::label({display.after}, after);
+                continue;
+            }
+            const auto &row = mShown.rows[display.source];
+            const kit::id_scope key(row.key);
+            const bool expanded = row.key == mExpanded;
+            if (property(row, name, scale, expanded)) {
+                mExpanded = expanded ? "" : row.key;
+                mWidth = 0.0f;
+            }
+            (void) kit::tooltip(row.hint);
+            const auto colour = row.unavailable ? colour_token::MUTED : colour_token::STRONG;
+            kit::label({row.before, type_role::CONTROL, colour}, before);
+            (void) kit::tooltip(row.oldPosition ? row.hint : row.before);
+            kit::label({row.after, type_role::CONTROL, colour}, after);
+            (void) kit::tooltip(row.oldPosition ? row.hint : row.after);
+            if (sizes.actions > 0.0f) {
+                row_actions(area, scale);
+            }
+        }
+    }
+
+    bool copy_changes_window::draw(editor_context &context) {
+        if (mOpening) {
+            mOpening = false;
+            mDocument = context.scene_token();
+            mSelection = context.selection().on_changed().subscribe([this] { mChanged = true; });
+            kit::open_popup(WINDOW);
+        }
+        kit::modal_dialog dialog(WINDOW, {.minWidth = WIDTH, .prompt = true});
+        if (!dialog.open()) {
+            return false;
+        }
+        if (!context.has_scene() || mDocument != context.scene_token() || !context.play().is_editing()) {
+            dialog.close();
+            return false;
+        }
+        const auto *database = context.asset_database();
+        const u64 revision = database ? database->revision() : 0;
+        if (mChanged || mRevision != context.revision() || mDatabase != revision ||
+            mText.lock() != context.kept_scene_text() ||
+            (!mChoices.empty() && mVersion != copy_version(context.scene(), mChoices[mIndex].guid))) {
+            read_selection(context);
+            refresh(context);
+            mRevision = context.revision();
+            mDatabase = revision;
+            mText = context.kept_scene_text();
+        }
+        if (mChoices.empty()) {
+            dialog.close();
+            return false;
+        }
+
+        header(context);
+        if (!mProblem.empty()) {
+            kit::label({mProblem, type_role::BODY, colour_token::ERR});
+            (void) kit::tooltip(mProblem);
+        } else if (mShown.rows.empty()) {
+            kit::label({"This copy matches its prefab."});
+        } else {
+            table();
+            kit::label({std::format("Apply changes {} for every copy.", mShown.source), type_role::TITLE});
+            (void) kit::tooltip(mShown.nested ?
+              "The prefab column includes changes inherited from its parent prefab." :
+              "Apply All includes the root name and transform. Revert All keeps them.");
+        }
+        const auto action = dialog.buttons({
+          .confirm = "Apply All", .alternative = "Revert All", .cancel = "Close",
+          .confirmEnabled = false, .alternativeEnabled = false
+        });
+        if (action == kit::dialog_choice::CANCEL) {
+            dialog.close();
+            return false;
+        }
+        return true;
+    }
+}

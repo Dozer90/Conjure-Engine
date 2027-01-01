@@ -786,6 +786,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/project_icon.cpp
     ui/project_icon.h
     ui/prompt.cpp
+    ui/copy_changes_window.cpp
+    ui/copy_changes_window.h
     ui/prefab_screen.cpp
     ui/prefab_screen.h
     ui/property_drawer.cpp

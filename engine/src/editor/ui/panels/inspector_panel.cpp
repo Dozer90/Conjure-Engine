@@ -9,6 +9,7 @@
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/clip_kinds.h"
 #include "editor/ui/component_values.h"
+#include "editor/ui/copy_changes_window.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/script_attachment.h"
@@ -1675,6 +1676,9 @@ namespace conjure::editor::ui {
         if (!shell.begin_content()) {
             return;
         }
+        if (mChanges && !mChanges->draw(context)) {
+            mChanges.reset();
+        }
         if (context.selection().size() <= 1) {
             mSelection.reset();
         }
@@ -2193,8 +2197,7 @@ namespace conjure::editor::ui {
         draw_settings(context, settingsButton);
 
         if (showPrefab) {
-            // The prefab banner, then Revert and Apply side by side. The mockup's Open is left out: the editor cannot
-            // open a prefab for editing.
+            // The list inspects just one copy at a time, even when the selection has several.
             {
                 kit::layout_host *previous = kit.host();
                 kit.set_host(&lines);
@@ -2207,10 +2210,23 @@ namespace conjure::editor::ui {
                 kit.set_host(previous);
             }
             const kit::rect actions = lines.take(applyHeight);
-            const f32 half = std::max(0.0f, (actions.width() - gap) * 0.5f);
-            const kit::rect revertSlot{actions.min, math::vec2(actions.min.x + half, actions.max.y)};
-            const kit::rect applySlot{math::vec2(actions.max.x - half, actions.min.y), actions.max};
+            const f32 third = std::max(0.0f, (actions.width() - 2.0f * gap) / 3.0f);
+            const auto control = math::vec2(third, actions.height());
+            const auto changesSlot = kit::rect::at(actions.min, control);
+            const auto revertSlot = kit::rect::at({changesSlot.max.x + gap, actions.min.y}, control);
+            const kit::rect applySlot{math::vec2(actions.max.x - third, actions.min.y), actions.max};
             const kit::id_scope prefabOwner(mActionScope);
+            {
+                const kit::disabled_scope stop(playing);
+                const kit::button_props show = {
+                  .label = "Changes...", .height = kit::control_height::SMALL, .compact = true, .fill = true
+                };
+                if (kit::button(CHANGES_PREFAB_KEY, show, changesSlot)) {
+                    mChanges = std::make_unique<copy_changes_window>();
+                }
+                (void) kit::tooltip(playing ? "Stop Play to compare a copy with its prefab." :
+                  "See what changed on a copy of this prefab.");
+            }
             const bool insideSource = context.editing_prefab() != nullptr;
             const kit::disabled_scope incomplete(insideSource || prefabIncomplete || mSelection != nullptr);
             const bool nothing = overrides.has_value() && *overrides == 0;

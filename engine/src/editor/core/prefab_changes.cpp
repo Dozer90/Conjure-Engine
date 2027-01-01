@@ -80,7 +80,23 @@ namespace conjure::editor::changes {
             if (entry.is_valid() && hook.fillDefaults && hook.fillDefaults(entry, filled)) {
                 return filled;
             }
-            return entry.is_valid() ? document::from_value(entry) : document::object();
+            document saved = entry.is_valid() ? document::from_value(entry) : document::object();
+            // A missing class can still carry archive links without entityFields. Follow the
+            // join's rule for those entries only. A live class owns the declared field types.
+            if (!hook.entityFieldsMember.empty()) {
+                const auto packed = [](value item) {
+                    return item.is_integer() && ecs::entity::from_u64(item.as_u64()).is_archive_local();
+                };
+                auto names = document::array();
+                for (const auto [key, item] : entry[hook.fieldsMember].members()) {
+                    if (entity_field(entry, hook, key) || packed(item) ||
+                        (item.is_array() && std::any_of(item.begin(), item.end(), packed))) {
+                        names.push_back(key);
+                    }
+                }
+                saved.set(hook.entityFieldsMember, names);
+            }
+            return saved;
         }
 
         [[nodiscard]] std::string identity(value entry, const ecs::keyed_list_hook &hook) {
@@ -194,7 +210,10 @@ namespace conjure::editor::changes {
             void presence(line row, bool was, bool now) {
                 row.before = was ? "Present" : "Absent";
                 row.after = now ? (was ? "Present" : "Added") : (was ? "Removed" : "Unavailable");
-                row.unavailable = !was && !now;
+                row.unavailable = row.unavailable || (!was && !now);
+                if (row.unavailable) {
+                    row.after = "Unavailable";
+                }
                 result.rows.push_back(std::move(row));
             }
 
@@ -309,6 +328,7 @@ namespace conjure::editor::changes {
                         properties(row, change["set"], old, now, info ? info->reflection : nullptr, "");
                     } else {
                         row.label = root ? title(type) : row.label + " / " + title(type);
+                        row.unavailable = !now.is_valid() && !change.contains("removed");
                         presence(row, old.is_valid(), now.is_valid());
                     }
                 }
@@ -343,6 +363,7 @@ namespace conjure::editor::changes {
                 row.part = shown.hierarchy;
                 row.label = shown.name;
                 if (!left || !right) {
+                    row.unavailable = !right && !part.edit.removed;
                     presence(row, left.has_value(), right.has_value());
                     return;
                 }
@@ -386,6 +407,14 @@ namespace conjure::editor::changes {
                 }
             }
         }
+        // Placement never inflates the banner count. Retained entries without a live
+        // target are last so they cannot be mistaken for a change somebody can see.
+        const auto active = std::stable_partition(
+          output.result.rows.begin(), output.result.rows.end(), [](const line &row) { return !row.unavailable; }
+        );
+        std::stable_partition(
+          output.result.rows.begin(), active, [](const line &row) { return !row.placement; }
+        );
         return std::move(output.result);
     }
 

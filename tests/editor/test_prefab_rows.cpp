@@ -146,6 +146,67 @@ TEST_SUITE("editor/prefab_rows") {
         CHECK_FALSE(editor.send("prefab.changes", core::json::object({{"entity", child.root()["guid"]}})).ok);
     }
 
+    TEST_CASE("prefab.changes - a document token reads the child copy without reaching the parked level") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto wheel = import_parts(editor, "Wheel");
+        const auto car = containing_copy("Car", wheel);
+        CONJURE_REQUIRE_OK(document_of(car).write_file(editor.project_directory() / "assets" / "Car.prefab.json"));
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "Car.prefab.json"}}));
+        const auto vehicle = core::uuid::parse(imported.root()["uuid"].as_string()).value();
+        const auto parked = editor.create_entity("Parking");
+        const auto steps = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(vehicle));
+        auto &front = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        const auto children = front.scene.tree().children_of(front.root);
+        REQUIRE(children.size() == 1);
+        const auto guid = front.scene.guid_of(children.front());
+        REQUIRE(guid.has_value());
+        editor::protocol_request request = {};
+        request.command = "prefab.changes";
+        request.document = front.token;
+        request.clientId = editor.client_id();
+        request.args = core::json::object({{"entity", guid->to_string()}});
+        const auto before = front.history.size();
+        const auto response = context.dispatcher().dispatch(request);
+        REQUIRE(response.has_value());
+        REQUIRE(response->ok);
+        CHECK(response->result.root()["guid"].as_string() == guid->to_string());
+        CHECK(response->result.root()["path"].as_string().ends_with("Wheel.prefab.json"));
+        CHECK(front.history.size() == before);
+        CHECK_FALSE(front.dirty);
+        context.leave_prefab();
+        CHECK(context.undo().size() == steps);
+        CHECK_FALSE(context.scene().find_guid(core::uuid::parse(parked).value()).is_null());
+    }
+
+    TEST_CASE("prefab.changes - root placement is shown separately and retained entries stay inactive") {
+        editor_test::headless_editor editor = {};
+        scene::copy_comparison data = {};
+        data.root.ids = {id(1)};
+        auto &part = data.parts.emplace_back();
+        part.edit.part = data.root;
+        const auto key = "conjure.scene.local_transform";
+        part.inherited.emplace().components.set(key, core::json::object({{"position", core::json::array({0, 0, 0})}}));
+        part.current.emplace().components.set(key, core::json::object({{"position", core::json::array({1, 0, 0})}}));
+        part.edit.components.set(key, core::json::object({{"set", part.current->components.root()[key]}}));
+        data.parts.emplace_back().edit.part.ids = {id(1), id(17)};
+        auto &added = data.parts.emplace_back();
+        added.edit.part.ids = {id(4)};
+        added.current.emplace().name = "Mirror";
+        data.count = 1;
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        CHECK(list.count == 1);
+        REQUIRE(list.rows.size() == 3);
+        CHECK(list.rows[0].label == "Mirror");
+        CHECK(list.rows[0].after == "Added");
+        CHECK(list.rows[1].placement);
+        CHECK(list.rows[1].before == "[0, 0, 0] m");
+        CHECK(list.rows[1].after == "[1, 0, 0] m");
+        CHECK(list.rows[2].unavailable);
+        CHECK(list.rows[2].after == "Unavailable");
+    }
+
     TEST_CASE("prefab changes - hierarchy moves distinguish parent identity, names and sibling order") {
         editor_test::headless_editor editor = {};
         scene::copy_comparison copyData = {};
@@ -232,7 +293,8 @@ TEST_SUITE("editor/prefab_rows") {
         const auto state = [&](bool changed) {
             const auto fields = core::json::object({
               {"Points", changed ? core::json::array({4, 5, 6}) : core::json::array({1, 2})},
-              {"Target", changed ? 32 : 31}
+              {"Target", changed ? 32 : 31},
+              {"Parts", core::json::array({ecs::entity::archive_local(changed ? 32U : 31U).to_u64()})}
             });
             const auto entry = core::json::object({
               {"class", "Wheel"}, {"hash", 77}, {"fields", fields}, {"enabled", !changed},
@@ -244,13 +306,13 @@ TEST_SUITE("editor/prefab_rows") {
         wheel.inherited.emplace().components = state(false);
         wheel.current.emplace().components = state(true);
         const auto edit = core::json::document::parse(
-          R"({"list":[{"hash":77,"nth":1,"enabled":false,"set":{"Points":[4,5,6],"Target":32}}]})"
+          R"({"list":[{"hash":77,"nth":1,"enabled":false,"set":{"Points":[4,5,6],"Target":32,"Parts":[32]}}]})"
         ).value();
         wheel.edit.components.set(key, edit);
         data.links.push_back({31, {{id(1), id(3)}}, "Car / Body", false});
         data.links.push_back({32, {{id(9)}}, "Workshop / Jack", true});
         const auto list = editor::changes::lines_of(data, editor.context().components());
-        REQUIRE(list.rows.size() == 3);
+        REQUIRE(list.rows.size() == 4);
         usize matched = 0;
         for (const auto &row : list.rows) {
             CHECK(row.script);
@@ -263,6 +325,12 @@ TEST_SUITE("editor/prefab_rows") {
                 CHECK(row.before == "On");
                 CHECK(row.after == "Off");
                 ++matched;
+            } else if (row.label == "Wheel (2) / Parts") {
+                CHECK(row.local);
+                CHECK(row.list);
+                CHECK(row.before == "[Car / Body]");
+                CHECK(row.after == "[Workshop / Jack (local)]");
+                ++matched;
             } else if (row.label == "Wheel (2) / Target") {
                 CHECK(row.local);
                 CHECK(row.before == "Car / Body");
@@ -270,7 +338,7 @@ TEST_SUITE("editor/prefab_rows") {
                 ++matched;
             }
         }
-        CHECK(matched == 3);
+        CHECK(matched == 4);
     }
 #endif
 
