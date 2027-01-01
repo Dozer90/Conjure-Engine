@@ -11,6 +11,7 @@
 #include "editor/core/commands/asset_move.h"
 #include "editor/core/commands/asset_undo_files.h"
 #include "editor/core/commands/asset_resolution.h"
+#include "editor/core/commands/model_base.h"
 #include "editor/core/commands/prefab_files.h"
 #include "editor/core/import_facts.h"
 #include "editor/core/import_help.h"
@@ -4491,6 +4492,12 @@ namespace conjure::editor::support {
                 }
             } else {
                 updated = parsed.value().to_string(true);
+                if (core::str::iends_with(*filePath, ".prefab.json")) {
+                    if (!backup.content || !std::ranges::equal(*backup.content, std::as_bytes(std::span(*text)))) {
+                        return invalid_args("The prefab changed before it could be saved");
+                    }
+                    CONJURE_TRY(model_base::record_edit(context, id, *text, updated));
+                }
             }
             if (outcome.inverse.has_value()) {
                 CONJURE_TRY(copy_contents_to_disk(invocation, *outcome.inverse, outcome.label, backup.contents));
@@ -5185,10 +5192,27 @@ namespace conjure::editor::support {
             if (renewed.has_value()) {
                 filing::say_converted(std::format("Renewed '{}' from its model.", older.name), older);
             }
-            if (plan.value()->unmatched != 0) {
+            const auto &write = *plan.value();
+            if (write.conflicts != 0) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "'{}' kept applied changes to {} conflicting {}.",
+                  write.path, write.conflicts, write.conflicts == 1 ? "property" : "properties"
+                );
+            }
+            if (!write.moved.empty()) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "'{}' moved {} to surviving parents, keeping their positions.",
+                  write.path, core::str::join(write.moved, ", ")
+                );
+            }
+            if (write.unmatched != 0) {
+                auto names = core::str::join(write.lostNames, ", ");
+                if (write.unmatched > write.lostNames.size()) {
+                    names += std::format(" and {} more", write.unmatched - write.lostNames.size());
+                }
                 report(std::format(
-                  "'{}' could not match {} node(s) from the previous prefab. Check their instance overrides.",
-                  plan.value()->path, plan.value()->unmatched
+                  "'{}' could not match {} node(s) from the previous prefab ({}). Check their instance overrides.",
+                  write.path, write.unmatched, names
                 ));
             } else {
                 report();

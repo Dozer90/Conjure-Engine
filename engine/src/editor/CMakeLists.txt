@@ -234,6 +234,9 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/commands_physics.cpp
     core/commands/commands_play.cpp
     core/commands/commands_prefab.cpp
+    core/commands/model_base.cpp
+    core/commands/model_base.h
+    core/commands/model_merge.cpp
     core/commands/prefab_files.cpp
     core/commands/prefab_files.h
     core/commands/commands_profiler.cpp

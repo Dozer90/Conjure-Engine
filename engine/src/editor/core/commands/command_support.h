@@ -697,6 +697,9 @@ namespace conjure::editor::support {
         std::optional<std::vector<std::byte>> previous = std::nullopt;
         std::optional<std::vector<std::byte>> previousMeta = std::nullopt;
         usize unmatched = 0;
+        usize conflicts = 0;
+        std::vector<std::string> lostNames = {};
+        std::vector<std::string> moved = {};
     };
 
     /// <summary>

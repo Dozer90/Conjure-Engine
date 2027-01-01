@@ -1,4 +1,5 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/model_base.h"
 
 #include "conjure/editor/log_category.h"
 
@@ -124,22 +125,232 @@ namespace conjure::editor::support {
             return indexed;
         }
 
+        // A connected prefab stores parts by GUID. Recover the generator's sibling order before using
+        // the very same name/kind matching as for a flat export, including same-model collision changes.
+        [[nodiscard]] core::result<std::vector<model_prefab_node>> original_tree(
+          const std::vector<scene::file_entity> &parts, const std::set<assets::asset_id> &generatedParts
+        ) {
+            std::map<core::uuid, u32> ids = {};
+            std::vector<model_prefab_node> nodes(parts.size());
+            for (u32 index = 0; index < parts.size(); ++index) {
+                const auto &row = parts[index];
+                const auto components = row.components.root();
+                const auto mesh = components[renderer::MESH_RENDERER_COMPONENT_TYPE_NAME]["mesh"].as_string();
+                const auto name = components["conjure.scene.name"]["value"].as_string();
+                nodes[index].id = row.guid;
+                nodes[index].name = name.empty() ? core::string_id::null() : core::string_id(name);
+                nodes[index].generatedPart = generatedParts.contains(core::uuid::parse(mesh).value_or(core::uuid{}));
+                ids.emplace(row.guid, index);
+            }
+            for (u32 index = 1; index < parts.size(); ++index) {
+                const auto &parent = parts[index].place.parent;
+                const auto found = parent.size() == 1 ? ids.find(parent.ids.front()) : ids.end();
+                if (found == ids.end()) {
+                    return invalid_args("A generated part has lost its parent in the model base");
+                }
+                nodes[found->second].children.push_back(index);
+            }
+            for (auto &node : nodes) {
+                std::ranges::sort(node.children, [&](u32 left, u32 right) {
+                    const auto &a = parts[left];
+                    const auto &b = parts[right];
+                    return a.place.order != b.place.order ? a.place.order < b.place.order : a.guid < b.guid;
+                });
+            }
+            std::vector<model_prefab_node> ordered = {};
+            ordered.reserve(parts.size());
+            std::vector<std::pair<u32, u32>> stack = {{0, 0}};
+            while (!stack.empty()) {
+                const auto [index, parent] = stack.back();
+                stack.pop_back();
+                const auto at = static_cast<u32>(ordered.size());
+                if (at != 0) {
+                    ordered[parent].children.push_back(at);
+                }
+                const auto &node = nodes[index];
+                ordered.push_back({node.id, node.name, node.generatedPart, {}});
+                for (auto child = node.children.rbegin(); child != node.children.rend(); ++child) {
+                    stack.emplace_back(*child, at);
+                }
+            }
+            if (ordered.size() != nodes.size()) {
+                return invalid_args("The model base is not a single tree");
+            }
+            return ordered;
+        }
+
+        using path_key = std::vector<std::pair<std::string_view, bool>>;
+
+        // Relative to the stable root. A generated mesh child can share a name with an authored child.
+        // Ambiguous ancestors disqualify their entire branch, even if a leaf name looks unique.
+        struct node_paths {
+            explicit node_paths(const std::vector<model_prefab_node> &nodes) :
+              parent(nodes.size()), safe(nodes.size()) {
+                safe[0] = true;
+                std::vector<u32> visit = {0};
+                for (usize at = 0; at < visit.size(); ++at) {
+                    const u32 index = visit[at];
+                    const auto unique = unique_model_children(nodes, index);
+                    for (const auto child : nodes[index].children) {
+                        parent[child] = index;
+                        const auto key = child_key{nodes[child].name, nodes[child].generatedPart};
+                        const auto match = unique.find(key);
+                        safe[child] = safe[index] && match != unique.end() && match->second.has_value();
+                        visit.push_back(child);
+                    }
+                }
+            }
+
+            [[nodiscard]] path_key path(const std::vector<model_prefab_node> &nodes, u32 at) const {
+                path_key result = {};
+                while (at != 0) {
+                    result.emplace_back(nodes[at].name.view(), nodes[at].generatedPart);
+                    at = parent[at];
+                }
+                std::ranges::reverse(result);
+                return result;
+            }
+
+            std::vector<u32> parent;
+            std::vector<bool> safe;
+        };
+
+        [[nodiscard]] core::status remember_parts(
+          const std::vector<model_prefab_node> &before,
+          const std::vector<model_prefab_node> &after,
+          std::vector<core::uuid> &retained,
+          model_base::history &data,
+          const ecs::component_registry &registry,
+          model_prefab_write &write
+        ) {
+            using core::json::document;
+            const auto lost = data.lost.root();
+            std::map<path_key, std::optional<core::uuid>> waiting = {};
+            std::set<core::uuid> found = {};
+            for (const auto row : lost) {
+                const auto id = core::uuid::parse(row["id"].as_string());
+                if (!id || id->is_null() || !row["path"].is_array()) {
+                    return invalid_args("A lost model part has no identity or path");
+                }
+                path_key key = {};
+                for (const auto item : row["path"]) {
+                    key.emplace_back(item[0].as_string(), item[1].as_bool());
+                }
+                const auto [place, first] = waiting.try_emplace(std::move(key), *id);
+                if (!first || row["ambiguous"].as_bool()) {
+                    place->second.reset();
+                }
+            }
+            if (!waiting.empty()) {
+                const node_paths paths(after);
+                for (u32 index = 1; index < after.size(); ++index) {
+                    if (!retained[index].is_null() || !paths.safe[index]) {
+                        continue;
+                    }
+                    const auto at = waiting.find(paths.path(after, index));
+                    if (at != waiting.end() && at->second) {
+                        retained[index] = *at->second;
+                        found.insert(*at->second);
+                    }
+                }
+            }
+            auto remaining = document::array();
+            for (const auto row : lost) {
+                const auto id = *core::uuid::parse(row["id"].as_string());
+                if (found.contains(id)) {
+                    if (row.contains("edit")) {
+                        data.returned.emplace(id, document::from_value(row["edit"]));
+                    }
+                } else {
+                    remaining.push_back(row);
+                }
+            }
+            if (write.unmatched != 0) {
+                const node_paths paths(before);
+                std::set<core::uuid> live(retained.begin(), retained.end());
+                std::map<core::uuid, const scene::file_entity *> originals = {};
+                std::map<core::uuid, const scene::file_entity *> applied = {};
+                for (const auto &part : data.original) {
+                    originals.emplace(part.guid, &part);
+                }
+                for (const auto &part : data.applied.entities) {
+                    applied.emplace(part.guid, &part);
+                }
+                for (u32 index = 1; index < before.size(); ++index) {
+                    const auto &id = before[index].id;
+                    if (live.contains(id)) {
+                        continue;
+                    }
+                    auto path = document::array();
+                    for (const auto &[name, kind] : paths.path(before, index)) {
+                        path.push_back(core::json::array({name, kind}));
+                    }
+                    auto row = core::json::object({{"id", id.to_string()}, {"path", path}});
+                    if (!paths.safe[index]) {
+                        row.set("ambiguous", true);
+                    }
+                    if (const auto base = originals.find(id); base != originals.end()) {
+                        const auto now = applied.find(id);
+                        CONJURE_TRY_ASSIGN(const auto edit, model_base::lost_edit(
+                          now == applied.end() ? nullptr : now->second, *base->second, data, registry
+                        ));
+                        if (edit.root().size() != 0) {
+                            row.set("edit", edit);
+                        }
+                    }
+                    remaining.push_back(row);
+                    if (write.lostNames.size() < 5) {
+                        const auto name = before[index].name.view();
+                        write.lostNames.emplace_back(name.empty() ? id.to_string() : std::string(name));
+                    }
+                }
+            }
+            data.lost = std::move(remaining);
+            return {};
+        }
+
         /// <summary>
-        /// Retains the identities that placed instances reference. Returns the number of old nodes
+        /// Retains the identities that placed instances reference. Reports the number of old nodes
         /// without a safe match. New parts alone do not orphan any overrides.
         /// </summary>
-        [[nodiscard]] core::result<usize> retain_model_nodes(
-          const scene::prefab_document &previous,
+        [[nodiscard]] core::status retain_model_nodes(
+          const core::json::document &previous,
           scene::prefab_document &next,
           const std::set<assets::asset_id> &generatedParts,
-          bool sameModel
+          bool sameModel,
+          model_base::history &data,
+          model_prefab_write &write
         ) {
-            CONJURE_TRY_ASSIGN(const auto before, model_prefab_tree(previous, generatedParts));
+            const auto &registry = next.archive->registry();
+            std::vector<model_prefab_node> before = {};
+            if (previous.root()["version"].as_u64() == scene::NESTED_FORMAT_VERSION ||
+              previous.root()["modelBase"]["rows"].size() != 0) {
+                CONJURE_TRY_ASSIGN(data, model_base::read(previous.root(), registry));
+                CONJURE_TRY_ASSIGN(before, original_tree(data.original, generatedParts));
+            } else {
+                CONJURE_TRY_ASSIGN(const auto old, scene::scene_serializer::parse_prefab(previous.root(), registry));
+                CONJURE_TRY_ASSIGN(before, model_prefab_tree(old, generatedParts));
+                if (previous.root().contains("modelBase")) {
+                    data.lost = core::json::document::from_value(previous.root()["modelBase"]["lost"]);
+                }
+            }
             CONJURE_TRY_ASSIGN(const auto after, model_prefab_tree(next, generatedParts));
             std::set<core::uuid> reserved = {};
             for (const auto &node : before) {
                 if (!reserved.insert(node.id).second) {
                     return invalid_args("The model prefab repeats a node identity");
+                }
+            }
+            for (const auto &part : data.applied.entities) {
+                reserved.insert(part.guid);
+            }
+            for (const auto &instance : data.applied.instances) {
+                reserved.insert(instance.guid);
+            }
+            for (const auto row : data.lost.root()) {
+                const auto id = core::uuid::parse(row["id"].as_string());
+                if (!id || !reserved.insert(*id).second) {
+                    return invalid_args("A lost model part repeats a live identity");
                 }
             }
             std::vector<core::uuid> retained(after.size());
@@ -176,6 +387,11 @@ namespace conjure::editor::support {
                 }
             }
 
+            write.unmatched = before.size() - parents.size();
+            if (write.unmatched != 0 || data.lost.root().size() != 0) {
+                CONJURE_TRY(remember_parts(before, after, retained, data, registry, write));
+            }
+
             // A generated archive is immutable and carries only plain components. Check that contract
             // before copying their object images, then change the two identity fields together.
             const auto &archive = *next.archive;
@@ -203,7 +419,7 @@ namespace conjure::editor::support {
                 std::memcpy(result->mutable_component_bytes(index, ids.prefabLink).data(), &link, sizeof(link));
             }
             next.archive = std::move(result);
-            return before.size() - parents.size();
+            return {};
         }
 
         constexpr std::string_view GENERATOR = "modelPrefab";
@@ -274,7 +490,7 @@ namespace conjure::editor::support {
                 return read_failure(write.path, source.get_error());
             }
             CONJURE_TRY_ASSIGN(previous, parse_source(text_of(source.value())));
-            if (stamp["content"].as_string() != signature(previous.to_canonical_string())) {
+            if (!model_base::matches(previous, stamp)) {
                 return invalid_args("the prefab was edited since it was generated. Create a separate model prefab");
             }
             write.previous = std::move(source).value();
@@ -686,6 +902,7 @@ namespace conjure::editor::support {
         if (!converted.has_value()) {
             return wrap(converted.get_error());
         }
+        model_base::history data = {};
         if (write.previous.has_value()) {
             const auto stamp = meta.unknown.root()[GENERATOR];
             const bool sameModel = stamp["payload"].as_string() == std::format("{:016x}", model.payloadHash);
@@ -695,13 +912,7 @@ namespace conjure::editor::support {
             if (meta.unknown.root()[GENERATOR]["syntheticRoot"].as_bool() != syntheticRoot) {
                 return invalid_args("the model root changed between a real node and a generated parent");
             }
-            const auto before = scene::scene_serializer::parse_prefab(previous.root(), context.components());
-            if (!before.has_value()) {
-                return wrap(before.get_error());
-            }
-            CONJURE_TRY_ASSIGN(write.unmatched, retain_model_nodes(
-              before.value(), converted.value(), generatedParts, sameModel
-            ));
+            CONJURE_TRY(retain_model_nodes(previous, converted.value(), generatedParts, sameModel, data, write));
         }
         core::json::writer out = {};
         const auto serialized = scene::scene_serializer::write_prefab(converted.value(), out);
@@ -709,9 +920,11 @@ namespace conjure::editor::support {
             return wrap(serialized.get_error());
         }
         write.text = out.finish();
-        CONJURE_TRY_ASSIGN(const auto document, parse_source(write.text));
+        CONJURE_TRY_ASSIGN(auto document, parse_source(write.text));
         const std::string canonical = document.to_canonical_string();
-        if (write.previous.has_value() && canonical == previous.to_canonical_string()) {
+        const bool applied = !data.original.empty();
+        const bool tracking = applied || data.lost.root().size() != 0;
+        if (!tracking && write.previous.has_value() && canonical == previous.to_canonical_string()) {
             return std::optional<model_prefab_write>{};
         }
         auto stamp = core::json::object({
@@ -721,6 +934,15 @@ namespace conjure::editor::support {
         });
         if (!collisionStamp.empty()) {
             stamp.set("collision", collisionStamp);
+        }
+        if (applied) {
+            CONJURE_TRY(model_base::merge(
+              document, data, context.components(), write.unmatched != 0, write.conflicts, write.moved
+            ));
+        }
+        if (tracking) {
+            CONJURE_TRY(model_base::seal(document, stamp.root(), data, context.components()));
+            write.text = document.to_string();
         }
         meta.unknown.set(GENERATOR, stamp);
         write.meta = assets::serialize_asset_meta(meta);

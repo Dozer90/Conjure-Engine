@@ -802,13 +802,16 @@ namespace conjure::scene {
         }
         CONJURE_TRY(nested::fields(check, in, "file",
           {"format", "version", "name", "settings", "entities", "instances", "changes", "references", "oldIds",
-           "guids"}));
+           "guids", "modelBase"}));
         prefab_file file = {};
         if (in.contains("name") && !in["name"].is_string()) {
             return check.bad("name", "expected a string");
         }
         file.name = in["name"].as_string();
         if (in["format"].as_string() == SCENE_FORMAT_NAME) {
+            if (in.contains("modelBase")) {
+                return check.bad("modelBase", "only a prefab has a model base");
+            }
             file.kind = prefab_file_kind::SCENE;
             file.settings = core::json::document::from_value(in["settings"]);
         } else if (in.contains("settings") || in.contains("guids")) {

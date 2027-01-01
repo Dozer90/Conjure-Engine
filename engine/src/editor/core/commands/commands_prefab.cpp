@@ -1,5 +1,6 @@
 #include "editor/core/commands/command_support.h"
 
+#include "editor/core/commands/model_base.h"
 #include "editor/core/commands/prefab_files.h"
 #include "editor/core/component_access.h"
 #include "editor/core/prefab_follow.h"
@@ -1051,7 +1052,8 @@ namespace conjure::editor::support {
                   prefab_name(*database, id)
                 ));
             }
-            CONJURE_TRY_ASSIGN(const std::string text, prefab_text(document.value()));
+            CONJURE_TRY_ASSIGN(std::string text, prefab_text(document.value()));
+            CONJURE_TRY(model_base::record_edit(context, id, before, text));
             const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(text.data()), text.size());
             CONJURE_TRY_ASSIGN(auto markers, prefab_changes(context, root, id, document.value().archive.get()));
             const core::result<void> written = database->vfs().write_file_atomic(*filePath, bytes);

@@ -1,6 +1,7 @@
 #include "editor/core/commands/asset_resolution.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/model_base.h"
 #include "editor/core/commands/prefab_files.h"
 #include "editor/core/component_access.h"
 #include "conjure/editor/editor_context.h"
@@ -445,6 +446,12 @@ namespace conjure::editor::resolving {
                 file = std::prev(saved.documents.end());
             }
             CONJURE_TRY(patch_file(context, *file, uses));
+            if (core::str::iends_with(name, ".prefab.json")) {
+                const auto id = context.asset_database()->find_by_path("assets://" + name);
+                if (id) {
+                    CONJURE_TRY(model_base::record_edit(context, *id, file->before, file->after));
+                }
+            }
         }
         // A copy in the open scene follows its prefab's file. The step takes the scene along at once, so its Undo
         // puts back what following changed in the scene's text, too.

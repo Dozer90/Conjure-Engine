@@ -604,7 +604,7 @@ Right-click a file for its menu:
 | **Properties** | shows the file's [details](#properties), including **Used By**. Check here before replacing a texture to see which materials use it. |
 | **Rename** (F2), **Cut** (Ctrl+X), **Duplicate** (Ctrl+D), **Paste** (Ctrl+V) | renames, moves, or copies the file. **Paste** appears on folders once you have cut something ([Renaming, moving, and deleting files](#renaming-moving-and-deleting-files)) |
 | **Open script** | opens the script, as a double-click does (scripts only) |
-| **Reimport** | imports the asset again from its source file. What uses it picks up the new version once that has loaded, and an asset that had failed to load is tried again; prefab copies already placed in a scene stay as they are (**Revert** on one rebuilds it from the prefab). For a model it also renews [its prefab](#models-and-their-prefabs) |
+| **Reimport** | imports the asset again from its source file. What uses it picks up the new version once that has loaded, and an asset that had failed to load is tried again. For a model it also renews [its prefab](#models-and-their-prefabs) |
 | **Change to music** or **Change to sound** | changes what an audio file is ([Music and sounds](#music-and-sounds)) |
 | **Open scene** | opens it (scenes only) |
 | **Create prefab** | makes a prefab from the model, beside it (models only; [Models and their prefabs](#models-and-their-prefabs)) |
@@ -709,11 +709,7 @@ the model in **Assets** and choose **Reimport** to fill the empty slot.
 Each mesh can show eight materials on one entity. If a mesh needs more, look under that entity in the
 Hierarchy. For example, a `Rig` with 20 different materials keeps the first eight on `Rig`, the next eight
 on `Rig part 2`, and the last four on `Rig part 3`. Select the child to change its materials in the Inspector.
-Copies already in your scenes keep their old appearance. If the model has a prefab beside it, right-click the model
-in the Assets panel and choose **Reimport** to add the new children. Once the editor updates the prefab, select the top
-object of each copy and press **Revert** in the Inspector. This keeps the top object's name, position, rotation, and
-scale but discards other edits to that copy, including changes to its children. Without a prefab, Reimport adds none:
-drag the model into the scene again, and replace the old copies with the new one.
+Without a prefab, drag the model into the scene again and replace the old copies with the new one.
 
 If **Properties** warns that a mesh needs more than eight material slots, using just the mesh can show
 the wrong material. Right-click the model in **Assets**, choose **Create prefab**, and place the prefab
@@ -722,13 +718,10 @@ so that you get all the parts.
 - **A model without a prefab,** for example one you copied into the folder with your file manager, gets one when you
   drag it into the scene. Or right-click it and choose **Create prefab**. That item is greyed while the game plays, and
   for a model that has a problem. If the prefab is there already, you get another one, with a number in its name.
-- **When the model changes,** right-click it and choose **Reimport** to renew the prefab beside it. Then press
-  **Revert** on the copies already in your scenes, which also drops the changes you made to them. If you only reshaped
-  parts, the new shapes show by themselves. After you added or removed parts, always do both: until then a part can show
-  the shape of another one.
-- **When you have changed the prefab,** for example with **Apply**, Reimport leaves it as it is, and the Console says
-  so. To try the new material layout while keeping those edits, import a copy of the model under another name
-  and place its new prefab beside the old one.
+- **When the model changes,** right-click it in **Assets** and choose **Reimport** to bring new, moved, and removed
+  parts into the prefab and its copies, keeping your **Apply** edits on matching parts and each copy's own changes.
+  If Conjure cannot tell what the model supplied before you edited the prefab, it leaves the prefab alone and tells
+  you why in the **Console**.
 - **When you rename parts of the model,** move them under another part or remove them, the editor no longer recognises
   them. Give parts next to each other different names. The editor can tell a child it created for extra materials
   from a part you named the same way. The Console counts the parts it could no longer match. Check the changes
@@ -953,8 +946,7 @@ the panel counts your changes:
 If **Apply** cannot save the settings, look for the named `.meta` file beside the asset. For example,
 if `assets://fox.png.meta` is read-only, make it writable and press **Apply** again. Your edits are still there.
 
-Applying a model's settings also renews [its prefab](#models-and-their-prefabs). If you had changed the prefab, it stays
-as it is, and Properties tells you to make a new one.
+Applying a model's settings also renews [its prefab](#models-and-their-prefabs).
 
 You can look at other files meanwhile: each keeps its changes while the project is open. Play uses the settings you
 applied last. You can also press **Apply** while the game plays. The new settings stay after you stop.

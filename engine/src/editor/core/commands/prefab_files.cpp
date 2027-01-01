@@ -1,6 +1,7 @@
 #include "editor/core/commands/prefab_files.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/model_base.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/undo_payload_store.h"
@@ -798,6 +799,14 @@ namespace conjure::editor::filing {
         saved->label = outcome.label;
         saved->sceneGeneration = context.scene_generation();
 
+        // Seal an edited model before the history budget and disk checks. Every replay, including
+        // Stop after Apply in Play, uses these exact bytes without rebasing against a later export.
+        for (auto &entry : saved->files) {
+            if (entry.is == role::APPLIED) {
+                CONJURE_TRY(model_base::record_edit(context, entry.id, entry.before.text, entry.after.text));
+                entry.after = contents_of(std::move(entry.after.text));
+            }
+        }
         saved->rowsBytes = saved->rows.to_string().size();
         saved->waitsForStop = !context.play().is_editing() && saved->rows.root().size() != 0;
 
