@@ -13,6 +13,7 @@
 #include "ui/panel_test_support.h"
 
 #include "editor/core/component_access.h"
+#include "editor/core/prefab_view.h"
 #include "editor/core/property_help.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/typography.h"
@@ -1111,6 +1112,38 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
                 refresh();
             }
         };
+    }
+
+    TEST_CASE("inspector_panel - paste component values and copy JSON in a source leave the level alone") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        auto &context = editor.context();
+        const auto root = editor.create_entity("Door");
+        const auto source = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "Door"}}));
+        const auto other = editor.create_entity("Marker");
+        move_to(editor, other, 7, 2, 3);
+        rig.inspect(other);
+        rig.menu(TRANSFORM);
+        rig.choose(COPY_VALUES);
+        const auto steps = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(source.root()["uuid"].as_string()).value()));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        {
+            const prefab_target target(context, view.address());
+            REQUIRE(static_cast<bool>(target));
+            rig.refresh();
+            rig.menu(TRANSFORM);
+            rig.choose(PASTE_VALUES);
+            CHECK(view.scene.local_transform_of(view.root)->position == math::vec3(7, 2, 3));
+            rig.menu(TRANSFORM);
+            rig.choose(inspector_panel::COPY_JSON_ITEM);
+            CHECK(clipboard_json().root()["position"][0].as_f32() == 7.0f);
+        }
+        CHECK(view.history.size() == 1);
+        CHECK(context.undo().size() == steps);
+        CHECK(context.selection().primary().to_string() == other);
+        const auto original = context.scene().find_guid(core::uuid::parse(root).value());
+        CHECK(context.scene().local_transform_of(original)->position == math::vec3(0.0f));
     }
 
     TEST_CASE("inspector_panel - component values use one clipboard snapshot and the local Transform") {

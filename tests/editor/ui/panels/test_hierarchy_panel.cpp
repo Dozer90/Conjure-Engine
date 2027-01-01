@@ -10,7 +10,9 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/core/prefab_view.h"
 #include "editor/kit/edit_session.h"
+#include "editor/ui/panels/asset_placement.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
@@ -1021,6 +1023,46 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.scene().world().entity_count() == 1);
         CHECK(context.selection().primary().to_string() == replacement);
         CHECK(context.undo().size() == steps);
+    }
+
+    TEST_CASE("hierarchy_panel - dropping a picture or a first model in a source uses one private step") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto root = editor.create_entity("Park");
+        const auto source = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "Park"}}));
+        core::uuid asset = {};
+        bool model = false;
+        SUBCASE("first model") {
+            asset = core::uuid::parse(editor_ui_test::register_elm(editor)).value();
+            model = true;
+        }
+        SUBCASE("picture") {
+            CONJURE_REQUIRE_OK(context.filesystem().write_file("assets://Leaf.png", editor_test::tiny_png_bytes()));
+            const auto picture = editor.ok("asset.import", core::json::object({{"source", "Leaf.png"}}));
+            asset = core::uuid::parse(picture.root()["uuid"].as_string()).value();
+        }
+        const auto count = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(source.root()["uuid"].as_string()).value()));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        {
+            const prefab_target target(context, view.address());
+            REQUIRE(static_cast<bool>(target));
+            place_asset(context, asset, {});
+        }
+        REQUIRE(view.history.size() == 1);
+        const auto child = view.selection.primary();
+        CHECK(view.scene.tree().parent_of(view.scene.find_guid(child)) == view.root);
+        constexpr std::string_view PATH = "assets://elm.prefab.json";
+        CHECK(context.filesystem().exists(PATH) == model);
+        for (const auto step : {"history.undo", "history.redo"}) {
+            const prefab_target target(context, view.address());
+            CONJURE_REQUIRE_OK(context.dispatcher().execute({step, core::json::document::object()}));
+            const bool undo = std::string_view(step) == "history.undo";
+            CHECK(view.scene.find_guid(child).is_null() == undo);
+            CHECK(context.filesystem().exists(PATH) == (model && !undo));
+        }
+        CHECK(context.undo().size() == count);
+        CHECK(context.scene().world().entity_count() == 1);
     }
 
     TEST_CASE("hierarchy_panel - asset placement reuses the model prefab id after both files were deleted outside") {

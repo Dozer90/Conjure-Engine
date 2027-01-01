@@ -37,6 +37,8 @@ namespace conjure::editor {
     struct prefab_view {
         assets::asset_id id = {};
         u64 token = 0;
+        core::uuid clipboardId = core::uuid::generate();
+        std::shared_ptr<held_objects> transfer = {};
         std::string name = {};
         std::string path = {};
         std::string previousTitle = {};

@@ -1,6 +1,7 @@
 #include "editor/core/object_commands.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/core/prefab_view.h"
 #include "editor/core/view_placement.h"
 
 #include "conjure/editor/log_category.h"
@@ -248,7 +249,7 @@ namespace conjure::editor::objects {
     }
 
     bool available(editor_context &context) {
-        return context.has_scene() && !context.safe_mode() && !context.viewed_prefab() &&
+        return context.has_scene() && !context.safe_mode() && (!context.viewed_prefab() || context.editing_prefab()) &&
           (!context.host() || !context.host()->has_pending_project_open()) && support::steps_go_by_text(context);
     }
 
@@ -374,6 +375,9 @@ namespace conjure::editor::objects {
                 }
             } else if (!where.position && objects.source == context.scene_token() && there.contains(pose.parent)) {
                 parent = pose.parent;
+            }
+            if (const auto *draft = context.editing_prefab(); draft && parent.is_null()) {
+                parent = context.scene().guid_of(draft->root).value();
             }
             auto [at, start] = destinations.try_emplace(parent);
             if (start) {

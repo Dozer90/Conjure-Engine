@@ -108,6 +108,7 @@ namespace conjure::editor {
         // and the recorded requests of History pass the same check as individual commands.
         static constexpr std::string_view ALLOWED[] = {
           "editor.batch", "editor.begin_transaction", "editor.end_transaction", "history.undo", "history.redo",
+          "prefab.instantiate", "entity.copy", "entity.paste", "scene.restore_text",
           "script.attach", "script.list", "script.open", "script.relink",
           "selection.set", "selection.get", "selection.box", "selection.clear",
           "entity.create", "entity.create_many", "entity.destroy", "entity.destroy_many", "entity.restore",

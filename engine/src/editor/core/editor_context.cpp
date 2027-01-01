@@ -295,6 +295,14 @@ namespace conjure::editor {
         return mEditingPrefab ? mEditingPrefab->camera : mCamera;
     }
 
+    core::uuid editor_context::scene_token() const noexcept {
+        return mEditingPrefab ? mEditingPrefab->clipboardId : mSceneToken;
+    }
+
+    std::shared_ptr<held_objects> &editor_context::object_transfer() noexcept {
+        return mEditingPrefab ? mEditingPrefab->transfer : mObjectTransfer;
+    }
+
     u64 editor_context::revision() const noexcept {
         return mEditingPrefab ? mEditingPrefab->revision : mRevision;
     }
@@ -854,7 +862,8 @@ namespace conjure::editor {
     }
 
     core::result<std::string> editor_context::write_scene(std::shared_ptr<const scene::scene_text> *kept) {
-        if (mSceneText == nullptr) {
+        const auto &document = kept_scene_text();
+        if (document == nullptr) {
             // Nothing is kept beside this scene, and its text is the one from before prefabs stayed connected: what
             // write_scene_text writes for such a text too.
             core::json::writer out = {};
@@ -868,7 +877,7 @@ namespace conjure::editor {
         CONJURE_TRY(scene::name_entities(scene()));
         CONJURE_TRY_ASSIGN(
           scene::written_scene written,
-          scene::write_scene_text(scene(), *mSceneText, scene::published_prefabs(assets()))
+          scene::write_scene_text(scene(), *document, scene::published_prefabs(assets()))
         );
         if (kept != nullptr) {
             *kept = std::make_shared<const scene::scene_text>(std::move(written.kept));

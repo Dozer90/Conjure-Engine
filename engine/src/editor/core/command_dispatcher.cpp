@@ -1104,7 +1104,8 @@ namespace conjure::editor {
         }
         if (target && !has_flag(descriptor->flags, command_flags::READ_ONLY) &&
           (request.command.starts_with("entity.") || request.command.starts_with("component.") ||
-          request.command.starts_with("script.") || request.command.starts_with("history.") || documentFile) &&
+          request.command.starts_with("script.") || request.command.starts_with("history.") || documentFile ||
+          request.command == "prefab.instantiate" || request.command == "scene.restore_text") &&
           !target->can_edit(*mContext)) {
             return make_error_response(id, protocol_error_code::BUSY, "This prefab is read-only.");
         }

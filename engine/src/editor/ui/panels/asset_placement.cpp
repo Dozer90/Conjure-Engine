@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/starting_objects.h"
+#include "editor/core/prefab_view.h"
 #include "editor/ui/panels/entity_menu.h"
 
 #include "conjure/editor/background_imports.h"
@@ -174,9 +175,11 @@ namespace conjure::editor::ui {
                 if (existing.has_value()) {
                     return *existing;
                 }
+                batch.documentFileStep = "prefab.create";
                 const auto created = context.dispatcher().run_step(
                   {"prefab.create", core::json::object({{"asset", id.to_string()}})}, batch
                 );
+                batch.documentFileStep = {};
                 if (!created.has_value()) {
                     const auto path = editor::support::model_prefab_path(record->relativePath);
                     return editor::support::invalid_args(
@@ -270,8 +273,12 @@ namespace conjure::editor::ui {
         const bool picture = picture_for_drop(context, id);
         const auto *database = context.asset_database();
         const auto path = database != nullptr ? database->asset_path_of(id).value_or(id.to_string()) : id.to_string();
-        const auto placeLate = [&context, id, path, picture, place = std::move(place), meant = context.moment()]() {
-            if (context.moment() != meant) {
+        const auto *draft = context.editing_prefab();
+        const auto address = draft ? draft->address() : prefab_address{};
+        const auto placeLate = [&context, id, path, picture, address, place = std::move(place),
+                                meant = context.moment()]() {
+            const prefab_target target(context, address);
+            if (context.moment() != meant || (address.token ? !target : context.viewed_prefab() != nullptr)) {
                 context.imports().refuse_action(std::format(
                   "The {} was not placed because another scene opened or Play began or ended during import. "
                   "Place '{}' again to put it in what is open now.", picture ? "picture" : "prefab", path

@@ -5,6 +5,7 @@
 namespace conjure::editor::ui::object_clipboard {
     [[nodiscard]] bool available(editor_context &context);
     [[nodiscard]] std::string_view notice(editor_context &context);
+    [[nodiscard]] bool can_cut(editor_context &context, core::uuid target = {});
     [[nodiscard]] bool copy(editor_context &context, core::uuid target, bool cut);
     [[nodiscard]] bool paste(
       editor_context &context, objects::placement where = {}, bool keepDepth = false, u64 expected = 0

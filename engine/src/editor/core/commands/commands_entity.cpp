@@ -1,4 +1,5 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/prefab_draft.h"
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/component_access.h"
 #include "editor/core/object_commands.h"
@@ -689,6 +690,14 @@ namespace conjure::editor::support {
             scene::scene &scene = invocation.context.scene();
             CONJURE_TRY_ASSIGN(const ecs::entity parent, optional_parent(invocation, invocation.args["parent"]));
             CONJURE_TRY_ASSIGN(const u32 index, u32_or(invocation.args, "index", scene::APPEND_CHILD));
+            if (invocation.context.editing_prefab()) {
+                for (const auto row : invocation.args["archive"]["archive"]["entities"]) {
+                    const auto copy = row["components"]["conjure.scene.prefab_instance"]["prefab"];
+                    if (const auto child = core::uuid::parse(copy.as_string())) {
+                        CONJURE_TRY(check_draft_child(invocation.context, *child));
+                    }
+                }
+            }
             CONJURE_TRY_ASSIGN(ecs::entity root, restore_subtree(scene, invocation.args["archive"], parent, index));
             // A step of History brings the versions its entities show (prepare_copies). Everything else is taken
             // as made from the prefabs of now: a scene shows one version of a prefab, so its copies of that prefab

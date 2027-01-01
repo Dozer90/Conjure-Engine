@@ -13,6 +13,9 @@ namespace conjure::editor {
 
     namespace support {
 
+        // A copy added to a document must never lead back to its own source.
+        [[nodiscard]] core::status check_draft_child(editor_context &context, const assets::asset_id &inner);
+
         struct draft_source {
             std::string path = {};
             std::string bytes = {};

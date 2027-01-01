@@ -3,6 +3,7 @@
 #include "editor_test_support.h"
 #include "panel_test_support.h"
 
+#include "editor/core/prefab_view.h"
 #include "editor/ui/object_clipboard.h"
 
 #include "conjure/editor/editor_context.h"
@@ -38,6 +39,51 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/object_clipboard") {
+    TEST_CASE("object_clipboard - a Cut stays in its own document and the source root travels only as a copy") {
+        headless_editor editor = {};
+        conjure::editor::ui::imgui_frame_scope scope{};
+        editor_ui_test::use_panel_clipboard("");
+        auto &context = editor.context();
+        const auto source = editor.create_entity("Tree");
+        const auto made = editor.ok("prefab.create", object({{"entity", source}, {"path", "Tree"}}));
+        const auto leaf = make(editor, "Leaf");
+        REQUIRE(clipboard::copy(context, leaf, true));
+        const auto parked = context.object_transfer();
+        REQUIRE(parked);
+        const auto level = context.scene_token();
+        const auto steps = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        {
+            const prefab_target target(context, view.address());
+            REQUIRE(static_cast<bool>(target));
+            CHECK(context.scene_token() != level);
+            CHECK_FALSE(context.object_transfer());
+            CHECK_FALSE(clipboard::copy(context, {}, true));
+            REQUIRE(clipboard::paste(context));
+            REQUIRE(view.scene.tree().children_of(view.root).size() == 1);
+            const auto child = view.selection.primary();
+            REQUIRE(clipboard::copy(context, child, false));
+            REQUIRE(clipboard::paste(context));
+            CHECK(view.scene.tree().children_of(view.root).size() == 2);
+            REQUIRE(clipboard::copy(context, view.scene.guid_of(view.root).value(), false));
+        }
+        CHECK(context.object_transfer() == parked);
+        CHECK(context.undo().size() == steps);
+        REQUIRE(view.history.size() == 2);
+        for (int step = 0; step < 2; ++step) {
+            const prefab_target target(context, view.address());
+            CONJURE_REQUIRE_OK(context.dispatcher().execute({"history.undo", object({})}));
+        }
+        CHECK_FALSE(view.dirty);
+        context.leave_prefab();
+        REQUIRE_FALSE(context.viewed_prefab());
+        REQUIRE(clipboard::paste(context));
+        CHECK_FALSE(context.scene().find_guid(leaf).is_null());
+        CHECK(context.scene().roots().size() == 3);
+        CHECK(context.undo().size() == steps + 1);
+    }
+
     TEST_CASE("object_clipboard - Cut waits for a valid destination and moves the group only once") {
         headless_editor editor = {};
         conjure::editor::ui::imgui_frame_scope scope{};

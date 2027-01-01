@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
 
 #include "editor/core/commands/asset_move.h"
+#include "editor/core/prefab_view.h"
 #include "editor/core/commands/asset_resolution.h"
 #include "editor/core/commands/command_support.h"
 #include "editor/core/undo_payload_store.h"
@@ -2588,7 +2589,7 @@ namespace conjure::editor::ui {
           .columns = COLUMNS,
           .rows = mRows.size(),
           .selectable = true,
-          .dragSource = context.viewed_prefab() == nullptr,
+          .dragSource = !context.viewed_prefab() || context.viewed_prefab()->writable,
           .keyed = true,
           .persistScope = "table:assets",
           .toTop = std::exchange(mFolderOpened, false) && !shown.has_value(),
@@ -2678,7 +2679,7 @@ namespace conjure::editor::ui {
             const kit::grid_view_props props = {
               .tiles = mRows.size(),
               .multiSelect = true,
-              .dragSource = context.viewed_prefab() == nullptr,
+              .dragSource = !context.viewed_prefab() || context.viewed_prefab()->writable,
               .keyed = true,
               .bands = true,
               .notes = notes,

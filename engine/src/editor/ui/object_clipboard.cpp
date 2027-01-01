@@ -1,5 +1,7 @@
 #include "editor/ui/object_clipboard.h"
 
+#include "editor/core/prefab_view.h"
+
 #include "editor/core/commands/command_support.h"
 #include "editor/core/view_placement.h"
 #include "editor/ui/panels/entity_menu.h"
@@ -182,7 +184,27 @@ namespace conjure::editor::ui {
             return objects::available(context);
         }
 
+        bool can_cut(editor_context &context, uuid target) {
+            if (!available(context)) {
+                return false;
+            }
+            const auto *draft = context.editing_prefab();
+            if (!draft) {
+                return true;
+            }
+            const auto root = context.scene().guid_of(draft->root).value();
+            const auto selected = context.selection().guids();
+            return !target.is_null() && std::ranges::find(selected, target) == selected.end() ?
+              target != root : std::ranges::find(selected, root) == selected.end();
+        }
+
         std::string_view notice(editor_context &context) {
+            // The status bar draws outside the panel scopes. Never clear a parked Cut here.
+            const auto *front = context.viewed_prefab();
+            const prefab_target scope(context, front ? front->address() : prefab_address{});
+            if (front && front != context.editing_prefab()) {
+                return {};
+            }
             auto &held = context.object_transfer();
             if (!held) {
                 return {};
@@ -203,7 +225,7 @@ namespace conjure::editor::ui {
         }
 
         bool copy(editor_context &context, uuid target, bool cut) {
-            if (!available(context)) {
+            if (!available(context) || (cut && !can_cut(context, target))) {
                 return false;
             }
             auto &selection = context.selection();
@@ -274,7 +296,9 @@ namespace conjure::editor::ui {
                 if (kit::menu_item("copy", {.label = "Copy", .shortcut = "Ctrl+C", .enabled = edit})) {
                     (void) copy(context, target, false);
                 }
-                if (kit::menu_item("cut", {.label = "Cut", .shortcut = "Ctrl+X", .enabled = edit})) {
+                if (kit::menu_item("cut", {
+                    .label = "Cut", .shortcut = "Ctrl+X", .enabled = can_cut(context, target)
+                })) {
                     (void) copy(context, target, true);
                 }
             }
@@ -319,6 +343,9 @@ namespace conjure::editor::ui {
                 if (keepDepth) {
                     where.position->z = packet->roots.front().world[3].z;
                 }
+            }
+            if (auto *draft = context.editing_prefab(); draft && where.parent && where.parent->is_null()) {
+                where.parent = context.scene().guid_of(draft->root).value();
             }
             if (held && !held->text.empty() && packet->cut && packet->source == context.scene_token()) {
                 const auto pending = held;

@@ -1,5 +1,7 @@
 #include "editor/core/prefab_follow.h"
 
+#include "editor/core/prefab_view.h"
+
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/prefab_files.h"
 
@@ -413,7 +415,9 @@ namespace conjure::editor {
         }
         const scene::prefab_lookup published = {.find = &find_complete, .user = mAssets};
         const update action = change_in(*kept, published, mTypesChanged);
-        forget();
+        if (!context.editing_prefab()) {
+            forget();
+        }
         if (action != update::FOLLOW) {
             if (action == update::REBIND) {
                 scene::scene_text shows = *kept;
@@ -455,7 +459,12 @@ namespace conjure::editor {
             );
         }
         took(context, led.value());
-        mArrived->level = true;       // they are not on today's prefabs now
+        // The returning copies can show an older version. Wake only their own document.
+        if (auto *draft = context.editing_prefab()) {
+            draft->watch.publication = mArrived->publication ^ 1;
+        } else {
+            mArrived->level = true;
+        }
         return core::result<void>::success();
     }
 

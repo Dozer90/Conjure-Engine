@@ -516,7 +516,7 @@ namespace conjure::editor::support {
         core::result<command_outcome> run_completion(command_invocation &invocation, prefab_completion completion) {
             editor_context &context = invocation.context;
             assets::asset_manager &manager = *context.assets();
-            if (context.dispatcher().requires_synchronous_completion()) {
+            if (context.editing_prefab() || context.dispatcher().requires_synchronous_completion()) {
                 const core::result<assets::asset_handle> loaded = manager.load_blocking(
                   completion.id,
                   assets::blocking_load_warning::EXPECTED
@@ -3448,6 +3448,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(assets::asset_database *database, commands_prefab_require_database(context));
             CONJURE_TRY_ASSIGN(const std::string_view reference, require_string(invocation.args, "prefab"));
             CONJURE_TRY_ASSIGN(const assets::asset_id id, resolve_prefab(*database, reference));
+            CONJURE_TRY(check_draft_child(context, id));
             CONJURE_TRY_ASSIGN(const u32 count, u32_or(invocation.args, "count", 1));
             if (count == 0 || count > 100000) {
                 return invalid_args("args.count: expected 1..100000");
@@ -3456,6 +3457,8 @@ namespace conjure::editor::support {
             const bool hasParent = invocation.args.contains("parent") && !invocation.args["parent"].is_null();
             if (hasParent) {
                 CONJURE_TRY_ASSIGN(options.parent, resolve_entity(invocation, invocation.args["parent"]));
+            } else if (const auto *draft = context.editing_prefab()) {
+                options.parent = draft->root;
             }
             if (invocation.args.contains("name")) {
                 const std::string_view rootName = string_or(invocation.args, "name", "");
@@ -3502,7 +3505,7 @@ namespace conjure::editor::support {
             target.id = id;
             target.count = count;
             target.options = options;
-            target.hasParent = hasParent;
+            target.hasParent = !options.parent.is_null();
             target.wantedGuids = std::move(wantedGuids);
             completion.finish = [target](command_invocation &finishing, const scene::prefab_asset &asset) {
                 editor_context &owner = finishing.context;
@@ -3950,6 +3953,16 @@ namespace conjure::editor::support {
         return written;
     }
 
+    core::status check_draft_child(editor_context &context, const assets::asset_id &inner) {
+        const auto *draft = context.editing_prefab();
+        if (!draft || inner.is_null()) {
+            return {};
+        }
+        CONJURE_TRY_ASSIGN(const auto *database, commands_prefab_require_database(context));
+        std::unordered_set<assets::asset_id> seen = {};
+        return check_prefab_inside(*database, draft->id, inner, seen);
+    }
+
     core::status prepare_pasted_prefabs(
       editor_context &context,
       const scene::prefab_file &addition,
@@ -3965,6 +3978,7 @@ namespace conjure::editor::support {
             if (id.is_null() || !checked.insert(id).second) {
                 return {};
             }
+            CONJURE_TRY(check_draft_child(context, id));
             const auto missing = [&](const assets::asset_id &which) {
                 const auto name = database ? prefab_name(*database, which) : which.to_string();
                 return invalid_args(std::format("Cannot paste '{}'. The prefab '{}' is missing.", label, name));
@@ -4035,6 +4049,17 @@ namespace conjure::editor::support {
         }
         CONJURE_TRY_ASSIGN(const std::string before, context.write_scene());
         CONJURE_TRY_ASSIGN(const scene::prefab_file wanted, text_with_rows(before, rows, context.scene().name()));
+        if (context.editing_prefab() && command == "scene.restore_text") {
+            // Redo can arrive after a dependency has been edited outside this document.
+            for (const auto &copy : wanted.instances) {
+                CONJURE_TRY(check_draft_child(context, copy.prefab));
+            }
+            for (const auto &part : wanted.changes) {
+                if (part.prefab) {
+                    CONJURE_TRY(check_draft_child(context, *part.prefab));
+                }
+            }
+        }
         if (refusedAtOnce != nullptr) {
             *refusedAtOnce = false;
         }

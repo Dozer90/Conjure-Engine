@@ -3,6 +3,7 @@
 #include "editor_test_support.h"
 
 #include "editor/core/commands/prefab_draft.h"
+#include "editor/core/commands/starting_objects.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
 #include "editor/core/scene_autosave.h"
@@ -267,6 +268,51 @@ TEST_SUITE("editor/prefab_draft") {
         CHECK(context.undo().size() == steps);
     }
 #endif
+
+    TEST_CASE("prefab tools - every available starting object belongs to the source even without a level") {
+        wheel_editor edit(false);
+        CONJURE_REQUIRE_OK(edit.context.open_prefab(edit.id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(edit.context.viewed_prefab());
+        for (const auto &item : editor::support::STARTING_OBJECTS) {
+            if (item.unavailable.empty()) {
+                CAPTURE(item.kind);
+                const auto made = local(edit.context, "entity.create", core::json::object({{"kind", item.kind}}));
+                const auto child = view.scene.find_guid(core::uuid::parse(made.root()["guid"].as_string()).value());
+                CHECK(view.scene.tree().parent_of(child) == view.root);
+            }
+        }
+        CHECK(view.scene.roots().size() == 1);
+        CHECK(edit.context.undo().size() == 0);
+    }
+
+    TEST_CASE("prefab tools - direct, indirect and clipboard cycles fail before nesting or recording") {
+        wheel_editor edit;
+        auto &context = edit.context;
+        const auto car = import_file(edit.host, containing("Car", 20, edit.id));
+        const auto rim = import_file(edit.host, part("Rim", 30));
+        const auto nest = [](core::uuid prefab) { return core::json::object({{"prefab", prefab.to_string()}}); };
+        const auto level = edit.host.ok("prefab.instantiate", nest(car));
+        const auto packet = edit.host.ok("entity.copy", core::json::object({{"entities", level.root()["guids"]}}));
+        const auto steps = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        const auto revision = view.revision;
+        (void) local(context, "prefab.instantiate", nest(edit.id), false);
+        (void) local(context, "prefab.instantiate", nest(car), false);
+        (void) local(context, "entity.paste", core::json::object({{"document", packet}}), false);
+        CHECK(view.revision == revision);
+        CHECK(view.history.size() == 0);
+        CHECK_FALSE(view.dirty);
+        CHECK(view.scene.tree().children_of(view.root).empty());
+        const auto made = local(context, "prefab.instantiate", nest(rim));
+        const auto child = core::uuid::parse(made.root()["guids"][0].as_string()).value();
+        CHECK(view.scene.tree().parent_of(view.scene.find_guid(child)) == view.root);
+        (void) local(context, "history.undo");
+        CHECK(view.scene.find_guid(child).is_null());
+        (void) local(context, "history.redo");
+        CHECK(view.scene.tree().parent_of(view.scene.find_guid(child)) == view.root);
+        CHECK(context.undo().size() == steps);
+    }
 
     TEST_CASE("prefab edit - child creation and moves stay below the one protected root") {
         wheel_editor edit(false);

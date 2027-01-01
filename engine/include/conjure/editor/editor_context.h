@@ -1248,16 +1248,12 @@ namespace conjure::editor {
             /// <summary>
             /// Identifies this opening of a scene even across process boundaries. A reopened file gets a new token.
             /// </summary>
-            [[nodiscard]] core::uuid scene_token() const noexcept {
-                return mSceneToken;
-            }
+            [[nodiscard]] core::uuid scene_token() const noexcept;
 
             /// <summary>
             /// An unfinished Cut belongs to this editor alone. Clipboard text can authorise only a copy.
             /// </summary>
-            [[nodiscard]] std::shared_ptr<held_objects> &object_transfer() noexcept {
-                return mObjectTransfer;
-            }
+            [[nodiscard]] std::shared_ptr<held_objects> &object_transfer() noexcept;
 
             /// <summary>
             /// Remembers the Assets row for drop diagnostics even if the record disappears. A null id ends the drag.
