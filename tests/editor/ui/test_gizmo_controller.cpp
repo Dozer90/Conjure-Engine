@@ -274,7 +274,9 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         }
         SUBCASE("Universal, on the side without an arrow") {
             view.gizmo.set_operation(gizmo_operation::UNIVERSAL);
-            // Y's arrow is as long up as down here, so rounding decides where ImGuizmo draws it.
+            // Outside the circle that scales every axis. Y's arrow is as long up as down here, so rounding decides
+            // where ImGuizmo draws it.
+            along.y = -26.0f;
             view.hover(view.centre + along);
             if (ImGuizmo::GetHoveredHandleType() != ImGuizmo::MT_NONE) {
                 along.y = -along.y;
