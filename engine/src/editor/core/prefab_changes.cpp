@@ -286,22 +286,18 @@ namespace conjure::editor::changes {
                       style.type == kind::VEC3 || style.type == kind::VEC4 || style.colour;
                     if (unit.isAngle || single) {
                         f64 number = (single ? static_cast<f64>(item.as_f32()) : item.as_f64()) * unit.scale;
-                        if (single && !unit.isAngle) {
-                            // Three decimals, as an angle has. The whole number shows on hover.
-                            if (!precise && std::abs(number) >= 0.001 && std::abs(number) < 1.0e9) {
-                                number = std::round(number * 1000.0) / 1000.0;
-                            }
-                            return display::detail::number_text(static_cast<f64>(static_cast<f32>(number)), true) +
-                              std::string(style.unit);
+                        const f64 size = std::abs(number);
+                        const bool noAngle = unit.isAngle && size < 1.0e-5;
+                        // Three decimals. The whole number shows on hover.
+                        if (!precise && (size >= 0.001 || noAngle) && size < 1.0e9) {
+                            number = std::round(number * 1000.0) / 1000.0;
                         }
-                        if (!precise && unit.isAngle && std::abs(number - std::round(number)) < 1.0e-5) {
-                            number = std::round(number);
-                        }
-                        if (single && !precise &&
-                            std::abs(number) <= static_cast<f64>(std::numeric_limits<f32>::max())) {
+                        // An angle is stored in radians, so its digits in degrees are more than a single holds.
+                        const bool asSingle = single && !(precise && unit.isAngle);
+                        if (asSingle && size <= static_cast<f64>(std::numeric_limits<f32>::max())) {
                             number = static_cast<f64>(static_cast<f32>(number));
                         }
-                        return display::detail::number_text(number, single && !precise) +
+                        return display::detail::number_text(number, asSingle) +
                           std::string(unit.isAngle ? unit.unit : style.unit);
                     }
                     return display::value_text(item) + std::string(style.unit);

@@ -232,6 +232,16 @@ TEST_SUITE("editor/prefab_rows") {
             return core::json::object({{"cameraData", fields}});
         };
         const f64 stored = static_cast<f64>(0.1f);
+        // Radians of no whole angle, as the single in the camera keeps them: 47.299999 and more digits in degrees.
+        const f64 radians = static_cast<f64>(glm::radians(47.3f));
+        const auto angle = example("conjure.renderer.camera", camera(1.0, 1.0), camera(radians, 1.0));
+        const auto read = editor::changes::lines_of(angle, editor.context().components());
+        const auto view = std::ranges::find_if(read.rows, [&](const auto &row) {
+            return row.copyValue.root().as_f64() == radians;
+        });
+        REQUIRE(view != read.rows.end());
+        CHECK(view->before == "57.296\xC2\xB0");
+        CHECK(view->after == "47.3\xC2\xB0");
         const auto data = example("conjure.renderer.camera", camera(1.0, 1.0), camera(glm::radians(60.0), stored));
         const auto list = editor::changes::lines_of(data, editor.context().components());
         REQUIRE(list.rows.size() == 2);

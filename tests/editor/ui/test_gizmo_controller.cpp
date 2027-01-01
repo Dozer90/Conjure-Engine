@@ -500,6 +500,14 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         CHECK_FALSE(view.gizmo.is_dragging());
         view.frame(at(0.0f), false);
         CHECK_FALSE(view.editor.context().undo().has_transaction(0));
+        // Nothing is held any more: the pointer moves on without turning the object.
+        const math::quat left = view.local(view.guid).rotation;
+        const usize steps = view.editor.context().undo().size();
+        view.hover(at(80.0f));
+        view.hover(at(120.0f));
+        CHECK_FALSE(view.gizmo.is_dragging());
+        CHECK(view.local(view.guid).rotation == left);
+        CHECK(view.editor.context().undo().size() == steps);
     }
 
     TEST_CASE("gizmo_controller - a ring of a turned object turns about the object's own axis in Local") {
