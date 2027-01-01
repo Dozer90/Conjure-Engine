@@ -102,6 +102,13 @@ namespace conjure::editor {
             void reset_scene(editor_context &context);
             void retire();
             void retire_draft(editor_context &context, u64 token);
+
+            /// <summary>
+            /// The open scene is as its file has it again, as after an Undo back to the last Save. Removes its copy and
+            /// stops a planned one. What the copies say about the scene's file stays for the next one.
+            /// </summary>
+            void drop_copy();
+
             void set_dragging(bool dragging) noexcept {
                 mDragging = dragging;
             }

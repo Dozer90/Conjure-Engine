@@ -288,7 +288,8 @@ TEST_SUITE("editor/ui/panels/sound_tab") {
         CHECK(view.mixer().active_voice_count() == 0);
         if (view.panel->is_open()) {
             view.ready();
-            CHECK(view.panel->icon() == "tile.music");
+            // A worker reads how the new import is stored. The old settings stay until then.
+            CHECK(editor_test::step_until([&] { view.frame(); }, [&] { return view.panel->icon() == "tile.music"; }));
         }
     }
 

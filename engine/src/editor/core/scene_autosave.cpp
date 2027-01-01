@@ -626,8 +626,14 @@ namespace conjure::editor {
             }
             finish(context);
         }
-        if (!context.has_scene() || !context.scene_dirty() || !context.play().is_editing() ||
-            (!beforePlay && mDragging)) {
+        if (!context.has_scene() || !context.play().is_editing()) {
+            return;
+        }
+        if (!context.scene_dirty()) {
+            drop_copy();
+            return;
+        }
+        if (!beforePlay && mDragging) {
             return;
         }
         if (captured(context)) {
@@ -772,6 +778,15 @@ namespace conjure::editor {
         mRecovered = false;
         mCaptured = 0;
         mCapturedPath.clear();
+    }
+
+    void scene_autosave::drop_copy() {
+        if (mActive.lock.held() && !mRecovered) {
+            auto details = std::move(mActive.details);
+            retire();
+            mActive.details = std::move(details);
+        }
+        mScheduled = false;
     }
 
     void scene_autosave::reset_scene(editor_context &context) {

@@ -3873,7 +3873,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             CHECK(problem() == refusal);
         }
         SUBCASE("the scene opened again, in which the entity has the same id") {
-            (void) editor.ok("scene.open", core::json::object({{"path", editor.context().scene_path()}}));
+            (void) editor.ok("scene.open", core::json::object({
+              {"path", editor.context().scene_path()}, {"discard", true}
+            }));
             select(editor, nested);
             draw(editor, panel, scope);
             CHECK(problem().empty());
