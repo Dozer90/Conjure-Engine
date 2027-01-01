@@ -18,7 +18,7 @@ or cgltf symbol is reachable from a public header.
 | `physics_layers.h` | `MAX_PHYSICS_LAYERS` (32), `physics_layer_mask` (`all`, `none`, `only`, `with`, `without`, `includes`), `physics_layer_table` (`from_json`, `to_json`, `add_layer`, `set_collides`, `collides`, `collision_mask`, `find`, `name`, `count`, `validate`) |
 | `physics_settings.h` | `MAX_GRAVITY_MAGNITUDE`, `physics_settings` (Jolt sizing, solver, sleeping, contact and command budgets, `layers`), `validate`, `from_json(physicsSection, layersSection)` |
 | `components.h` | `motion_type`, `rigid_body_flags`, `rigid_body`, `box_collider`, `sphere_collider`, `capsule_collider`, `convex_collider`, `mesh_collider`, `physics_material`, `joint` (with `joint_kind`, `joint_drive`, `joint_body`), `moving_platform` (reflected, registered as `conjure.physics.<struct name>`); what physics makes of them, shared with the editor's overlay: `collider_set`, `collider_rotation`, `collider_pose`, `collider_body_plan` / `plan_collider_body`, `child_collider_plan` / `plan_child_colliders` |
-| `character_controller.h` | `ground_state`, `character_flags`, `platform_leave`, `character_controller` (68 bytes), `character_capsule` / `character_capsule_of` |
+| `character_controller.h` | `ground_state`, `character_flags`, `platform_leave`, `character_controller` (72 bytes), `character_capsule` / `character_capsule_of` |
 | `contact_events.h` | `contact_kind`, `to_string`, `contact_event` (56 bytes) |
 | `queries.h` | `query_filter`, `raycast_hit`, `shape_cast_hit`, `sphere_shape_desc`, `box_shape_desc`, `capsule_shape_desc`, `cast_shape_desc` |
 | `collision_mesh_asset.h` | `COLLISION_MESH_ASSET_TYPE`, `COLLISION_MESH_IMPORTER_ID`, `collision_mesh_asset` (`from_geometry`, `from_payload`, `to_payload`, positions, indices, bounds, opaque Jolt shapes) |
@@ -599,8 +599,8 @@ joints, characters, platforms, sync, contacts, queries, debug) plus `physics_sys
   update: horizontal velocity from the component, gravity integrated in the air, the vertical component
   snapped to the ground's while grounded unless the script set an upward (jump) velocity,
   `CancelVelocityTowardsSteepSlopes`, stair walking and floor sticking by `stepHeight`. The pull writes
-  back `velocity`, `ground`, `groundNormal` and `groundEntity`. Authored field changes rebuild the
-  character in place with the same inner body id. Moving ground carries a character (P20, code sweep
+  back `velocity`, `ground`, `groundNormal` and `groundEntity`. Changes to the capsule shape rebuild the
+  character in place with the same inner body id. By default, moving ground carries a character (P20, code sweep
   F421): a step that starts `ON_GROUND` refreshes the ground velocity (`UpdateGroundVelocity`) and keeps
   its horizontal part in `row.carriedVelocity`, every step adds that vector to what it gives Jolt and the
   pull subtracts it before writing `velocity`, which therefore is the character's own (relative to the
@@ -618,14 +618,17 @@ joints, characters, platforms, sync, contacts, queries, debug) plus `physics_sys
   jumping (its vertical velocity is that much above the ground's), so the vertical rule leaves it alone and
   `STICK_TO_FLOOR` steps it down one step behind the ground. The render scale of a character is `row.lastScale`, which the push refreshes
   from the entity's world scale without a rebuild (the capsule is never scaled).
-  Two settings change this. With `rideMovingGround` off the step takes neither the horizontal nor the vertical
-  velocity of the ground. `whenLeavingAPlatform` (`platform_leave`) picks what stays on a jump or a walk off the
+  With `rideMovingGround` off the step takes neither the horizontal nor the vertical velocity of the ground.
+  With riding and `slideOnMovingGround` on, the carry approaches the horizontal speed at the contact point
+  by at most `sqrt(characterFriction * groundFriction) * |gravity| * dt` each step. Walking preserves the
+  part of the slide along the walk and removes a fraction `counterSlide` of the rest every quarter second.
+  `whenLeavingAPlatform` (`platform_leave`) picks what stays on a jump or a walk off the
   edge: `KEEP_SIDEWAYS_SPEED` is the rule above; `KEEP_ALL_SPEED` adds the ground's vertical velocity;
   `KEEP_ALL_BUT_DOWNWARD_SPEED` adds it only when the ground rises; `DROP_SPEED` clears `row.carriedVelocity`. With
   the last three an upward velocity counts as a jump unless it is the one the character already has, `DROP_SPEED`
   follows a lift that is stopping, and the two that keep everything go on carrying over a rounded edge of the same
   body (`row.carrier`). A walk off the edge is known only after `ExtendedUpdate`, so its share is put right on the
-  velocity that call leaves. Both are read in every step and need no rebuild.
+  velocity that call leaves. All four settings are read each step and need no rebuild.
 - **Bodies on a character's head (#359).** A solid dynamic body no heavier than the character can ride
   the capsule if the normal from capsule to body lies within the character's walkable angle of up.
   Before a level or descending move, `rider_filter` checks the previous virtual contacts against the
@@ -725,8 +728,8 @@ joints, characters, platforms, sync, contacts, queries, debug) plus `physics_sys
   Jolt's default 0.02 m leaves a resting box 1.5 cm deep, which the design's "within 1 cm" tests reject.
   A ten-box stack still compresses about 1.3 mm per contact whatever the slop or iteration count (Jolt's
   solver residual), so `test_physics_stack.cpp` allows 2 cm at the top.
-- `character_controller` is 68 bytes (R48 says 72): `velocity` at offset 32, `groundEntity` at 60,
-  pinned by `static_assert`; the C# mirror follows `type_info::layout_hash()`.
+- `character_controller` is 72 bytes. The layout checks pin `velocity` at offset 32, `slideOnMovingGround`
+  at 45, `groundEntity` at 60 and `counterSlide` at 68. The C# mirror follows `type_info::layout_hash()`.
 - The free-fall and `collisionSteps` tests compare against Jolt's semi-implicit Euler closed form
   (`g dt^2 n(n+1)/2`), not `0.5 g t^2`, and say so in the test.
 - The Jolt job adapter runs helper ranges through `parallel_for_slots` (see "Jobs").

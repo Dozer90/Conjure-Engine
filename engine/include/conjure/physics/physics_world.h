@@ -408,8 +408,8 @@ namespace conjure::physics {
             /// <summary>
             /// Sets the desired velocity of a character for the next step (it replaces the component's
             /// velocity for that step; the pull then writes the achieved velocity back). Like the component's
-            /// velocity it is the character's own: the step adds the horizontal velocity of the ground that
-            /// carries the character (character_controller.h). NOT_A_CHARACTER, in
+            /// velocity it is the character's own. The step adds the horizontal speed gained from the ground,
+            /// limited by friction when sliding (character_controller.h). NOT_A_CHARACTER, in
             /// place of NO_BODY and WRONG_BODY_KIND, when the entity has no body and is not pending or has a
             /// body that is no character; the other refusals are those of the body commands, in their order.
             /// </summary>
@@ -420,7 +420,7 @@ namespace conjure::physics {
             /// false for a non-positive or non-finite speed, a duplicate, or no live, grounded character.
             /// A true result reserves the request. Losing support, dropping through, switching off, or
             /// teleporting cancels it. Steering still comes from character_move or the component. Platform
-            /// speed is added at take-off according to rideMovingGround and whenLeavingAPlatform.
+            /// speed at take-off depends on riding, sliding and whenLeavingAPlatform.
             /// </summary>
             [[nodiscard]] bool character_try_jump(ecs::entity target, f32 speed) noexcept;
 

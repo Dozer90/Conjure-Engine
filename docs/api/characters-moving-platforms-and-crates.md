@@ -176,7 +176,7 @@ second. With **Keep All Speed**, it opens at 4.5 − 0.5 = 4 metres per second.
 | Keep All But Downward Speed | Travel with the deck | 4.5 | 4 |
 | Drop Speed | The deck moves on underneath you | 4 | 4 |
 
-The controller uses the speed under the rider's feet on the step they jump, even if the deck starts
+By default, the controller uses the speed under the rider's feet on the step they jump, even if the deck starts
 or stops on that step. On a turning deck, the outer edge moves faster than the centre. A change of
 speed after take-off can change the gap again. If the deck rises as fast as you do, you may never
 leave it.
@@ -184,6 +184,18 @@ leave it.
 [When Leaving a Platform](csharp/Conjure.Components/PlatformLeave.md) also applies when you step off
 the edge. With **Ride Moving Ground** off, you inherit none of the deck's speed in any mode. Leave
 it on and set **Lift** back to 0 to line up with the ground again.
+
+## Let the Rider Slide
+
+Under **Ride Moving Ground**, tick **Slide on Moving Ground** (off by default) to let the rider slip
+when the deck starts, stops, or turns sharply. The **Friction** values on both the rider's and the
+deck's **Physics Material** control how quickly the rider catches up. Jump early and you take only
+the sideways speed you've gained so far.
+
+**Counter Slide** appears just below and lets you slow a slide by walking, except for the part
+already moving in the direction you walk. At the default **0.5**, each quarter of a second of
+walking halves the remaining slide. Set it to **0** to leave that job to friction or **1** to
+cancel that slide on your first step.
 
 ## Add a Shelf You Can Jump Up Through
 

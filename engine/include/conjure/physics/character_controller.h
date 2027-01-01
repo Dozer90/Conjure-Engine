@@ -101,8 +101,8 @@ namespace conjure::physics {
           | character_flags::APPLY_GRAVITY | character_flags::WALK_UNDER_OBJECTS;
         bool rideMovingGround = true;
         platform_leave whenLeavingAPlatform = platform_leave::KEEP_SIDEWAYS_SPEED;
-        // input: desired velocity; output: achieved velocity. The character's own: without the horizontal
-        // velocity of the ground that carries it (see the file comment)
+        // The character's own desired velocity on input and achieved velocity on output, excluding
+        // the horizontal speed gained from the ground (see the file comment).
         math::vec3 velocity = math::vec3(0.0f);
         ground_state ground = ground_state::IN_AIR;       // [runtime]
         bool slideOnMovingGround = false;                // in the padding after ground to keep the other offsets
