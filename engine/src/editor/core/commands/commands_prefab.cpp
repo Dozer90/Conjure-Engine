@@ -3442,6 +3442,49 @@ namespace conjure::editor::support {
             return run_completion(invocation, std::move(completion));
         }
 
+        // These commands act on the stack from outside prefab_target. Saving uses the same
+        // conflict checks, file history and publication as the Save button.
+        command_outcome prefab_state(const editor_context &context) {
+            command_outcome outcome = {};
+            if (const auto *front = context.viewed_prefab()) {
+                outcome.result = core::json::object({{"document", front->token}, {"prefab", front->describe()}});
+            }
+            return outcome;
+        }
+
+        core::result<command_outcome> prefab_open(command_invocation &invocation) {
+            auto &context = invocation.context;
+            CONJURE_TRY_ASSIGN(assets::asset_database *database, commands_prefab_require_database(context));
+            CONJURE_TRY_ASSIGN(const std::string_view reference, require_string(invocation.args, "prefab"));
+            CONJURE_TRY_ASSIGN(const assets::asset_id id, resolve_prefab(*database, reference));
+            CONJURE_TRY(context.open_prefab(id));
+            return prefab_state(context);
+        }
+
+        core::result<command_outcome> prefab_save(command_invocation &invocation) {
+            auto &context = invocation.context;
+            const auto &front = *context.viewed_prefab();
+            if (front.humanEdits) {
+                return core::make_error(protocol_error_code::BUSY, "The person editing this prefab must save it.");
+            }
+            CONJURE_TRY(save_view(context, front.address(), {}, invocation.clientId));
+            return prefab_state(context);
+        }
+
+        core::result<command_outcome> prefab_close(command_invocation &invocation) {
+            auto &context = invocation.context;
+            auto &front = *context.viewed_prefab();
+            if (context.is_dragging() || context.scene_flying()) {
+                return core::make_error(protocol_error_code::BUSY, "Finish editing before closing the prefab.");
+            }
+            if (front.dirty && !bool_or(invocation.args, "discard", false)) {
+                return core::make_error(protocol_error_code::BUSY, "Save first or pass discard to lose the edits.");
+            }
+            front.dirty = false;
+            context.leave_prefab();
+            return prefab_state(context);
+        }
+
         core::result<command_outcome> prefab_instantiate(command_invocation &invocation) {
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
@@ -4088,6 +4131,46 @@ namespace conjure::editor::support {
     }
 
     void register_prefab_commands(command_registry &registry) {
+        constexpr auto NAVIGATION = command_flags::REQUIRES_PROJECT | command_flags::EDITING_ONLY |
+          command_flags::NOT_IN_BATCH;
+        add_command(
+          registry,
+          make_command(
+            "prefab.open",
+            "Open Prefab",
+            "Open a prefab by path or UUID. If one is already open, put its document number beside cmd. "
+            "Returns the new document number to use for edits, Save, and Close. Model prefabs are read-only.",
+            R"({"type":"object","properties":{"prefab":{"type":"string"}},"required":["prefab"]})",
+            ANY_OBJECT_SCHEMA.data(),
+            NAVIGATION,
+            &prefab_open
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "prefab.save",
+            "Save Prefab",
+            "Save the current prefab with one project Undo step. Put document beside cmd. "
+            "Only the person editing the prefab can save their changes.",
+            R"({"type":"object"})",
+            ANY_OBJECT_SCHEMA.data(),
+            NAVIGATION,
+            &prefab_save
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "prefab.close",
+            "Close Prefab",
+            "Return to the previous document. Put document beside cmd. Unsaved edits require discard set to true.",
+            R"({"type":"object","properties":{"discard":{"type":"boolean"}}})",
+            ANY_OBJECT_SCHEMA.data(),
+            NAVIGATION,
+            &prefab_close
+          )
+        );
         const std::string entityRef = std::string(ENTITY_REF_SCHEMA);
         add_command(
           registry,

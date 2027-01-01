@@ -3,6 +3,7 @@
 #include "editor_test_support.h"
 
 #include "editor/core/commands/prefab_draft.h"
+#include "editor/core/commands/script_files.h"
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
@@ -23,6 +24,7 @@
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/scene_assets.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/undo_stack.h"
@@ -30,6 +32,9 @@
 #include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_serializer.h"
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_class_registry.h"
+#endif
 
 #include <filesystem>
 #include <span>
@@ -182,6 +187,143 @@ namespace prefab_draft_test {
 TEST_SUITE("editor/prefab_draft") {
     using namespace prefab_draft_test;
 
+    [[nodiscard]] editor::protocol_response send_to(
+      wheel_editor &edit,
+      u64 token,
+      std::string_view name,
+      core::json::document args = core::json::document::object()
+    ) {
+        editor::protocol_request request = {};
+        request.command = name;
+        request.document = token;
+        request.args = std::move(args);
+        auto parsed = editor::parse_request(editor::serialise(request));
+        CONJURE_REQUIRE_OK(parsed);
+        REQUIRE(parsed.value().document == token);
+        parsed.value().clientId = edit.host.client_id();
+        auto response = edit.context.dispatcher().dispatch(parsed.value());
+        REQUIRE(response.has_value());
+        CAPTURE(name);
+        CAPTURE(response->errorMessage);
+        return std::move(*response);
+    }
+
+    TEST_CASE("prefab agents - a document is a positive wire token beside cmd, never a batch child override") {
+        for (const auto invalid : {"null", "0", "-4", "2.5", "true", R"("2")"}) {
+            CAPTURE(invalid);
+            const auto line = std::string(R"({"cmd":"entity.create","document":)") + invalid + "}";
+            CONJURE_CHECK_ERROR(editor::parse_request(line), editor::protocol_error_code::INVALID_REQUEST);
+        }
+        wheel_editor edit;
+        const auto id = core::uuid(1, 10).to_string();
+        const auto opened = edit.host.ok("prefab.open", core::json::object({{"prefab", edit.id.to_string()}}));
+        const auto token = opened.root()["document"].as_u64();
+        REQUIRE(token > 0);
+        const auto state = edit.host.ok("editor.state");
+        CHECK(state.root()["document"].as_u64() == token);
+        CHECK(state.root()["prefab"]["uuid"].as_string() == edit.id.to_string());
+        CHECK(state.root()["prefab"]["name"].as_string() == "Wheel");
+        CHECK_FALSE(state.root()["prefab"]["dirty"].as_bool(true));
+        const auto rename = core::json::object({{"cmd", "entity.rename"}, {"args", named(id, "Tyre")}});
+        const auto batch = core::json::object({{"commands", core::json::array({rename})}});
+        CHECK(edit.host.fail("editor.batch", batch) == editor::protocol_error_code::BUSY);
+        auto misdirected = rename;
+        misdirected.set("document", token + 1);
+        CHECK_FALSE(send_to(edit, token, "editor.batch", core::json::object({
+          {"commands", core::json::array({rename, misdirected})}
+        })).ok);
+        auto &view = CONJURE_REQUIRE_NOT_NULL(edit.context.viewed_prefab());
+        CHECK(view.scene.name_of(view.root).view() == "Wheel");
+        CHECK_FALSE(view.dirty);
+        CHECK_FALSE(send_to(edit, token, "scene.save").ok);
+        CHECK_FALSE(send_to(edit, token, "asset.import", core::json::object({{"source", "Wheel.prefab.json"}})).ok);
+        CHECK_FALSE(send_to(edit, token, "editor.begin_transaction", core::json::object({{"label", "x"}})).ok);
+        REQUIRE(send_to(edit, token, "editor.batch", batch).ok);
+        CHECK(view.scene.name_of(view.root).view() == "Tyre");
+        REQUIRE(send_to(edit, token, "history.undo").ok);
+        CHECK_FALSE(view.dirty);
+        REQUIRE(send_to(edit, token, "history.redo").ok);
+        CHECK(view.dirty);
+        CHECK_FALSE(view.humanEdits);
+        CHECK(edit.host.fail("prefab.save") == editor::protocol_error_code::STALE_STATE);
+        CHECK_FALSE(send_to(edit, token, "prefab.close").ok);
+        CHECK(editor_test::read_text_file(edit.path) == edit.before);
+        const auto steps = edit.context.undo().size();
+        REQUIRE(send_to(edit, token, "prefab.save").ok);
+        CHECK_FALSE(view.dirty);
+        CHECK(edit.context.undo().size() == steps + 1);
+        CHECK(editor_test::read_text_file(edit.path) != edit.before);
+        REQUIRE(send_to(edit, token, "prefab.close").ok);
+        CHECK_FALSE(edit.context.viewed_prefab());
+        (void) edit.host.ok("history.undo");
+        CHECK(editor_test::read_text_file(edit.path) == edit.before);
+    }
+
+    TEST_CASE("prefab agents - neither a parked nor an expired token can change the foreground or the level") {
+        wheel_editor edit;
+        const auto spare = import_file(edit.host, part("Spare", 22));
+        const auto level = edit.host.create_entity("Parked");
+        const auto open = core::json::object({{"prefab", edit.id.to_string()}});
+        const auto outer = edit.host.ok("prefab.open", open).root()["document"].as_u64();
+        const auto child = core::json::object({{"prefab", spare.to_string()}});
+        CHECK(edit.host.fail("prefab.open", child) == editor::protocol_error_code::STALE_STATE);
+        const auto nested = send_to(edit, outer, "prefab.open", child);
+        REQUIRE(nested.ok);
+        const auto inner = nested.result.root()["document"].as_u64();
+        REQUIRE(inner != outer);
+        const auto stale = editor::protocol_error_code::STALE_STATE;
+        CHECK(send_to(edit, outer, "entity.create").errorCode == stale);
+        CHECK(send_to(edit, outer, "prefab.close", core::json::object({{"discard", true}})).errorCode == stale);
+        CHECK(edit.context.prefab_depth() == 2);
+        REQUIRE(send_to(edit, inner, "prefab.close").ok);
+        CHECK(send_to(edit, inner, "prefab.save").errorCode == stale);
+        REQUIRE(send_to(edit, outer, "prefab.close").ok);
+        CHECK(send_to(edit, outer, "entity.rename", named(level, "Changed")).errorCode == stale);
+        CHECK(edit.host.ok("entity.get", core::json::object({{"entity", level}})).root()["name"].as_string() ==
+          "Parked");
+        const auto reopened = edit.host.ok("prefab.open", open);
+        CHECK(reopened.root()["document"].as_u64() != outer);
+        CHECK(send_to(edit, outer, "entity.create").errorCode == stale);
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(edit.context.viewed_prefab()).dirty);
+    }
+
+    TEST_CASE("prefab agents - only a person can save their edits and a dirty close needs explicit discard") {
+        wheel_editor edit(false);
+        auto &context = edit.context;
+        const auto id = core::uuid(1, 10).to_string();
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        const auto token = view.token;
+        (void) local(context, "entity.rename", named(id, "By hand"));
+        REQUIRE(view.humanEdits);
+        const auto busy = editor::protocol_error_code::BUSY;
+        CHECK(send_to(edit, token, "history.undo").errorCode == busy);
+        REQUIRE(send_to(edit, token, "entity.rename", named(id, "More")).ok);
+        CHECK(send_to(edit, token, "history.undo", core::json::object({{"count", 2}})).errorCode == busy);
+        CHECK(view.scene.name_of(view.root).view() == "More");
+        REQUIRE(send_to(edit, token, "history.undo").ok);
+        CHECK(view.scene.name_of(view.root).view() == "By hand");
+        CHECK(send_to(edit, token, "prefab.save").errorCode == busy);
+        CHECK(send_to(edit, token, "prefab.close").errorCode == busy);
+        CHECK(send_to(edit, token, "prefab.close", core::json::object({{"discard", false}})).errorCode == busy);
+        REQUIRE(context.viewed_prefab() == &view);
+        CHECK(view.humanEdits);
+        CHECK(editor_test::read_text_file(edit.path) == edit.before);
+        SUBCASE("explicit discard leaves the file") {
+            REQUIRE(send_to(edit, token, "prefab.close", core::json::object({{"discard", true}})).ok);
+            CHECK_FALSE(context.viewed_prefab());
+            CHECK(editor_test::read_text_file(edit.path) == edit.before);
+        }
+        SUBCASE("a person's save releases the protection for later independent edits") {
+            CONJURE_REQUIRE_OK(editor::support::save_view(context, view.address()));
+            CHECK_FALSE(view.humanEdits);
+            CHECK(send_to(edit, token, "history.undo").errorCode == busy);
+            REQUIRE(send_to(edit, token, "entity.rename", named(id, "Later")).ok);
+            REQUIRE(send_to(edit, token, "prefab.save").ok);
+            CHECK_FALSE(view.dirty);
+        }
+    }
+
     TEST_CASE("prefab edit - matching handles address the draft only inside its current local target") {
         wheel_editor edit;
         auto &context = edit.context;
@@ -217,6 +359,55 @@ TEST_SUITE("editor/prefab_draft") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("prefab agents - only local history can take back a Locate and discard leaves the imported file") {
+        wheel_editor edit;
+        auto &context = edit.context;
+        const auto level = edit.host.create_entity("Level");
+        const auto root = core::uuid(1, 10).to_string();
+        const auto source = edit.host.project_directory() / "outside" / "Swing.cs";
+        const auto copy = edit.host.project_directory() / "assets" / "enemies" / "Swing.cs";
+        constexpr std::string_view SOURCE = "namespace Game; class Swinger : Conjure.ScriptBehaviour {}";
+        editor_test::write_file_with_folders(source, SOURCE);
+        const auto attach = [](std::string_view guid) {
+            return core::json::object({{"entity", guid}, {"className", "Game.Swing"}});
+        };
+        const auto read = [](std::string_view guid) {
+            return core::json::object({{"entity", guid}, {"path", "script"}});
+        };
+        (void) edit.host.ok("script.attach", attach(level));
+        const auto steps = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        (void) local(context, "script.attach", attach(root));
+        const auto before = view.history.size();
+        {
+            const editor::prefab_target target(context, view.address());
+            REQUIRE(static_cast<bool>(target));
+            CONJURE_REQUIRE_OK(editor::support::locate_script(
+              context, scripting::script_name_hash("Game.Swing"), "Game.Swing", "Game.Swinger", source, copy
+            ));
+        }
+        const auto class_name = [&]() {
+            const auto data = local(context, "component.get", read(root));
+            return std::string(data.root()["value"]["scripts"][0]["class"].as_string());
+        };
+        CHECK(view.history.size() == before + 1);
+        CHECK(context.undo().size() == steps);
+        CHECK(class_name() == "Game.Swinger");
+        CHECK(send_to(edit, view.token, "history.undo").errorCode == editor::protocol_error_code::BUSY);
+        CHECK(editor_test::read_text_file(copy) == SOURCE);
+        (void) local(context, "history.undo");
+        CHECK_FALSE(std::filesystem::exists(copy));
+        CHECK(class_name() == "Game.Swing");
+        (void) local(context, "history.redo");
+        CHECK(class_name() == "Game.Swinger");
+        REQUIRE(send_to(edit, view.token, "prefab.close", core::json::object({{"discard", true}})).ok);
+        CHECK(editor_test::read_text_file(copy) == SOURCE);
+        CHECK(editor_test::read_text_file(edit.path) == edit.before);
+        const auto parked = edit.host.ok("component.get", read(level));
+        CHECK(parked.root()["value"]["scripts"][0]["class"].as_string() == "Game.Swing");
+    }
+
     TEST_CASE("prefab tools - equal handles attach, reorder, switch and remove scripts in the foreground only") {
         wheel_editor edit;
         auto &context = edit.context;

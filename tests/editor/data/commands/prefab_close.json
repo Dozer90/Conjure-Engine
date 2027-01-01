@@ -1,0 +1,13 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "prefab.close",
+    "args": {}
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "STALE_STATE"
+    }
+  }
+}

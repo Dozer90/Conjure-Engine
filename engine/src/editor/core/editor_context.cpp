@@ -1620,6 +1620,10 @@ namespace conjure::editor {
           "scene",
           core::json::object({{"open", mSceneOpen}, {"path", std::string_view(mScenePath)}, {"dirty", mSceneDirty}})
         );
+        if (const auto *front = viewed_prefab()) {
+            state.set("document", front->token);
+            state.set("prefab", front->describe());
+        }
         state.set("playState", to_string(mPlay->state()));
         state.set("revision", mRevision);
         core::json::document guids = core::json::document::array();

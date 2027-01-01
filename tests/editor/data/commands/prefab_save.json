@@ -1,0 +1,13 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "prefab.save",
+    "args": {}
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "STALE_STATE"
+    }
+  }
+}

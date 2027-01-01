@@ -149,6 +149,10 @@ namespace conjure::editor {
               "\"coalesceKey\" must be an unsigned integer"
             );
         }
+        const value documentId = root["document"];
+        if (documentId.is_valid() && (!documentId.is_integer() || documentId.as_i64() <= 0)) {
+            return protocol_failure(protocol_error_code::INVALID_REQUEST, "\"document\" must be a positive integer");
+        }
         const value allowUnrecorded = root["allowUnrecorded"];
         if (allowUnrecorded.is_valid() && !allowUnrecorded.is_bool()) {
             return protocol_failure(
@@ -162,6 +166,7 @@ namespace conjure::editor {
         request.id = id.is_valid() ? core::json::document::from_value(id) : null_id();
         request.args = args.is_valid() ? core::json::document::from_value(args) : core::json::document::object();
         request.coalesceKey = coalesce.is_valid() ? coalesce.as_u64() : 0;
+        request.document = documentId.as_u64();
         request.allowUnrecorded = allowUnrecorded.as_bool(false);
         return request;
     }
@@ -267,6 +272,10 @@ namespace conjure::editor {
         out.key("args");
         const value args = request.args.root();
         out.write_raw_json(args.is_object() ? serialise_value(args, "{}") : std::string("{}"));
+        if (request.document != 0) {
+            out.key("document");
+            out.value(request.document);
+        }
         if (request.coalesceKey != 0) {
             out.key("coalesceKey");
             out.value(request.coalesceKey);

@@ -1,0 +1,33 @@
+{
+  "setup": [
+    {
+      "cmd": "entity.create",
+      "args": {
+        "name": "Root",
+        "guid": "09474d6c-1194-5bfd-8b59-6973cf69e781"
+      }
+    },
+    {
+      "cmd": "prefab.create",
+      "args": {
+        "entity": "09474d6c-1194-5bfd-8b59-6973cf69e781",
+        "path": "prefabs/cell",
+        "uuid": "3811d5b1-6d7c-5fc2-892b-57910a93e0c3"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "prefab.open",
+    "args": {
+      "prefab": "3811d5b1-6d7c-5fc2-892b-57910a93e0c3"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "prefab": {
+        "name": "cell"
+      }
+    }
+  }
+}

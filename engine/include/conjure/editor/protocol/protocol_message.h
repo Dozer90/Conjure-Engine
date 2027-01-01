@@ -53,6 +53,7 @@ namespace conjure::editor {
         bool waited = false;                                // it outlives its client, and the audit log has it already
         bool goesFirst = false;                             // an action of the person waits until it has ended
         core::uuid auditId = {};                           // link for an accepted, held request. Never on the wire
+        u64 document = 0;                                  // optional foreground prefab token
     };
 
     struct protocol_response {
@@ -77,7 +78,8 @@ namespace conjure::editor {
     /// <summary>
     /// Parses one line. PARSE_ERROR when it is not JSON, INVALID_REQUEST when it is not an object with a
     /// string "cmd" and an object (or absent) "args", or when "id" is neither integer, string nor null, or
-    /// "coalesceKey" is not an unsigned integer, or "allowUnrecorded" is not a boolean; MESSAGE_TOO_LARGE above
+    /// "coalesceKey" is not unsigned, "document" is not a positive integer, or "allowUnrecorded" is not a
+    /// boolean; MESSAGE_TOO_LARGE above
     /// MAX_MESSAGE_BYTES. A missing id yields a null id.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<protocol_request> parse_request(std::string_view line);
@@ -101,7 +103,7 @@ namespace conjure::editor {
     [[nodiscard]] CONJURE_API std::string serialise(const protocol_event &event);
 
     /// <summary>
-    /// {"id":..,"cmd":"..","args":{..}} (plus "coalesceKey" when non-zero and "allowUnrecorded" when true)
+    /// {"id":..,"cmd":"..","args":{..}} (plus non-zero "document" and "coalesceKey", and "allowUnrecorded" when true)
     /// without the trailing newline.
     /// </summary>
     [[nodiscard]] CONJURE_API std::string serialise(const protocol_request &request);

@@ -48,8 +48,30 @@ namespace conjure::editor {
 
     prefab_view::~prefab_view() {}
 
+    core::json::document prefab_view::describe() const {
+        return core::json::object({
+          {"name", name}, {"uuid", id.to_string()}, {"path", sourcePath}, {"document", token},
+          {"revision", revision}, {"readOnly", !writable}, {"dirty", dirty}, {"humanEdits", humanEdits},
+        });
+    }
+
+    bool prefab_view::agent_can_replay(bool undo, u64 count) const {
+        // Never cross a local step, including Locate and first model placement. Preflight the
+        // requested range before moving the cursor. History rechecks after skipped steps too.
+        usize cursor = history.cursor();
+        while (count != 0 && (undo ? cursor > 0 : cursor < history.mEntries.size())) {
+            const auto &row = history.mEntries[undo ? --cursor : cursor++];
+            if (row->clientId == 0) {
+                return false;
+            }
+            --count;
+        }
+        return true;
+    }
+
     void prefab_view::mark_saved() {
         dirty = false;
+        humanEdits = false;
         atStart = !history.can_undo();
         floor = history.mFloor;
         saved.reset();
@@ -67,7 +89,7 @@ namespace conjure::editor {
         scheduler.run_phase(ecs::system_phase::TRANSFORM, {});
     }
 
-    prefab_target::prefab_target(editor_context &context, const prefab_address &address) {
+    prefab_target::prefab_target(editor_context &context, const prefab_address &address, bool agent) {
         auto *view = context.viewed_prefab();
         if (!view || context.mEditingPrefab || view->address() != address ||
             !view->writable || view->fromModel || !context.play().is_editing()) {
@@ -77,6 +99,7 @@ namespace conjure::editor {
         mHistory = view->history.revision();
         mRevision = view->revision;
         mContext = &context;
+        view->agent = agent;
         context.mEditingPrefab = view;
     }
 
@@ -85,9 +108,11 @@ namespace conjure::editor {
             return;
         }
         auto &view = *mContext->mEditingPrefab;
+        const bool local = !std::exchange(view.agent, false);
         mContext->mEditingPrefab = nullptr;
         if (mHistory != view.history.revision() && !view.history.has_transaction(0)) {
             view.update_mark();
+            view.humanEdits = view.dirty && (local || view.humanEdits);
             if (view.dirty != mWasDirty) {
                 mContext->refresh_prefab_titles();
             }
@@ -181,7 +206,8 @@ namespace conjure::editor {
     core::result<void> support::save_view(
       editor_context &context,
       const prefab_address &address,
-      std::string_view saveAs
+      std::string_view saveAs,
+      u32 clientId
     ) {
         auto *view = context.viewed_prefab();
         if (!view || context.editing_prefab() || view->address() != address || view->fromModel ||
@@ -191,7 +217,7 @@ namespace conjure::editor {
         }
         const undo_move_scope moving(context.undo_payloads());
         const auto args = core::json::document::object();
-        command_invocation invocation{context, args.root(), 0, {}, core::json::document::object()};
+        command_invocation invocation{context, args.root(), clientId, {}, core::json::document::object()};
         if (saveAs.empty()) {
             const auto *database = context.asset_database();
             if (!database) {
@@ -210,7 +236,9 @@ namespace conjure::editor {
         if (outcome.inverse && outcome.replay) {
             outcome.replay->fileEdit = outcome.inverse->fileEdit;
             outcome.replay->links = outcome.inverse->links;
-            context.undo().record(std::move(*outcome.replay), std::move(*outcome.inverse), outcome.label, 0, 0);
+            context.undo().record(
+              std::move(*outcome.replay), std::move(*outcome.inverse), outcome.label, clientId, 0
+            );
             context.bump_revision();
         }
         if (auto *autosave = scene_autosave::get(context)) {

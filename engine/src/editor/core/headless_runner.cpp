@@ -162,6 +162,7 @@ namespace conjure::editor {
             request.command = requests[index].command;
             request.args = requests[index].args;
             request.coalesceKey = requests[index].coalesceKey;
+            request.document = requests[index].document;
             request.allowUnrecorded = requests[index].allowUnrecorded;
             request.clientId = clientId;
             // ${project} is the project open when this request runs: an earlier project.open may have moved it.

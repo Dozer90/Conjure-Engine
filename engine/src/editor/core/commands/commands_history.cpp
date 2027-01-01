@@ -1,4 +1,5 @@
 #include "editor/core/commands/command_support.h"
+#include "editor/core/prefab_view.h"
 
 #include "conjure/editor/log_category.h"
 
@@ -52,6 +53,11 @@ namespace conjure::editor::support {
             // Ending any client's transaction pushes its entry at the cursor, which would drop what this step moves
             // into the redo tail (D4).
             CONJURE_TRY(require_no_transaction(invocation, command));
+            const auto *draft = context.editing_prefab();
+            const bool agent = draft && draft->agent;
+            if (agent && !draft->agent_can_replay(undo, count)) {
+                return core::make_error(protocol_error_code::BUSY, "This step belongs to the editor.");
+            }
             core::json::document labels = core::json::document::array();
             core::json::document skipped = core::json::document::array();
             u32 applied = 0;
@@ -69,7 +75,10 @@ namespace conjure::editor::support {
                 bool unchanged = false;
                 std::vector<std::string> stayed = {};
                 core::result<void> done = core::result<void>::success();
-                if (!undo) {
+                if (agent && entry->clientId == 0) {
+                    unchanged = true;
+                    done = core::make_error(protocol_error_code::BUSY, "The next step belongs to the editor");
+                } else if (!undo) {
                     done = context.dispatcher().dispatch_replays(
                       entry->redo, invocation.clientId, &unchanged, entry->undo
                     );

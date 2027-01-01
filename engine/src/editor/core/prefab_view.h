@@ -8,6 +8,7 @@
 #include "conjure/editor/scene_assets.h"
 
 #include "conjure/assets/asset_types.h"
+#include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
@@ -45,6 +46,8 @@ namespace conjure::editor {
         bool fromModel = false;
         bool writable = false;
         bool dirty = false;
+        bool humanEdits = false;
+        bool agent = false;   // only during dispatch to this document, including batch children
         bool conflict = false;
         bool separate = false;       // a recovery whose base no longer matches
         std::string sourcePath = {};
@@ -84,6 +87,8 @@ namespace conjure::editor {
         prefab_view &operator=(const prefab_view &) = delete;
 
         [[nodiscard]] prefab_address address() const { return {id, token, revision}; }
+        [[nodiscard]] core::json::document describe() const;
+        [[nodiscard]] bool agent_can_replay(bool undo, u64 count) const;
         void mark_saved();
         void locate(editor_context &context, const std::string &file);
         [[nodiscard]] bool can_edit(editor_context &context) const;
@@ -101,7 +106,7 @@ namespace conjure::editor {
             u64 mHistory = 0;
             u64 mRevision = 0;
         public:
-            prefab_target(editor_context &context, const prefab_address &address);
+            prefab_target(editor_context &context, const prefab_address &address, bool agent = false);
             ~prefab_target();
             prefab_target(const prefab_target &) = delete;
             prefab_target &operator=(const prefab_target &) = delete;
@@ -113,7 +118,8 @@ namespace conjure::editor {
         [[nodiscard]] core::result<void> save_view(
           editor_context &context,
           const prefab_address &address,
-          std::string_view saveAs = {}
+          std::string_view saveAs = {},
+          u32 clientId = 0
         );
         [[nodiscard]] core::result<std::shared_ptr<prefab_view>> prepare_view(
           editor_context &context,

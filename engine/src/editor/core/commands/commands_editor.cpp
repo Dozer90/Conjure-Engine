@@ -411,7 +411,8 @@ namespace conjure::editor::support {
             "editor.state",
             "Get Editor State",
             "Project, scene, play state, revision, selection, transport, script host, and the count of attached "
-            "scripts without a working .NET host or class.",
+            "scripts without a working .NET host or class. When a prefab is open, pass its document number beside "
+            "cmd to address that prefab. A batch uses one document for all children.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"scriptHost":{"type":"string"},"nonRunningScripts":{"type":"integer"}},)"
             R"("additionalProperties":true})",

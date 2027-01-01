@@ -23,6 +23,10 @@
 namespace conjure::editor {
 
     namespace {
+        [[nodiscard]] bool prefab_navigation(std::string_view name) {
+            return name == "prefab.open" || name == "prefab.save" || name == "prefab.close";
+        }
+
         // How much of an unknown command's name an error message echoes; real names are far shorter.
         constexpr usize MAX_ECHOED_NAME_BYTES = 128;
 
@@ -175,6 +179,17 @@ namespace conjure::editor {
     }
 
     std::optional<protocol_response> command_dispatcher::dispatch(const protocol_request &request) {
+        // Route once, before taking a history or event scope. The document owns the whole batch.
+        // Navigation itself must run outside that scope, since it can replace the foreground.
+        if (request.document != 0 && !mContext->editing_prefab() && !prefab_navigation(request.command)) {
+            auto *front = mContext->viewed_prefab();
+            if (front && front->token == request.document) {
+                const prefab_target target(*mContext, front->address(), true);
+                if (target) {
+                    return front->commands.dispatch(request);
+                }
+            }
+        }
         const editor_context::editing_work work(*mContext);
         const undo_move_scope moving(mContext->undo_payloads());
         std::optional<protocol_response> response = dispatch_internal(request);
@@ -1095,10 +1110,28 @@ namespace conjure::editor {
         }
 
         const auto *target = mContext->editing_prefab();
+        const auto *front = mContext->viewed_prefab();
+        const bool navigation = prefab_navigation(request.command);
+        // An expired token must never fall through to an identically named entity in the scene.
+        if ((request.document != 0 && (!front || front->token != request.document)) ||
+          (navigation && (target || (request.document == 0 && (front || request.command != "prefab.open"))))) {
+            return make_error_response(
+              id, protocol_error_code::STALE_STATE, "Check the current document with editor.state."
+            );
+        }
+        if (request.document != 0 && !navigation && !target) {
+            return make_error_response(id, protocol_error_code::BUSY, "This prefab is read-only.");
+        }
+        if (target && target->agent && mSuppressRecording == 0 &&
+          (request.command == "editor.begin_transaction" || request.command == "editor.end_transaction" ||
+          request.command == "entity.restore" || request.command == "scene.restore_text" ||
+          request.command == "script.open")) {
+            return make_error_response(id, protocol_error_code::BUSY, "Use a prefab edit or an atomic editor.batch.");
+        }
         const bool documentFile = target && ((mSuppressRecording > 0 && files.edit) ||
           (mBatch && !mBatch->documentFileStep.empty() && mBatch->documentFileStep == request.command));
         if (&mContext->dispatcher() != this ||
-            (target && (target != mContext->viewed_prefab() || request.clientId != 0 ||
+            (target && (target != front || (request.clientId != 0 && !target->agent && mSuppressRecording == 0) ||
               !(support::draft_command(request.command) || documentFile)))) {
             return make_error_response(id, protocol_error_code::BUSY, "This action cannot edit the open prefab.");
         }
