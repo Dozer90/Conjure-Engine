@@ -17,6 +17,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 
 #include <filesystem>
 #include <memory>
@@ -80,9 +81,9 @@
 // an error among its diagnostics opens the Script errors dialog with them; any other refusal is a message, except a
 // compile the engine cancelled as it went away (a project switch, the editor closing), which shows nothing.
 //
-// Entity > Attach script... and Entity > Create prefab... (code sweep W5-EDITOR-MENUS-C) act on the primary selection
-// alone. Attach script (a build with the scripting module) lists the scripts among script.list's classes and the
-// loaded ones, and sends script.attach; Create prefab sends prefab.create, whose answer arrives through a second
+// Entity > Attach script... lists the scripts among script.list's classes and the loaded ones and attaches to each
+// selected object missing the class. Create prefab acts on the primary selection alone (code sweep W5-EDITOR-MENUS-C).
+// It sends prefab.create, whose answer arrives through a second
 // tracked request once the new prefab loaded: a refusal stays in the dialog while it is up, and is a message once it
 // was cancelled (unless the engine cancelled the request as it went away).
 
@@ -305,6 +306,15 @@ namespace conjure::editor::ui {
                 std::string folder = "";
             };
             script_location mLocate = {};
+            struct attach_target {
+                core::uuid guid = {};
+                u64 entity = 0;
+                std::string name = {};
+            };
+            std::vector<attach_target> mAttachTargets = {};
+            core::json::document mAttachListing = {};
+            u64 mAttachScene = 0;
+            bool mAttachEditing = true;
             std::vector<std::string> mScriptClasses = {};   // Attach script's list, read from script.list as it opens
             std::string mDialogEntity = "";             // Attach script's and Create prefab's entity: its guid
             std::string mDialogEntityName = "";         // and its name as the dialog opened ("" for an unnamed one)

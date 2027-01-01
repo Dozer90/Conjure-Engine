@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
 #include "editor/core/commands/script_files.h"
+#include "editor/core/component_access.h"
 #include "editor/core/script_build.h"
 #include "editor/core/script_source.h"
 #include "editor/core/script_move.h"
@@ -28,6 +29,7 @@
 #include "conjure/engine/project_scripts.h"
 #include "conjure/scene/scene.h"
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_runtime.h"
 #endif
 
@@ -52,7 +54,7 @@
 // the engine going away is neither. What the answer opens waits while another dialog is up.
 //
 // The Entity menu's Attach script... and Create prefab... (code sweep W5-EDITOR-MENUS-C) and their dialogs, which act
-// on the entity that was the primary selection as the dialog opened: Attach script sends script.attach with a class
+// on the selection when the dialog opened: Attach script sends script.attach for each missing class
 // chosen from script.list's, Create prefab sends prefab.create through a second tracker, whose answer comes once the
 // new prefab loaded. While the dialog is up a refusal stays in it and a success closes it; once it was cancelled a
 // refusal is a message (held like a compile's), unless the engine cancelled the request as it went away.
@@ -293,7 +295,6 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::draw_entity_script_items(editor_context &context) {
-        // Both act on the primary selection alone, as Create child and Duplicate do.
         const bool hasPrimary = context.has_scene() && !context.selection().primary().is_null();
         if constexpr (SCRIPTING_BUILT) {
             // script.attach is a scene edit allowed while playing (the play-edit log keeps it); it needs a runtime.
@@ -327,10 +328,22 @@ namespace conjure::editor::ui {
             mDialogField = prefab_file_name(mDialogEntityName);
             return;
         }
-        // Read once when the dialog opens, not every frame it is up (as Open scene reads project.list_scenes).
+        mAttachScene = context.scene_generation();
+        mAttachEditing = context.play().is_editing();
+        mAttachTargets.clear();
+        for (const auto guid : context.selection().guids()) {
+            const auto target = context.scene().resolve_guid(guid);
+            if (!target.has_value()) {
+                mDialogProblem = ENTITY_GONE;
+                mScriptClasses.clear();
+                return;
+            }
+            mAttachTargets.push_back({guid, target->to_u64(), std::string(context.scene().name_of(*target).view())});
+        }
+        // Read on open and confirm, never while the person is choosing.
         mScriptClasses.clear();
         mScriptChoice = 0;
-        const core::result<core::json::document> listed = support::run_command(
+        auto listed = support::run_command(
           context,
           "script.list",
           core::json::document::object()
@@ -339,7 +352,8 @@ namespace conjure::editor::ui {
             mDialogProblem = listed.get_error().message();
             return;
         }
-        mScriptClasses = listed_classes(listed.value().root());
+        mAttachListing = std::move(listed).value();
+        mScriptClasses = listed_classes(mAttachListing.root());
     }
 
     /*-----------------------------------------------------------------------*/
@@ -961,47 +975,152 @@ namespace conjure::editor::ui {
         return question.draw(dialog);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    namespace {
+        // A compiled version can still be in memory after its source disappeared or changed its class name.
+        [[nodiscard]] std::vector<std::string_view> declarations(
+          const core::json::value &listing, std::string_view name
+        ) {
+            std::vector<std::string_view> paths = {};
+            for (const auto file : listing["scripts"]) {
+                for (const auto type : file["classes"]) {
+                    if (type["script"].as_bool() && type["className"].as_string() == name) {
+                        paths.push_back(file["path"].as_string());
+                    }
+                }
+            }
+            std::sort(paths.begin(), paths.end());
+            return paths;
+        }
+    }
+#endif
+
     bool editor_workspace::draw_attach_script_dialog(editor_context &context, kit::modal_dialog &dialog) {
-        // An entity without a name goes by its guid's first group, as the Hierarchy shows it.
-        const std::string shownName = mDialogEntityName.empty() ? display::short_guid(mDialogEntity) :
-          mDialogEntityName;
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        const auto *runtime = context.scripting();
+        const auto current = [&]() {
+            return runtime != nullptr && context.can_run_scripts() && context.has_scene() &&
+              context.scene_generation() == mAttachScene && context.play().is_editing() == mAttachEditing;
+        };
         prompt question("Attach Script");
         const bool hasClasses = !mScriptClasses.empty();
+        std::string unavailable = {};
         if (hasClasses) {
             mScriptChoice = std::min(mScriptChoice, mScriptClasses.size() - 1);
             std::vector<prompt_option> scripts = {};
+            const bool valid = current();
             for (const std::string_view label : display::prompt_choices(mScriptClasses, '.')) {
-                scripts.push_back({.text = std::string(label)});
+                const auto &name = mScriptClasses[scripts.size()];
+                const u64 hash = scripting::script_name_hash(name);
+                const bool held = valid && !mAttachTargets.empty() &&
+                  std::ranges::all_of(mAttachTargets, [&](const auto &target) {
+                      return runtime->has_script(ecs::entity::from_u64(target.entity), hash);
+                  });
+                std::string detail = {};
+                if (held) {
+                    detail = access::duplicate_script_message(
+                      context.scene(), ecs::entity::from_u64(mAttachTargets.front().entity), name
+                    );
+                }
+                scripts.push_back({.text = std::string(label), .enabled = !held, .detail = std::move(detail)});
             }
-            question.add_label_line("Entity", shownName);
+            if (dialog.appearing() && !scripts[mScriptChoice].enabled) {
+                const auto first = std::ranges::find(scripts, true, &prompt_option::enabled);
+                if (first != scripts.end()) {
+                    mScriptChoice = static_cast<usize>(first - scripts.begin());
+                }
+            }
+            unavailable = scripts[mScriptChoice].detail;
+            if (mAttachTargets.size() > 1) {
+                question.add_label_line("Objects", std::to_string(mAttachTargets.size()));
+            } else {
+                question.add_label_line("Entity", mDialogEntityName.empty() ? display::short_guid(mDialogEntity) :
+                  mDialogEntityName);
+            }
             question.add_dropdown(
-              "Script", std::move(scripts), mScriptChoice, [&](usize chosen) { mScriptChoice = chosen; }
+              "Script", std::move(scripts), mScriptChoice, [&](usize chosen) {
+                  mScriptChoice = chosen;
+                  mDialogProblem.clear();
+              }
             );
         } else if (mDialogProblem.empty()) {
-            // Without a class Attach is disabled, so the only problem is script.list's refusal, which says why the
-            // list is empty; this line would not be true then.
             question.add_text_line(
               "No script found. A script is a class that derives from ScriptBehaviour: Assets > Create > Script "
               "makes one. If its base class comes from a library, compile the scripts first."
             );
         }
-        question.add_problem(mDialogProblem);
+        question.add_problem(unavailable.empty() ? mDialogProblem : unavailable);
         question.add_button("Attach", button_look::PRIMARY, [&] {
-            if (!entity_exists(context, mDialogEntity)) {
-                mDialogProblem = ENTITY_GONE;
+            if (!current() || mAttachTargets.empty()) {
+                mDialogProblem = "The scene or Play mode changed. Select the objects again.";
                 return false;
             }
-            // A class that is not compiled yet may be attached: the component keeps its name's hash until a build
-            // loads it. Undo comes from the command's inverse (component.remove, or component.set of the previous
-            // set).
-            core::json::document args = core::json::object({
-              {"entity", mDialogEntity},
-              {"className", mScriptClasses[mScriptChoice]},
-            });
-            return support::succeeded(support::run_status(context, "script.attach", std::move(args)), mDialogProblem);
-        }, hasClasses);
+            const auto &name = mScriptClasses[mScriptChoice];
+            const auto listed = support::run_command(context, "script.list", core::json::document::object());
+            if (!listed.has_value()) {
+                mDialogProblem = listed.get_error().message();
+                return false;
+            }
+            const auto now = listed->root();
+            const auto prior = mAttachListing.root();
+            if (now["project"] != prior["project"] || !std::ranges::binary_search(listed_classes(now), name) ||
+              declarations(now, name) != declarations(prior, name)) {
+                mDialogProblem = "The script changed. Choose it again.";
+                return false;
+            }
+            const u64 hash = scripting::script_name_hash(name);
+            std::vector<command_request> steps = {};
+            for (const auto &target : mAttachTargets) {
+                const auto entity = context.scene().resolve_guid(target.guid);
+                if (!entity.has_value() || entity->to_u64() != target.entity) {
+                    mDialogProblem = ENTITY_GONE;
+                    return false;
+                }
+                if (context.scene().name_of(*entity).view() != target.name) {
+                    mDialogProblem = "An object was renamed. Select the objects again.";
+                    return false;
+                }
+                if (!runtime->has_script(*entity, hash)) {
+                    steps.push_back({"script.attach", core::json::object({
+                      {"entity", target.guid.to_string()}, {"className", name},
+                    })});
+                }
+            }
+            if (steps.empty()) {
+                mDialogProblem = access::duplicate_script_message(
+                  context.scene(), ecs::entity::from_u64(mAttachTargets.front().entity), name
+                );
+                return false;
+            }
+            if (mAttachTargets.size() == 1) {
+                return support::succeeded(
+                  support::run_status(context, "script.attach", std::move(steps.front().args)), mDialogProblem
+                );
+            }
+            if (!entity_menu::edit_selection(context, std::format("Attach {}", name), steps)) {
+                mDialogProblem = "The script could not be attached. See the Console for details.";
+                return false;
+            }
+            if (steps.size() != mAttachTargets.size()) {
+                CONJURE_LOG_INFO(
+                  LOG_EDITOR, "Attached {} to {}. {} already had it.",
+                  name, steps.size(), mAttachTargets.size() - steps.size()
+                );
+            }
+            return true;
+        }, hasClasses && unavailable.empty());
         question.add_button("Cancel");
-        return question.draw(dialog);
+        const bool closed = question.draw(dialog);
+        if (closed) {
+            mAttachListing = {};
+            mAttachTargets.clear();
+        }
+        return closed;
+#else
+        CONJURE_UNUSED(context);
+        CONJURE_UNUSED(dialog);
+        return false;
+#endif
     }
 
     bool editor_workspace::draw_create_prefab_dialog(editor_context &context, kit::modal_dialog &dialog) {

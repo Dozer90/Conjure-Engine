@@ -676,8 +676,20 @@ The Inspector now shows a **Mover** section on the entity. Save the scene with C
 To take the script off again, right-click the section's header and choose **Remove**.
 
 - Attach scripts while you edit. A script attached while the game plays is gone again when you stop.
-- An entity can hold up to eight scripts, each in its own section.
+- An entity can hold up to eight different scripts. Each class can appear once, even if its script is switched off
+  or missing. A class and one that inherits from it count as two different scripts.
+- Select several objects and choose **Entity > Attach Script...** to add the script to those that need it.
+  The Console tells you how many already had it. One **Undo** takes back the additions. If every selected
+  object has the script, its entry is grey and the dialog explains why.
+- In a game, use `GetScript<Mover>()` to change an existing Mover. Calling `AddScript<Mover>()` twice on one
+  object throws `InvalidOperationException`, even if the first addition is still waiting for a query to close.
+  If a prefab created in a query supplies the same script, its own copy wins when the query closes and
+  the Console reports the extra request.
 - You can attach a script that is not compiled yet, but it runs only once a build holds it.
+
+If an older scene or prefab has the same script twice on one object, Conjure keeps the first and warns you.
+Opening the file leaves it unchanged on disk. If you add a script to a prefab and a copy already has that
+script, the copy keeps its own values as changes to the prefab.
 
 ### Press Play
 
@@ -773,8 +785,8 @@ stop, it goes back to its value from before Play, unless you pin it.
 - To keep one field, point at its row and click the pin at its left, or hold Alt and click the row.
 - To keep every field and the script's on/off switch, click the pin on its section header.
 
-The **Persist** panel lists what you pinned. A pin follows the copy of the script you edited, even
-if removing another copy moves it up the list. At Stop, Conjure applies the values it can keep in one
+The **Persist** panel lists what you pinned. A pin follows the script you edited, even
+if removing a different script moves it up the list. At Stop, Conjure applies the values it can keep in one
 Undo step, **Persist from play**, and lists any it skipped. Save the scene to keep the changes in
 its file. See [Keeping values with Persist](editor-tour.md#keeping-values-with-persist) for an example.
 
@@ -858,7 +870,8 @@ Two buttons stand directly beneath the title:
     - For a file in the `scripts` folder of [an older project](#moving-an-older-project), the editor asks to move those
       scripts instead.
     - If the class has a new name, every entity in the open scene that lost the old one gets the new one. Their values
-      stay, and those that fit the new fields are used.
+      stay, and those that fit the new fields are used. If an object already has both classes, the editor
+      names that object and leaves the scene and files alone.
 - **Remove** takes this one script off this entity, with its values.
 
 After you delete a script, others that use its class no longer compile. Both buttons still work then.

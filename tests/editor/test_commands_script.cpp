@@ -2053,6 +2053,119 @@ TEST_SUITE("editor/commands_script") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("script.attach - a missing or switched-off script retains its class and values") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Cart");
+        const auto args = core::json::object({
+          {"entity", guid}, {"className", "Game.Mover"}, {"fields", core::json::object({{"Speed", 9}})},
+        });
+        (void) editor.ok("script.attach", args);
+        SUBCASE("missing") {}
+        SUBCASE("off") {
+            (void) editor.ok("component.set_enabled", core::json::object({
+              {"entity", guid}, {"type", "script"}, {"script", 0}, {"enabled", false},
+            }));
+        }
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto steps = editor.context().undo().size();
+        const auto revision = editor.context().revision();
+        const auto answer = editor.send("script.attach", core::json::object({
+          {"entity", guid}, {"className", "Game.Mover"}, {"fields", core::json::object({{"Speed", 3}})},
+        }));
+        CHECK_FALSE(answer.ok);
+        CHECK(answer.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(answer.errorMessage.find("'Cart' already has the script 'Mover'.") != std::string::npos);
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(editor.context().revision() == revision);
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Other.Mover"}}));
+    }
+
+    TEST_CASE("component edits - an authored script list cannot repeat a class by hash or name") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Cart");
+        const auto list = core::json::array({
+          core::json::object({{"class", "Game.Mover"}, {"enabled", false}}),
+          core::json::object({{"hash", scripting::script_name_hash("Game.Mover")}}),
+        });
+        std::string command = "component.add";
+        auto args = core::json::object({
+          {"entity", guid}, {"type", "script"}, {"value", core::json::object({{"scripts", list}})},
+        });
+        SUBCASE("create a component") {}
+        SUBCASE("replace an existing list") {
+            (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Timer"}}));
+            auto write = core::json::object({{"entity", guid}, {"path", "script.scripts"}, {"value", list}});
+            SUBCASE("directly") {
+                command = "component.set";
+                args = std::move(write);
+            }
+            SUBCASE("in a batch") {
+                command = "component.set_many";
+                args = core::json::object({{"sets", core::json::array({write})}});
+            }
+        }
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto steps = editor.context().undo().size();
+        const auto answer = editor.send(command, args);
+        CHECK_FALSE(answer.ok);
+        CHECK(answer.errorMessage.find("'Cart' already has the script 'Mover'.") != std::string::npos);
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        CHECK(editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("script.relink - a collision on the last object refuses the whole edit before Locate imports") {
+        editor_test::headless_editor editor = {};
+        const auto first = editor.create_entity("One");
+        const auto last = editor.create_entity("Cart");
+        for (const auto &guid : {first, last}) {
+            (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Old"}}));
+        }
+        (void) editor.ok("script.attach", core::json::object({{"entity", last}, {"className", "Game.New"}}));
+        const auto outside = editor.project_directory() / "outside" / "New.cs";
+        const auto target = scripts_folder(editor) / "New.cs";
+        write_file(outside, "namespace Game; class New : Conjure.ScriptBehaviour {}");
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto steps = editor.context().undo().size();
+        const auto revision = editor.context().revision();
+        constexpr std::string_view REASON = "'Cart' already has the script 'New'.";
+        SUBCASE("Relink") {
+            const auto answer = editor.send("script.relink", core::json::object({
+              {"from", "Game.Old"}, {"to", "Game.New"},
+            }));
+            CHECK_FALSE(answer.ok);
+            CHECK(answer.errorMessage.find(REASON) != std::string::npos);
+        }
+        SUBCASE("Locate") {
+            const auto result = support::locate_script(
+              editor.context(), scripting::script_name_hash("Game.Old"), "Game.Old", "Game.New", outside, target
+            );
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.get_error().message().find(REASON) != std::string::npos);
+            CHECK_FALSE(std::filesystem::exists(target));
+            CHECK_FALSE(std::filesystem::exists(scripts_folder(editor) / "New.cs.meta"));
+        }
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(editor.context().revision() == revision);
+    }
+
+    TEST_CASE("script.relink - five separate matches still change together") {
+        editor_test::headless_editor editor = {};
+        for (usize index = 0; index < 5; ++index) {
+            const auto guid = editor.create_entity(std::format("Cart {}", index));
+            (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Old"}}));
+        }
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto steps = editor.context().undo().size();
+        const auto answer = editor.ok("script.relink", core::json::object({{"from", "Game.Old"}, {"to", "Game.New"}}));
+        CHECK(answer.root()["changed"].as_u64() == 5);
+        CHECK(answer.root()["entities"].as_u64() == 5);
+        CHECK(editor.context().undo().size() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::capture_snapshot(editor) == before);
+    }
+
     TEST_CASE("script.relink - every matching entry on four objects keeps its values and takes one Undo") {
         editor_test::headless_editor editor = {};
         std::vector<std::string> objects = {};

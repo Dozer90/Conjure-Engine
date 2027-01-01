@@ -52,6 +52,11 @@ namespace conjure::editor::access {
       const scene::scene &scene, ecs::entity entity, std::string_view reference = {}
     );
 
+    /// <summary>The same refusal for commands and editor controls that would attach a second script.</summary>
+    [[nodiscard]] std::string duplicate_script_message(
+      const scene::scene &scene, ecs::entity entity, std::string_view fullName
+    );
+
     // Missing and World both show an empty partner. These rows share a single pin.
     [[nodiscard]] constexpr std::string_view pin_pointer(
       std::string_view component, std::string_view pointer

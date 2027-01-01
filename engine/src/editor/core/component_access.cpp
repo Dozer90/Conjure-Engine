@@ -19,6 +19,10 @@
     #include "conjure/physics/components.h"
 #endif
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/script_component.h"
+#endif
+
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -344,6 +348,20 @@ namespace conjure::editor::access {
         return reference.empty() ? "the unnamed object" : std::format("'{}'", reference);
     }
 
+    std::string duplicate_script_message(
+      const scene::scene &scene, ecs::entity entity, std::string_view fullName
+    ) {
+        const auto name = scene.name_of(entity).view();
+        const auto dot = fullName.rfind('.');
+        const auto title = dot == std::string_view::npos ? fullName : fullName.substr(dot + 1);
+        if (!name.empty()) {
+            return std::format("'{}' already has the script '{}'.", name, title);
+        }
+        const auto guid = scene.guid_of(entity);
+        const auto object = guid.has_value() ? guid->to_string().substr(0, 8) : std::string("Unnamed");
+        return std::format("'{}' already has the script '{}'.", object, title);
+    }
+
     std::string component_name(const ecs::component_registry &registry, ecs::component_id id) {
         if (!registry.is_registered(id)) {
             return "";
@@ -623,6 +641,32 @@ namespace conjure::editor::access {
     }
 
     namespace {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        // An authored edit must fail before the add or write. The file reader deliberately repairs old data.
+        [[nodiscard]] core::result<void> check_script_list(
+          const scene::scene &scene, ecs::entity entity, ecs::component_id id, const core::json::value &value
+        ) {
+            if (scene.world().registry().info(id).name != core::string_id(scripting::SCRIPT_COMPONENT_NAME)) {
+                return core::result<void>::success();
+            }
+            const auto list = value["scripts"];
+            for (usize index = 0; index < list.size() && index <= scripting::MAX_SCRIPTS_PER_ENTITY; ++index) {
+                const u64 key = scripting::stored_script_hash(list[index]);
+                for (usize earlier = 0; key != 0 && earlier < index; ++earlier) {
+                    if (key == scripting::stored_script_hash(list[earlier])) {
+                        const auto name = list[index]["class"].as_string(list[earlier]["class"].as_string());
+                        return core::make_error(
+                          protocol_error_code::INVALID_ARGS,
+                          duplicate_script_message(scene, entity, name.empty() ? std::format("{:#018x}", key) :
+                            std::string(name))
+                        );
+                    }
+                }
+            }
+            return core::result<void>::success();
+        }
+#endif
+
         /// <summary>
         /// The errors of a component value that come before its fields are read: the entity and the component exist and
         /// the value is an object.
@@ -651,6 +695,9 @@ namespace conjure::editor::access {
             if (!external.is_object()) {
                 return core::make_error(protocol_error_code::INVALID_ARGS, "a component value is a JSON object");
             }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            CONJURE_TRY(check_script_list(scene, entity, id, external));
+#endif
             return core::result<void>::success();
         }
 
@@ -852,6 +899,9 @@ namespace conjure::editor::access {
             );
         }
         CONJURE_TRY(refuse_scene_managed(scene, id, component_change::ADD));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        CONJURE_TRY(check_script_list(scene, entity, id, initial));
+#endif
         const ecs::component_info &info = world.registry().info(id);
         if (id == scene.ids().disabled) {
             return set_disabled(scene, entity, true);

@@ -569,7 +569,7 @@ namespace conjure::editor::ui {
             rows.reserve(item.options.size());
             for (const auto &option : item.options) {
                 rows.push_back({
-                  .text = option.text, .icon = option.icon.name, .enabled = option.enabled,
+                  .text = option.text, .detail = option.detail, .icon = option.icon.name, .enabled = option.enabled,
                   .emphasis = option.destructive ? kit::tone::ERR : kit::tone::NONE
                 });
             }

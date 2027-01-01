@@ -12956,6 +12956,112 @@ TEST_SUITE("editor/ui/editor_workspace") {
     }
 #endif
 
+    TEST_CASE("editor_workspace - Attach disables a script held by every target and gives the reason [scripting]") {
+        constexpr const char *DIALOG = "attach_script";
+        editor_test::headless_editor editor = {};
+        const auto target = editor.create_entity("Cart");
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        (void) editor.ok("script.attach", core::json::object({{"entity", target}, {"className", "Game.Mover"}}));
+        select_only(editor, target);
+        SUBCASE("one object") {}
+        SUBCASE("all selected objects") {
+            const auto other = editor.create_entity("Cart");
+            (void) editor.ok("script.attach", core::json::object({{"entity", other}, {"className", "Game.Mover"}}));
+            (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({target, other})}}));
+        }
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto steps = editor.context().undo().size();
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, DIALOG));
+        CHECK_FALSE(dialog_button_enabled(DIALOG, "confirm"));
+        CHECK(find_text(kit::widget_kind::LABEL, "'Cart' already has the script 'Mover'.") != nullptr);
+        ImGui::ActivateItemByID(prompt_item(DIALOG, "dropdown"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const auto choices = list_rows();
+        REQUIRE(choices.size() == 1);
+        CHECK(choices.front()->has(kit::item_state_flags::DISABLED));
+        ImGui::ActivateItemByID(choices.front()->id);
+        draw_frame(editor, workspace, scope);
+        CHECK(popup_open(editor, workspace, scope, DIALOG));
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        CHECK(editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("editor_workspace - Attach adds only missing scripts together or none on failure [scripting]") {
+        constexpr const char *DIALOG = "attach_script";
+        editor_test::headless_editor editor = {};
+        const auto first = editor.create_entity("First");
+        const auto second = editor.create_entity("Second");
+        const auto last = editor.create_entity("Last");
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", first}, {"className", "Game.Mover"}, {"fields", core::json::object({{"Speed", 3}})},
+        }));
+        (void) editor.ok("selection.set", core::json::object({
+          {"entities", core::json::array({first, second, last})},
+        }));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        click_menu(editor, workspace, scope, "Entity", "Attach script...");
+        REQUIRE(popup_open(editor, workspace, scope, DIALOG));
+        CHECK(dialog_button_enabled(DIALOG, "confirm"));
+        bool succeeds = false;
+        SUBCASE("both others take it") {
+            succeeds = true;
+        }
+        SUBCASE("a full last object rolls the earlier addition back") {
+            for (u32 slot = 0; slot < scripting::MAX_SCRIPTS_PER_ENTITY; ++slot) {
+                (void) editor.ok("script.attach", core::json::object({
+                  {"entity", last}, {"className", std::format("Game.Other{}", slot)},
+                }));
+            }
+        }
+        SUBCASE("a target goes away") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", last}}));
+        }
+        SUBCASE("the source goes away") {
+            REQUIRE(std::filesystem::remove(editor.project_directory() / "assets" / "scripts" / "Mover.cs"));
+        }
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto steps = editor.context().undo().size();
+        {
+            const editor_test::info_log_scope infoLines = {};
+            click_dialog_button(editor, workspace, scope, DIALOG, "confirm");
+        }
+        CHECK(popup_open(editor, workspace, scope, DIALOG) == !succeeds);
+        if (!succeeds) {
+            CHECK_FALSE(workspace.dialog_problem().empty());
+            CHECK(editor_test::capture_snapshot(editor) == before);
+            CHECK(editor.context().undo().size() == steps);
+            return;
+        }
+        CHECK(editor.log().contains("1 already had it."));
+        CHECK(editor.context().undo().size() == steps + 1);
+        for (const auto &guid : {first, second, last}) {
+            const auto value = editor.ok("component.get", core::json::object({{"entity", guid}, {"path", "script"}}));
+            const auto scripts = value.root()["value"]["scripts"];
+            REQUIRE(scripts.size() == 1);
+            CHECK(scripts[0]["class"].as_string() == "Game.Mover");
+            if (guid == first) {
+                CHECK(scripts[0]["fields"]["Speed"].as_i64() == 3);
+            }
+        }
+        const auto after = editor_test::capture_snapshot(editor);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::capture_snapshot(editor) == before);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::capture_snapshot(editor) == after);
+    }
+
     TEST_CASE("editor_workspace - Entity > Attach script... lists the project's scripts and attaches the one chosen, "
       "which Undo removes [scripting]") {
         constexpr const char *ATTACH_DIALOG = "attach_script";

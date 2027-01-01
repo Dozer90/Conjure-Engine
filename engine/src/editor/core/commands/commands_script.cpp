@@ -1562,6 +1562,9 @@ namespace conjure::editor::support {
                     if (fromHash == toHash) {
                         continue;
                     }
+                    if (runtime->has_script(entity, toHash)) {
+                        return invalid_args(access::duplicate_script_message(scene, entity, to));
+                    }
                     if (guid.empty()) {
                         CONJURE_TRY_ASSIGN(guid, guid_string(scene, entity));
                         ++plan.entities;
@@ -1702,6 +1705,9 @@ namespace conjure::editor::support {
             const ecs::component_id scriptId = runtime->script_component_id();
             if (!scriptId.is_valid()) {
                 return not_available("the script component is not registered");
+            }
+            if (runtime->has_script(entity, scripting::script_name_hash(className))) {
+                return invalid_args(access::duplicate_script_message(scene, entity, className));
             }
             const bool hadComponent = scene.world().has_raw(entity, scriptId);
             core::json::document previous = core::json::document::object();
@@ -1997,7 +2003,8 @@ namespace conjure::editor::support {
             "script.relink",
             "Relink Script",
             "Replaces every entry of script class from with to in the open scene, keeping its values. Editing only. "
-            "changed counts entries and entities counts objects. Identical names change nothing.",
+            "changed counts entries and entities counts objects. Identical names change nothing. If an object "
+            "already has both classes the whole change is refused.",
             R"({"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},)"
             R"("required":["from","to"]})",
             R"({"type":"object","properties":{"changed":{"type":"integer"},"entities":{"type":"integer"},)"
@@ -2011,7 +2018,8 @@ namespace conjure::editor::support {
           make_command(
             "script.attach",
             "Attach Script",
-            "Attaches a script class to an entity with optional initial fields (sugar over the script component). "
+            "Attaches a script class with optional initial fields. Each object can have the class only once, "
+            "including when its script is off or missing. "
             "entityRefs name the entity fields by guid: each pointer of fields ('/<field>' or '/<field>/<index>') "
             "becomes the packed id of the entity carrying the guid when the command runs (null: the null entity), and "
             "the field is saved and loaded as an entity reference even without the class's metadata; every element "

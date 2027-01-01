@@ -148,6 +148,7 @@ namespace conjure::editor::ui {
         prompt_icon icon = {};
         bool enabled = true;
         bool destructive = false;               // red once it is chosen
+        std::string detail = {};                // e.g. why a choice is unavailable
     };
 
     /// <summary>
