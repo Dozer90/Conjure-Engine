@@ -9,6 +9,7 @@
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/new_project_form.h"
 #include "editor/ui/own_layouts.h"
+#include "editor/ui/panels/priority_list.h"
 #include "editor/ui/prefab_screen.h"
 #include "editor/ui/safe_mode_bar.h"
 #include "editor/ui/ui_common.h"
@@ -104,6 +105,9 @@ namespace conjure::editor::ui {
             {"persist", "Persist", true, &make_panel<persist_panel>},
             {"console", "Console", true, &make_panel<console_panel>},
             {"history", "History", false, &make_panel<history_panel>},
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            {"priority_list", "Priority List", false, &make_panel<priorities::priority_list>},
+#endif
             {"profiler", "Profiler", false, &make_panel<profiler_panel>},
             {"ai_session", "AI Session", false, &make_panel<ai_session_panel>},
             {"export", "Export", false, &make_panel<export_dialog>},
@@ -484,6 +488,26 @@ namespace conjure::editor::ui {
                 break;      // finish the level frame, then draw all of the new document together
             }
         }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (inspector && !inspector->mPriorityList.empty()) {
+            if (show_panel("priority_list")) {
+                auto *list = dynamic_cast<priorities::priority_list *>(find_panel("priority_list"));
+                if (list) {
+                    list->show(inspector->mPriorityList, context.selection().primary());
+                }
+            }
+            inspector->mPriorityList.clear();
+        }
+        if (auto *list = dynamic_cast<priorities::priority_list *>(find_panel("priority_list"))) {
+            const auto target = list->take_target();
+            if (target && context.has_scene() && target->entity == context.selection().primary() &&
+              show_panel("inspector")) {
+                if (auto *panel = dynamic_cast<inspector_panel *>(find_panel("inspector"))) {
+                    panel->reveal_pin(*target);
+                }
+            }
+        }
+#endif
         // Opening the Inspector or Assets can append a panel. Handle the requests after drawing all current panels.
         if (auto *tree = dynamic_cast<hierarchy_panel *>(find_panel("hierarchy")); tree && tree->mInspectScene) {
             tree->mInspectScene = false;

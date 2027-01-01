@@ -808,6 +808,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/game_preview_menu.h
     ui/panels/hierarchy_panel.cpp
     ui/panels/history_panel.cpp
+    ui/panels/priority_list.cpp
+    ui/panels/priority_list.h
     ui/panels/priority_order.cpp
     ui/panels/priority_order.h
     ui/panels/inspector_panel.cpp

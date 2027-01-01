@@ -85,7 +85,9 @@ namespace conjure::editor::ui {
         constexpr std::array<const char *, 2> CENTRE_PANELS = {"viewport", "game"};
         constexpr std::array<const char *, 1> LEFT_PANELS = {"hierarchy"};
         constexpr std::array<const char *, 2> RIGHT_PANELS = {"inspector", "asset_properties"};
-        constexpr std::array<const char *, 4> BOTTOM_LEFT_PANELS = {"assets", "persist", "profiler", "history"};
+        constexpr std::array<const char *, 5> BOTTOM_LEFT_PANELS = {
+          "assets", "persist", "profiler", "history", "priority_list",
+        };
         constexpr std::array<const char *, 2> BOTTOM_RIGHT_PANELS = {"console", "ai_session"};
 
         // Each region's first panel: the tab the default layout shows in front.

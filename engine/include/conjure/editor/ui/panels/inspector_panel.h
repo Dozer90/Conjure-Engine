@@ -143,6 +143,7 @@ namespace conjure::editor::ui {
             std::unique_ptr<inspector_selection> mSelection{};      // braces for GCC, as for mApply below
             u64 mSelectionScope = 0;
             kit::property_reveal mReveal = {};
+            std::string mPriorityList = {};  // workspace request, by component name
             std::string mAddComponentFilter = "";
             std::vector<std::string> mOpenComponentGroups = {};
             struct scene_edit {

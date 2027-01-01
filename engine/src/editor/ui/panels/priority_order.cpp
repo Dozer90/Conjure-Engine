@@ -18,9 +18,10 @@
 
 #include <algorithm>
 #include <array>
-#include <format>
 #include <cstdint>
+#include <format>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 
@@ -331,7 +332,7 @@ namespace conjure::editor::ui::priorities {
                     }
                 }
             }
-            const auto add = [&](entry &item, contribution part, bool ticked) {
+            const auto add = [&](entry &item, contribution part, bool ticked, bool discrete) {
                 if (view == nullptr) {
                     item.exclude("No game camera");
                 } else if (!view->postProcess) {
@@ -339,7 +340,7 @@ namespace conjure::editor::ui::priorities {
                 } else if (!ticked) {
                     item.exclude("Override not ticked");
                 } else if (!part.present) {
-                    item.exclude("Outside the volume");
+                    item.exclude(discrete ? "Outside or below half fade" : "Outside the volume");
                 }
                 item.winner = part.top && !item.excluded;
                 item.weight = part.fraction;
@@ -348,19 +349,23 @@ namespace conjure::editor::ui::priorities {
             visit<volume>(world, kind::VOLUME, [&](entry &item, const volume &data) {
                 item.priority = data.priority;
                 bool ticked = false;
+                bool discrete = true;
                 if (const auto region = renderer::make_post_process_region(data, math::mat4(1.0f))) {
-                    region->visit_settings(1.0f, [&](std::string_view field, auto, auto, f32) {
-                        ticked |= value.local.empty() || field == value.local;
+                    region->visit_settings(1.0f, [&](std::string_view field, auto, auto settingValue, f32) {
+                        if (value.local.empty() || field == value.local) {
+                            ticked = true;
+                            discrete &= !std::is_same_v<decltype(settingValue), f32>;
+                        }
                     });
                 }
-                add(item, local[item.entity.to_u64()], ticked);
+                add(item, local[item.entity.to_u64()], ticked, discrete);
             });
             visit<overrides>(world, kind::OVERRIDE, [&](entry &item, const overrides &data) {
                 item.priority = data.priority;
                 if (item.entity != eye && view != nullptr) {
                     item.exclude(world.has<camera>(item.entity) ? "Not the game camera" : "No camera");
                 }
-                add(item, lens, lens.present);
+                add(item, lens, lens.present, false);
             });
             std::ranges::sort(rows, strongest_first);
             const auto best = std::ranges::find(rows, true, &entry::winner);

@@ -7,6 +7,7 @@
 #include "editor/kit/number_math.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/copy_name_menu.h"
+#include "editor/ui/panels/priority_order.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/inspector_selection.h"
@@ -2644,6 +2645,18 @@ namespace conjure::editor::ui {
         if (!readOnly && values != nullptr && values->fits) {
             fits = std::cref(accepts);
         }
+        bool priority = false;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (values && values->priorityList && (field.pointer == "/priority" || field.pointer == "/order")) {
+            for (const auto type : {priorities::kind::CAMERA, priorities::kind::OVERRIDE, priorities::kind::VOLUME,
+              priorities::kind::SETTINGS, priorities::kind::SPRITE, priorities::kind::LINE, priorities::kind::TRAIL}) {
+                if (values->formScope == priorities::component(type)) {
+                    priority = true;
+                    break;
+                }
+            }
+        }
+#endif
         const field_menu menu = {
             .name = field_name(),
             .marks = fieldMarks,
@@ -2653,6 +2666,7 @@ namespace conjure::editor::ui {
             .forms = forms,
             .form = form,
             .hdr = hdr,
+            .priority = priority,
             .singleOnly = values != nullptr && values->selection != nullptr,
         };
         // Container menus have no enclosing value field to keep a pending Paste on its original selection.
@@ -2661,6 +2675,9 @@ namespace conjure::editor::ui {
             targets.emplace(valueScope);
         }
         field_menu_reply reply = draw_field_menu(clicks, menu);
+        if (reply.showPriority && values && values->priorityList) {
+            *values->priorityList = values->formScope;
+        }
         menu_answer answer = {};
         answer.pinChosen = reply.pin;
         if (!reply.form.empty()) {

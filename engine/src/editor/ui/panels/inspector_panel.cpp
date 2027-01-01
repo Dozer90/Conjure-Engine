@@ -13,6 +13,7 @@
 #include "editor/ui/panels/asset_parts.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/inspector_selection.h"
+#include "editor/ui/panels/priority_list.h"
 #include "editor/ui/panels/script_rows.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/volume_rows.h"
@@ -1500,6 +1501,31 @@ namespace conjure::editor::ui {
     }
 #endif
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    kit::pin_state priorities::field_pin(
+      editor_context &context,
+      const entry &item,
+      const cell &value,
+      const cell *tick,
+      bool toggle
+    ) {
+        const auto type = component(item.type);
+        const auto whole = component_pin_state(context, item.guid, entity_pin_state(context, item.guid), type);
+        const auto own = field_pin_state(context, item.guid, whole, type, value.pointer);
+        const auto flag = tick ? field_pin_state(context, item.guid, whole, type, tick->pointer) : own;
+        const auto state = own == flag ? own : pin_state::PARTIAL;
+        if (toggle) {
+            if (state == pin_state::PINNED || own == pin_state::OFF) {
+                toggle_pin(context, item.guid, own, type, value.path);
+            }
+            if (tick && (state == pin_state::PINNED || flag == pin_state::OFF)) {
+                toggle_pin(context, item.guid, flag, type, tick->path);
+            }
+        }
+        return state;
+    }
+#endif
+
     inspector_panel::inspector_panel(const property_drawer_registry &drawers) :
         editor_panel("Inspector"),
         mDrawers(&drawers),
@@ -2736,6 +2762,9 @@ namespace conjure::editor::ui {
               access::check_component(scene, entity, id.value(), next.root()).has_value();
         };
         values.formScope = typeName;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        values.priorityList = &mPriorityList;
+#endif
         values.rotationDefault = context.user_settings().rotationForm;
         values.colourDefault = context.user_settings().colourForm;
         values.form = [&context](std::string_view formKey) {

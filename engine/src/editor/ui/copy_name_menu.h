@@ -123,6 +123,7 @@ namespace conjure::editor::ui {
         std::string_view form = {};             // the id of the one it shows
         bool hdr = false;
         bool alpha = true;
+        bool priority = false;
         bool singleOnly = false;                // copying a value requires a single target
     };
 
@@ -130,6 +131,7 @@ namespace conjure::editor::ui {
     /// What was chosen: the caller writes the value and keeps the form.
     /// </summary>
     struct field_menu_reply {
+        bool showPriority = false;
         bool pin = false;                       // the pin's entry: act as on a press of the row's pin
         bool reset = false;
         std::optional<core::json::document> pasted = std::nullopt;     // the clipboard's value, which fits

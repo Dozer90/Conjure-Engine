@@ -208,6 +208,9 @@ namespace conjure::editor::ui {
         if (!popup.open()) {
             return reply;
         }
+        if (menu.priority) {
+            reply.showPriority = kit::menu_item("show_priority", {.label = "Show Priority List"});
+        }
         reply.reset = kit::menu_item(RESET_VALUE_ITEM, {.label = RESET_VALUE_ITEM, .enabled = menu.resets});
         if (!menu.forms.empty()) {
             reply.form = form_menu("Show As", menu.forms, menu.form, menu.hdr);
