@@ -328,6 +328,7 @@ If the editor finds no script class, it tells you. If a build failed, check **Sc
 After changing the selection or the script during a drag, start the drag again.
 
 <!-- screenshot: editor-tour/scripts-picker: Add Component with Scripts open and CoinSpawner grey because it is already attached, with the tooltip that says so; feature_test project, scenes/feature_test.scene.json, select CoinSpawner, editing, Midnight theme, 100 % scale -->
+![Add Component with the Scripts group open, and the script this object already has in grey](images/editor-tour/scripts-picker.jxl)
 
 **Sprite and Animated**
 
@@ -436,6 +437,7 @@ Click a list's name to expand both values. Apply and Revert act on the whole lis
 A link to an object outside the copy stays local. You can't apply that link to the prefab.
 
 <!-- screenshot: editor-tour/prefab-changes: Changes with Prefab and This Copy values, the row buttons, and the root position below them; feature_test project, scenes/feature_test.scene.json, instantiate crate.prefab.json, move it, switch off Casts Shadows, and open Changes on its root, editing, Midnight theme, 100 % scale -->
+![The Changes window, with the prefab's value beside this copy's value in every row](images/editor-tour/prefab-changes.jxl)
 
 **Change the Whole Copy**
 
@@ -962,6 +964,7 @@ Switching tabs lets the sound keep playing. Reimporting the file, closing its ta
 the game stops the preview. After **Stop**, wait for the game's sounds to finish before listening again.
 
 <!-- screenshot: editor-tour/sound-tab: ambient.ogg with the waveform, time, Loop, listening volume, and import settings visible; feature_test project, scenes/feature_test.scene.json, double-click assets/audio/ambient.ogg, editing, Midnight theme, 100 % scale -->
+![A sound in its own tab: waveform, playback controls, and import settings](images/editor-tour/sound-tab.jxl)
 
 #### Model Tabs
 
@@ -981,6 +984,7 @@ The tab shares its [import settings](#import-settings) with [Properties](#proper
 **View Material** opens the material in Properties and leaves the model in its tab.
 
 <!-- screenshot: editor-tour/model-tab: primitives.gltf with Fit, the wireframe over the model, measurements, and import settings visible; feature_test project, scenes/feature_test.scene.json, double-click assets/models/primitives.gltf and turn on Show wireframe, editing, Midnight theme, 100 % scale -->
+![A model in its own tab, with its wireframe and import settings](images/editor-tour/model-tab.jxl)
 
 #### Dropping files into the project
 
