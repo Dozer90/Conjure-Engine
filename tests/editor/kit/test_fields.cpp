@@ -1459,6 +1459,42 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(log.cancelled == 2);
     }
 
+    TEST_CASE("reference_field - Tab stops at it and leaves its name in place, Enter starts typing") {
+        kit_test::kit_test_frame frame;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        f32 number = 1.0f;
+        std::string guid = "12";
+        edit_log log = {};
+        u32 numberId = 0;
+        u32 targetId = 0;
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                numberId = field_id("number");
+                targetId = field_id("target");
+                (void) number_field(
+                  "number", number, {}, rect::at(math::vec2(20.0f, 100.0f), math::vec2(100.0f, 22.0f))
+                );
+                log.add(reference_field(
+                  "target", guid, {.display = "Board"}, rect::at(math::vec2(140.0f, 100.0f), math::vec2(100.0f, 22.0f))
+                ));
+            });
+        };
+        draw();
+        draw();
+        enter_on(numberId);
+        draw();
+        draw();
+        tap(ImGuiKey_Tab, draw);
+        draw();
+        CHECK(ImGui::GetCurrentContext()->NavId == targetId);
+        CHECK(active_id() != targetId);
+        CHECK(log.started == 0);
+        tap(ImGuiKey_Enter, draw);
+        draw();
+        CHECK(active_id() == targetId);
+        CHECK(log.started == 1);
+    }
+
     TEST_CASE("fields - Tab and Shift+Tab go to the next field and open it for typing, with its whole text selected") {
         // The maintainer's report: after a value in Scale's X, Tab only outlined Y, and typing needed a click.
         kit_test::kit_test_frame frame;

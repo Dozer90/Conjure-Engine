@@ -3035,6 +3035,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.create_entity("Lamp", first);
         const auto seat = editor.create_entity("Seat", second);
         (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, second})}}));
+        // The Hierarchy names a scene after its file, which a renamed file changes and the scene's own name does not.
+        editor.context().set_scene_path("assets://scenes/garage.scene.json");
+        REQUIRE(editor.context().scene().name() != "garage");
         const auto steps = editor.context().undo().size();
         const auto revision = editor.context().revision();
         property_drawer_registry drawers = {};
@@ -3069,6 +3072,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         for (const auto &item : record().items()) {
             if (item.kind == kit::widget_kind::LIST_ROW) {
                 ++choices;
+                CHECK(text_of(item).starts_with("garage / "));
                 if (text_of(item).ends_with(" / Car")) {
                     pick = item.id;
                 }
