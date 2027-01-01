@@ -4,7 +4,11 @@
 #include "conjure/core/error.h"
 
 #include <array>
+#include <chrono>
 #include <memory>
+#include <semaphore>
+#include <stop_token>
+#include <utility>
 
 #include <windows.h>
 #include <winhttp.h>
@@ -12,6 +16,47 @@
 namespace conjure::editor::examples {
     namespace {
         using http_handle = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
+
+        // A single operation at a time. Both its completion and a racing stop can signal the worker.
+        // WinHTTP can still use the read buffer after CloseHandle returns, but never the editor or receiver.
+        struct request_io {
+            std::shared_ptr<request_io> untilClosing = {};
+            std::counting_semaphore<2> ready{0};
+            std::array<char, 32768> block = {};
+            DWORD event = 0;
+            DWORD bytes = 0;
+        };
+
+        void CALLBACK notify(HINTERNET, DWORD_PTR context, DWORD event, void *, DWORD length) {
+            auto &io = *reinterpret_cast<request_io *>(context);
+            if (event == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) {
+                // This is the final callback. The worker may already have returned on cancellation.
+                [[maybe_unused]] auto last = std::move(io.untilClosing);
+            } else if (event == WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE ||
+                       event == WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE ||
+                       event == WINHTTP_CALLBACK_STATUS_READ_COMPLETE ||
+                       event == WINHTTP_CALLBACK_STATUS_REQUEST_ERROR) {
+                io.event = event;
+                io.bytes = length;
+                io.ready.release();
+            }
+        }
+
+        // Only arm the stop callback AFTER the async call has returned. It temporarily owns the sole right
+        // to close the request. Its destructor synchronises with a racing stop before the worker touches the
+        // handle again. A stop wakes the worker even if the final WinHTTP callbacks are delayed.
+        bool completed(http_handle &request, request_io &io, std::stop_token stop, DWORD expected) {
+            {
+                const std::stop_callback cancel(stop, [&]() {
+                    request.reset();
+                    io.ready.release();
+                });
+                if (!io.ready.try_acquire_for(std::chrono::seconds(20))) {
+                    return false;
+                }
+            }
+            return request && !stop.stop_requested() && io.event == expected;
+        }
 
         core::result<response> get(const std::string &url, receiver &out) {
             // The common loop has already checked the HTTPS scheme, exact host and ASCII address.
@@ -21,7 +66,8 @@ namespace conjure::editor::examples {
             const auto failure = core::make_error(core::error_code::IO_FAILURE, "The example transfer failed.");
             constexpr int STEP_MS = 5000;
             http_handle session(WinHttpOpen(
-              L"Conjure", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0
+              L"Conjure", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS,
+              WINHTTP_FLAG_ASYNC
             ), &WinHttpCloseHandle);
             DWORD attempts = 1;
             if (!session || !WinHttpSetTimeouts(session.get(), STEP_MS, STEP_MS, STEP_MS, STEP_MS) ||
@@ -39,11 +85,21 @@ namespace conjure::editor::examples {
               WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE
             ), &WinHttpCloseHandle);
             DWORD disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+            auto io = std::make_shared<request_io>();
+            auto context = reinterpret_cast<DWORD_PTR>(io.get());
+            constexpr DWORD EVENTS = WINHTTP_CALLBACK_FLAG_HANDLES | WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS;
             if (!request || !WinHttpSetOption(
                   request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled)
-                ) || out.stop.stop_requested() || !WinHttpSendRequest(
-                  request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0
-                ) || out.stop.stop_requested() || !WinHttpReceiveResponse(request.get(), nullptr)) {
+                ) || !WinHttpSetOption(request.get(), WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)) ||
+                WinHttpSetStatusCallback(request.get(), &notify, EVENTS, 0) == WINHTTP_INVALID_STATUS_CALLBACK) {
+                return failure;
+            }
+            io->untilClosing = io;
+            if (out.stop.stop_requested() || !WinHttpSendRequest(
+                  request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, context
+                ) || !completed(request, *io, out.stop, WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE) ||
+                !WinHttpReceiveResponse(request.get(), nullptr) ||
+                !completed(request, *io, out.stop, WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE)) {
                 return failure;
             }
             DWORD status = 0;
@@ -69,16 +125,16 @@ namespace conjure::editor::examples {
                 return reply;
             }
 
-            std::array<char, 32768> block = {};
             while (!out.stop.stop_requested()) {
-                DWORD count = 0;
-                if (!WinHttpReadData(request.get(), block.data(), static_cast<DWORD>(block.size()), &count)) {
+                if (!WinHttpReadData(
+                      request.get(), io->block.data(), static_cast<DWORD>(io->block.size()), nullptr
+                    ) || !completed(request, *io, out.stop, WINHTTP_CALLBACK_STATUS_READ_COMPLETE)) {
                     return failure;
                 }
-                if (count == 0) {
+                if (io->bytes == 0) {
                     return reply;
                 }
-                if (!out.append({block.data(), count})) {
+                if (!out.append({io->block.data(), io->bytes})) {
                     return failure;
                 }
             }
