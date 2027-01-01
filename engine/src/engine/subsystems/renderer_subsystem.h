@@ -132,6 +132,7 @@ namespace conjure::engine {
             std::vector<sky_source> mSkies = {};
             std::vector<sky_source> mWarnedSkies = {};
             ecs::entity mExtraSun = {};
+            ecs::entity mPreviewExtraSun = {};
             clock_transfer mSwitch = {};
             render_extract_stats mStats = {};
             particle_system mParticles = {};

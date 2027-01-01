@@ -239,6 +239,9 @@ namespace conjure::editor {
                     return core::error(result.get_error());
                 }
                 if (editsScene) {
+                    if (!invocation.context.undo().frozen()) {
+                        invocation.context.undo().forget_save_point();
+                    }
                     invocation.context.set_scene_dirty(true);
                 }
                 command_outcome outcome = {};

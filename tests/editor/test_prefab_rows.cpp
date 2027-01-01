@@ -3,6 +3,8 @@
 #include "editor_test_support.h"
 
 #include "editor/core/commands/asset_usage.h"
+#include "editor/core/prefab_changes.h"
+#include "editor/core/property_display.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
 
@@ -26,6 +28,7 @@
     #include "conjure/scripting/script_runtime.h"
 #endif
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -113,10 +116,655 @@ namespace prefab_rows {
         return paths;
     }
 
+    [[nodiscard]] scene::copy_comparison example(
+      std::string_view type, const core::json::document &before, const core::json::document &after
+    ) {
+        scene::copy_comparison data = {};
+        data.root.ids = {id(1)};
+        data.count = 1;
+        auto &part = data.parts.emplace_back();
+        part.edit.part = data.root;
+        part.inherited.emplace().components.set(type, before);
+        part.current.emplace().components.set(type, after);
+        part.edit.components.set(type, core::json::object({{"set", after}}));
+        return data;
+    }
+
+    [[nodiscard]] const editor::changes::line &find_row(
+      const editor::changes::comparison &list, std::string_view label
+    ) {
+        const auto it = std::ranges::find(list.rows, label, &editor::changes::line::label);
+        REQUIRE(it != list.rows.end());
+        return *it;
+    }
+
 }   // namespace prefab_rows
 
 TEST_SUITE("editor/prefab_rows") {
     using namespace prefab_rows;
+
+    TEST_CASE("prefab changes - labels match the Inspector including abbreviations and field exceptions") {
+        editor_test::headless_editor editor = {};
+        const auto data = example("conjure.renderer.post_process",
+          core::json::object({{"ssao", false}}), core::json::object({{"ssao", true}}));
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        REQUIRE(list.rows.size() == 1);
+        CHECK(list.rows.front().label == "Post Process / Ambient Occlusion");
+        CHECK(editor::ui::display::property_label("conjure.physics.rigid_body", "layer") == "Collision Layer");
+        CHECK(editor::ui::display::property_label("conjure.renderer.post_process_volume", "manualEv100") == "EV100");
+    }
+
+    TEST_CASE("prefab changes - replacement names both files with full paths and raw identifiers") {
+        editor_test::headless_editor editor = {};
+        auto data = example("conjure.scene.name", core::json::document::object(), core::json::document::object());
+        auto &part = data.parts.front();
+        part.edit.part.ids.push_back(id(2));
+        const auto old = import_parts(editor, "Red Paint");
+        const auto next = import_parts(editor, "Blue Paint");
+        part.inherited->prefab = old;
+        part.edit.prefab = next;
+        const auto compare = [&] {
+            return editor::changes::lines_of(data, editor.context().components(), &editor.context());
+        };
+        const auto list = compare();
+        REQUIRE(list.rows.size() == 1);
+        const auto reply = list.describe();
+        const auto row = reply.root()["changes"][0];
+        CHECK(row["prefab"].as_string() == "Red Paint");
+        CHECK(row["copy"].as_string() == "Blue Paint");
+        CHECK(row["prefabPath"].as_string() == "Red Paint.prefab.json");
+        CHECK(row["copyPath"].as_string() == "Blue Paint.prefab.json");
+        CHECK(row["prefabValue"].as_string() == old.to_string());
+        CHECK(row["copyValue"].as_string() == next.to_string());
+        part.inherited->prefab = {};
+        part.edit.prefab = id(900);
+        const auto unavailable = compare();
+        REQUIRE(unavailable.rows.size() == 1);
+        CHECK(unavailable.rows[0].before == "None");
+        CHECK(unavailable.rows[0].after == "Missing");
+    }
+
+    TEST_CASE("prefab changes - rotations show three angles and preserve a difference below one thousandth") {
+        editor_test::headless_editor editor = {};
+        const auto pose = [](f32 angle) {
+            const auto q = math::quat(glm::radians(math::vec3(angle, 0.0f, 0.0f)));
+            return core::json::object({{"rotation", core::json::array({q.x, q.y, q.z, q.w})}});
+        };
+        const auto data = example("conjure.scene.local_transform", pose(0.0f), pose(0.0001f));
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        const auto &angle = find_row(list, "Transform / Rotation");
+        CHECK(angle.before == "X 0\xC2\xB0  Y 0\xC2\xB0  Z 0\xC2\xB0");
+        CHECK(angle.after != angle.before);
+        CHECK(angle.after.ends_with(" Z 0\xC2\xB0"));
+        CHECK(angle.copyValue.root().size() == 4);
+        CHECK(angle.copyValue.root()[0].as_f32() > 0.0f);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("prefab changes - colours have swatches and booleans and choices read like controls") {
+        editor_test::headless_editor editor = {};
+        const auto data = example("conjure.renderer.sprite",
+          core::json::object({{"space", "SCREEN"}, {"colour", core::json::array({0.0, 0.0, 0.0, 0.5})}}),
+          core::json::object({{"space", "WORLD"}, {"colour", core::json::array({1.0, 0.5, 0.2, 1.0})}}));
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        const auto &colour = find_row(list, "Sprite / Colour");
+        CHECK(colour.before == "#00000080");
+        CHECK(colour.after == "#ff8033");
+        REQUIRE(colour.beforeColour.has_value());
+        REQUIRE(colour.afterColour.has_value());
+        CHECK((*colour.beforeColour)[3] == 128);
+        CHECK((*colour.afterColour)[1] == 128);
+        CHECK(find_row(list, "Sprite / Space").before == "Screen");
+        CHECK(find_row(list, "Sprite / Space").after == "World");
+        const auto flags = example("conjure.renderer.mesh_renderer", core::json::object({{"castsShadows", false}}),
+          core::json::object({{"castsShadows", true}}));
+        const auto switches = editor::changes::lines_of(flags, editor.context().components());
+        REQUIRE(switches.rows.size() == 1);
+        CHECK(switches.rows[0].before == "Off");
+        CHECK(switches.rows[0].after == "On");
+        CHECK(switches.rows[0].copyValue.root().as_bool());
+    }
+
+    TEST_CASE("prefab changes - angles and single precision values show without conversion noise") {
+        editor_test::headless_editor editor = {};
+        const auto camera = [](f64 fov, f64 nearPlane) {
+            const auto fields = core::json::object({{"verticalFovRadians", fov}, {"nearPlane", nearPlane}});
+            return core::json::object({{"cameraData", fields}});
+        };
+        const f64 stored = static_cast<f64>(0.1f);
+        const auto data = example("conjure.renderer.camera", camera(1.0, 1.0), camera(glm::radians(60.0), stored));
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        REQUIRE(list.rows.size() == 2);
+        for (const auto &row : list.rows) {
+            if (row.copyValue.root().as_f64() == stored) {
+                CHECK(row.after == "0.1");
+            } else {
+                CHECK(row.after == "60\xC2\xB0");
+                CHECK(row.copyValue.root().as_f64() == glm::radians(60.0));
+            }
+        }
+    }
+#endif
+
+    TEST_CASE("prefab changes - both placement hints distinguish the whole root from eligibility") {
+        editor_test::headless_editor editor = {};
+        auto data = example("conjure.scene.name", core::json::object({{"value", "Car"}}),
+          core::json::object({{"value", "Red car"}}));
+        for (const bool inner : {false, true}) {
+            if (inner) {
+                data.root.ids.push_back(id(2));
+                data.parts.front().edit.part = data.root;
+            }
+            const auto list = editor::changes::lines_of(data, editor.context().components());
+            REQUIRE(list.rows.size() == 1);
+            CHECK(list.rows[0].hint == list.apply_hint());
+            CHECK(list.apply_hint().find("name, position, rotation, and scale") != std::string_view::npos);
+            if (inner) {
+                CHECK(list.apply_hint().starts_with("Apply All keeps the inner prefab"));
+            } else {
+                CHECK(list.apply_hint().starts_with("Apply All writes"));
+                CHECK(list.apply_hint().find("Position alone does not enable Apply") != std::string_view::npos);
+            }
+        }
+    }
+
+    TEST_CASE("prefab rows - apply and revert one child each take one independent undo step") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto root = editor.create_entity("Car");
+        const auto child = [&](std::string_view name) {
+            const auto part = editor.ok("entity.create", core::json::object({{"name", name}, {"parent", root}}));
+            return std::string(part.root()["guid"].as_string());
+        };
+        const auto horn = child("Horn");
+        const auto tyre = child("Tyre");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/car"}}));
+        const auto path = editor.project_directory() / "assets/prefabs/car.prefab.json";
+        const auto original = editor_test::read_text_file(path);
+        (void) editor.ok("entity.rename", core::json::object({{"entity", horn}, {"name", "Siren"}}));
+        (void) editor.ok("entity.rename", core::json::object({{"entity", tyre}, {"name", "Spare"}}));
+        const auto rows = [&] { return editor.ok("prefab.changes", core::json::object({{"entity", root}})); };
+        const auto shown = rows();
+        const auto action = [&](std::string_view value) {
+            for (const auto row : shown.root()["changes"]) {
+                if (row["copy"].as_string() == value) {
+                    return core::json::object({{"entity", root}, {"change", row["key"]}});
+                }
+            }
+            FAIL("Missing named change");
+            return core::json::document{};
+        };
+        const auto first = action("Siren");
+        const auto second = action("Spare");
+        const auto steps = context.undo().size();
+        const auto name = [&](const std::string &guid) {
+            const auto result = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            return std::string(result.root()["name"].as_string());
+        };
+        SUBCASE("the reply counts only dropped overrides") {
+            const auto reply = editor.ok("prefab.revert", first);
+            CHECK(reply.root()["overrides"].as_u64() == 1);
+            CHECK(rows().root()["overrides"].as_u64() == 1);
+            CHECK(name(horn) == "Horn");
+            CHECK(name(tyre) == "Spare");
+            CHECK(context.undo().size() == steps + 1);
+        }
+        SUBCASE("two changes and two independent history records") {
+            (void) editor.ok("prefab.apply", first);
+            CHECK(context.undo().size() == steps + 1);
+            const auto saved = editor_test::read_text_file(path);
+            CHECK(saved.find("Siren") != std::string::npos);
+            CHECK(saved.find("Spare") == std::string::npos);
+            CHECK(name(tyre) == "Spare");
+            CHECK(rows().root()["overrides"].as_u64() == 1);
+            (void) editor.ok("prefab.revert", second);
+            CHECK(context.undo().size() == steps + 2);
+            CHECK(name(tyre) == "Tyre");
+            CHECK(rows().root()["overrides"].as_u64() == 0);
+            CHECK_FALSE(editor.send("prefab.apply", second).ok);
+            CHECK_FALSE(editor.send("prefab.revert", first).ok);
+            CHECK(context.undo().size() == steps + 2);
+            (void) editor.ok("history.undo");
+            CHECK(name(tyre) == "Spare");
+            CHECK(editor_test::read_text_file(path) == saved);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(path) == original);
+            CHECK(rows().root()["overrides"].as_u64() == 2);
+            (void) editor.ok("history.redo");
+            (void) editor.ok("history.redo");
+            CHECK(name(horn) == "Siren");
+            CHECK(name(tyre) == "Tyre");
+            CHECK(editor_test::read_text_file(path) == saved);
+            (void) editor.ok("scene.save");
+            (void) editor.ok("scene.open", core::json::object({{"path", context.scene_path()}}));
+            CHECK(name(horn) == "Siren");
+            CHECK(name(tyre) == "Tyre");
+            CHECK(rows().root()["overrides"].as_u64() == 0);
+        }
+        SUBCASE("source changed without a scan") {
+            editor_test::write_file_with_folders(path, original + " ");
+            CHECK_FALSE(editor.send("prefab.apply", first).ok);
+            CHECK_FALSE(editor.send("prefab.revert", first).ok);
+            CHECK(context.undo().size() == steps);
+            CHECK(name(horn) == "Siren");
+            CHECK(editor_test::read_text_file(path) == original + " ");
+        }
+    }
+
+    TEST_CASE("regression - an object that came or went with its children is one change of the copy") {
+        editor_test::headless_editor editor = {};
+        const auto create = [&](std::string_view name, const std::string &parent) {
+            const auto part = editor.ok("entity.create", core::json::object({{"name", name}, {"parent", parent}}));
+            return std::string(part.root()["guid"].as_string());
+        };
+        const auto make_prefab = [&](const std::string &entity, std::string_view path) {
+            (void) editor.ok("prefab.create", core::json::object({{"entity", entity}, {"path", path}}));
+        };
+        const auto root = editor.create_entity("Car");
+        const auto wheel = create("Wheel", root);
+        (void) create("Tyre", create("Rim", wheel));
+        bool ownPrefab = false;
+        SUBCASE("a wheel of the car's own") {}
+        SUBCASE("a wheel that is a prefab too") {
+            make_prefab(wheel, "prefabs/wheel");
+            ownPrefab = true;
+        }
+        make_prefab(root, "prefabs/car");
+        const auto path = editor.project_directory() / "assets/prefabs/car.prefab.json";
+        const auto original = editor_test::read_text_file(path);
+        const auto names = [&] {
+            std::vector<std::string> all = {};
+            const auto found = editor.ok("scene.query", core::json::object({{"limit", 100}}));
+            for (const auto row : found.root()["rows"]) {
+                all.emplace_back(row["path"].as_string());
+            }
+            std::ranges::sort(all);
+            return all;
+        };
+        const std::vector<std::string> whole = {"Car", "Car/Wheel", "Car/Wheel/Rim", "Car/Wheel/Rim/Tyre"};
+        REQUIRE(names() == whole);
+        const auto list = [&] { return editor.ok("prefab.changes", core::json::object({{"entity", root}})); };
+        // The only change, as the argument of Apply or Revert.
+        const auto only = [&](std::string_view property, std::string_view copy) {
+            const auto shown = list();
+            const auto rows = shown.root()["changes"];
+            REQUIRE(rows.size() == 1);
+            CHECK(rows[0]["property"].as_string() == property);
+            CHECK(rows[0]["copy"].as_string() == copy);
+            CHECK(shown.root()["overrides"].as_u64() == 1);
+            return core::json::object({{"entity", root}, {"change", rows[0]["key"]}});
+        };
+        const auto said = [&](std::string_view name) {
+            return editor_test::read_text_file(path).find(name) != std::string::npos;
+        };
+        SUBCASE("removed, then reverted") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", wheel}}));
+            REQUIRE(names() == std::vector<std::string>{"Car"});
+            (void) editor.ok("prefab.revert", only("Wheel", "Removed"));
+            CHECK(names() == whole);
+            CHECK(list().root()["overrides"].as_u64() == 0);
+            (void) editor.ok("history.undo");
+            CHECK(names() == std::vector<std::string>{"Car"});
+        }
+        SUBCASE("removed, then applied") {
+            const auto holds_wheel = [&] {
+                const auto inside = core::json::document::parse(editor_test::read_text_file(path));
+                CONJURE_REQUIRE_OK(inside);
+                return ownPrefab ? inside.value().root()["instances"].size() != 0 : said("Tyre");
+            };
+            REQUIRE(holds_wheel());
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", wheel}}));
+            (void) editor.ok("prefab.apply", only("Wheel", "Removed"));
+            CHECK(names() == std::vector<std::string>{"Car"});
+            CHECK(list().root()["changes"].size() == 0);
+            CHECK(list().root()["overrides"].as_u64() == 0);
+            CHECK_FALSE(holds_wheel());
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(path) == original);
+            CHECK(only("Wheel", "Removed").root().contains("change"));
+        }
+        SUBCASE("added") {
+            const auto horn = create("Horn", root);
+            (void) create("Clapper", create("Bell", horn));
+            const auto added = names();
+            REQUIRE(added.size() == 7);
+            const auto change = only("Horn", "Added");
+            SUBCASE("and reverted") {
+                (void) editor.ok("prefab.revert", change);
+                CHECK(names() == whole);
+                (void) editor.ok("history.undo");
+                CHECK(names() == added);
+            }
+            SUBCASE("and applied") {
+                (void) editor.ok("prefab.apply", change);
+                CHECK(names() == added);
+                CHECK(said("Horn"));
+                CHECK(said("Bell"));
+                CHECK(said("Clapper"));
+                CHECK(list().root()["changes"].size() == 0);
+                CHECK(list().root()["overrides"].as_u64() == 0);
+                (void) editor.ok("history.undo");
+                CHECK(names() == added);
+                CHECK(editor_test::read_text_file(path) == original);
+            }
+        }
+    }
+
+    TEST_CASE("prefab changes - a number shows three decimals, and all of them when they tell two values apart") {
+        editor_test::headless_editor editor = {};
+        const auto place = [](f64 x, f64 y, f64 z) {
+            return core::json::object({{"position", core::json::array({x, y, z})}});
+        };
+        const auto row_of = [&](const core::json::document &before, const core::json::document &after) {
+            const auto data = example("conjure.scene.local_transform", before, after);
+            return find_row(editor::changes::lines_of(data, editor.context().components()), "Transform / Position");
+        };
+        const auto far = row_of(place(0.0, 1.0, 0.0), place(-1.9802334, 1.2, 0.0004));
+        CHECK(far.before == "[0, 1, 0] m");
+        CHECK(far.after == "[-1.98, 1.2, 4e-04] m");
+        CHECK(far.afterWhole == "[-1.9802334, 1.2, 4e-04] m");
+        const auto close = row_of(place(1.00001, 0.0, 0.0), place(1.00002, 0.0, 0.0));
+        CHECK(close.before == "[1.00001, 0, 0] m");
+        CHECK(close.after == "[1.00002, 0, 0] m");
+    }
+
+    TEST_CASE("prefab changes - a row has the icon the Hierarchy gives its object") {
+        editor_test::headless_editor editor = {};
+        scene::copy_comparison data = {};
+        data.root.ids = {id(1)};
+        const auto add = [&](u64 number, std::string_view name, bool isCopy, bool camera) {
+            auto &part = data.parts.emplace_back();
+            part.edit.part.ids = {id(number)};
+            auto &side = part.current.emplace();
+            side.name = name;
+            if (isCopy) {
+                side.prefab = assets::asset_id(core::uuid(9, 9));
+            }
+            if (camera) {
+                side.components.set("conjure.renderer.camera", core::json::document::object());
+            }
+        };
+        add(2, "Seat", true, false);
+        add(3, "Mirror", false, true);
+        add(4, "Horn", false, false);
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        CHECK(find_row(list, "Seat").icon == "entity.prefab");
+        CHECK(find_row(list, "Mirror").icon == "entity.camera");
+        CHECK(find_row(list, "Horn").icon == "entity.group");
+    }
+
+    TEST_CASE("prefab.changes - querying a renamed child reports both values without changing history") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Car");
+        const auto child = editor.ok("entity.create", core::json::object({{"name", "Horn"}, {"parent", root}}));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/car"}}));
+        (void) editor.ok("entity.rename", core::json::object({{"entity", child.root()["guid"]}, {"name", "Siren"}}));
+        const auto steps = editor.context().undo().size();
+        const auto revision = editor.context().revision();
+        const auto kept = editor.context().kept_scene_text();
+        const auto answer = editor.ok("prefab.changes", core::json::object({{"entity", root}}));
+        CHECK(answer.root()["overrides"].as_u64() == 1);
+        CHECK(answer.root()["path"].as_string().ends_with("car.prefab.json"));
+        bool named = false;
+        for (const auto row : answer.root()["changes"]) {
+            if (row["prefab"].as_string() == "Horn") {
+                CHECK(row["copy"].as_string() == "Siren");
+                CHECK_FALSE(row["placement"].as_bool());
+                named = true;
+            }
+        }
+        CHECK(named);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.context().kept_scene_text() == kept);
+        CHECK_FALSE(editor.send("prefab.changes", core::json::object({{"entity", child.root()["guid"]}})).ok);
+    }
+
+    TEST_CASE("prefab.changes - a document token reads the child copy without reaching the parked level") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto wheel = import_parts(editor, "Wheel");
+        const auto car = containing_copy("Car", wheel);
+        CONJURE_REQUIRE_OK(document_of(car).write_file(editor.project_directory() / "assets" / "Car.prefab.json"));
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "Car.prefab.json"}}));
+        const auto vehicle = core::uuid::parse(imported.root()["uuid"].as_string()).value();
+        const auto parked = editor.create_entity("Parking");
+        const auto steps = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(vehicle));
+        auto &front = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        const auto children = front.scene.tree().children_of(front.root);
+        REQUIRE(children.size() == 1);
+        const auto guid = front.scene.guid_of(children.front());
+        REQUIRE(guid.has_value());
+        editor::protocol_request request = {};
+        request.command = "prefab.changes";
+        request.document = front.token;
+        request.clientId = editor.client_id();
+        request.args = core::json::object({{"entity", guid->to_string()}});
+        const auto before = front.history.size();
+        const auto response = context.dispatcher().dispatch(request);
+        REQUIRE(response.has_value());
+        REQUIRE(response->ok);
+        CHECK(response->result.root()["guid"].as_string() == guid->to_string());
+        CHECK(response->result.root()["path"].as_string().ends_with("Wheel.prefab.json"));
+        CHECK(front.history.size() == before);
+        CHECK_FALSE(front.dirty);
+        context.leave_prefab();
+        CHECK(context.undo().size() == steps);
+        CHECK_FALSE(context.scene().find_guid(core::uuid::parse(parked).value()).is_null());
+    }
+
+    TEST_CASE("prefab.changes - root placement is shown separately and retained entries stay inactive") {
+        editor_test::headless_editor editor = {};
+        scene::copy_comparison data = {};
+        data.root.ids = {id(1)};
+        auto &part = data.parts.emplace_back();
+        part.edit.part = data.root;
+        const auto key = "conjure.scene.local_transform";
+        part.inherited.emplace().components.set(key, core::json::object({{"position", core::json::array({0, 0, 0})}}));
+        part.current.emplace().components.set(key, core::json::object({{"position", core::json::array({1, 0, 0})}}));
+        part.edit.components.set(key, core::json::object({{"set", part.current->components.root()[key]}}));
+        data.parts.emplace_back().edit.part.ids = {id(1), id(17)};
+        auto &added = data.parts.emplace_back();
+        added.edit.part.ids = {id(4)};
+        added.current.emplace().name = "Mirror";
+        data.count = 1;
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        CHECK(list.count == 1);
+        REQUIRE(list.rows.size() == 3);
+        CHECK(list.rows[0].label == "Mirror");
+        CHECK(list.rows[0].after == "Added");
+        CHECK(list.rows[1].placement);
+        CHECK(list.rows[1].before == "[0, 0, 0] m");
+        CHECK(list.rows[1].after == "[1, 0, 0] m");
+        CHECK(list.rows[2].unavailable);
+        CHECK(list.rows[2].after == "Unavailable");
+    }
+
+    TEST_CASE("prefab changes - hierarchy moves distinguish parent identity, names and sibling order") {
+        editor_test::headless_editor editor = {};
+        scene::copy_comparison copyData = {};
+        copyData.root.ids = {id(1)};
+        auto &seat = copyData.parts.emplace_back();
+        seat.edit.part.ids = {id(1), id(2)};
+        seat.edit.place.emplace();
+        auto &left = seat.inherited.emplace();
+        left.parent.ids = {id(1), id(3)};
+        left.parentName = "Body";
+        left.parentHierarchy = "Car / Front / Cab";
+        left.position = 1;
+        auto &right = seat.current.emplace();
+        right.name = "Seat";
+        right.parent.ids = {id(1), id(4)};
+        right.parentName = "Cab";
+        right.parentHierarchy = "Car / Rear / Cab";
+        right.position = 3;
+        const auto compare = [&] {
+            return editor::changes::lines_of(copyData, editor.context().components());
+        };
+        const auto first = compare();
+        REQUIRE(first.rows.size() == 1);
+        CHECK(first.rows[0].label == "Seat");
+        CHECK(first.rows[0].before == "Under Body");
+        CHECK(first.rows[0].after == "Under Cab");
+        CHECK(first.rows[0].hint == "Moved in the Hierarchy from Body to Cab.");
+        left.parentName = "Cab";
+        const auto names = compare();
+        REQUIRE(names.rows.size() == 1);
+        CHECK(names.rows[0].before == "Under Car / Front / Cab");
+        CHECK(names.rows[0].after == "Under Car / Rear / Cab");
+        CHECK(names.rows[0].hint == "Moved in the Hierarchy from Car / Front / Cab to Car / Rear / Cab.");
+        left.parent = right.parent;
+        const auto order = compare();
+        REQUIRE(order.rows.size() == 1);
+        CHECK(order.rows[0].oldPosition == 1);
+        CHECK(order.rows[0].newPosition == 3);
+        CHECK(order.rows[0].hint == "Moved in the Hierarchy. Still under Cab.");
+        seat.edit.place.reset();
+        seat.movedOut = true;
+        right.parent = {};
+        right.parentName = "Scene";
+        const auto outside = compare();
+        REQUIRE(outside.rows.size() == 1);
+        CHECK(outside.rows[0].after == "Under Scene");
+    }
+
+    TEST_CASE("prefab changes - a light switch and its range share a count but have distinct keys") {
+        editor_test::headless_editor editor = {};
+        scene::copy_comparison data = {};
+        data.root.ids = {id(1)};
+        data.count = 1;
+        auto &lamp = data.parts.emplace_back();
+        lamp.edit.part.ids = {id(1), id(2)};
+        lamp.inherited.emplace().components =
+          core::json::document::parse(R"({"conjure.renderer.light":{"lightData":{"range":8}}})").value();
+        lamp.current.emplace().name = "Lamp";
+        lamp.current->components = core::json::document::parse(
+          R"({"conjure.renderer.light":{"lightData":{"range":12}},"conjure.renderer.light:off":{}})"
+        ).value();
+        lamp.edit.components = core::json::document::parse(
+          R"({"conjure.renderer.light":{"set":{"lightData":{"range":12}}},"conjure.renderer.light:off":{"add":{}}})"
+        ).value();
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        CHECK(list.count == 1);
+        REQUIRE(list.rows.size() == 2);
+        CHECK(list.rows[0].key != list.rows[1].key);
+        const auto &range = list.rows[list.rows[0].label == "Lamp / Range" ? 0 : 1];
+        CHECK(range.label == "Lamp / Range");
+        CHECK(range.before == "8 m");
+        CHECK(range.after == "12 m");
+        CHECK(list.rows[list.rows[0].label == "Lamp / Range" ? 1 : 0].after == "Off");
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("prefab changes - script assets show every file name and hover path even without a stored hash") {
+        editor_test::headless_editor editor = {};
+        const auto first = import_parts(editor, "Red Paint").to_string();
+        const auto second = import_parts(editor, "Blue Paint").to_string();
+        const auto fields = [](std::string_view a, std::string_view b) {
+            return core::json::object({{"Primary", a}, {"Choices", core::json::array({a, b})}});
+        };
+        using kind = scripting::script_field_kind;
+        scripting::script_class_info type = {};
+        type.fullName = "Game.Finish";
+        type.hash = scripting::script_name_hash(type.fullName);
+        for (const auto name : {std::string_view("Primary"), std::string_view("Choices")}) {
+            auto &field = type.fields.emplace_back();
+            field.name = name;
+            field.hash = scripting::script_name_hash(name);
+            field.kind = name == "Primary" ? kind::ASSET : kind::LIST;
+            field.elementKind = kind::ASSET;
+            field.meta = core::json::object({{"assetType", "conjure.scene.prefab"}});
+        }
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        auto &classes = runtime.classes_mutable();
+        classes.begin_staging();
+        CONJURE_REQUIRE_OK(classes.stage_class(type));
+        classes.commit_staging();
+        const auto key = "conjure.scripting.script_component";
+        const auto side = [&](std::string_view a, std::string_view b) {
+            const auto entry = core::json::object({{"class", type.fullName}, {"fields", fields(a, b)}});
+            return core::json::object({{key, core::json::object({{"scripts", core::json::array({entry})}})}});
+        };
+        scene::copy_comparison data = {};
+        data.root.ids = {id(1)};
+        auto &part = data.parts.emplace_back();
+        part.edit.part.ids = {id(1), id(2)};
+        part.inherited.emplace().components = side(first, second);
+        part.current.emplace().components = side(second, first);
+        const auto patch = core::json::object({{"hash", type.hash}, {"nth", 0}, {"set", fields(second, first)}});
+        part.edit.components.set(key, core::json::object({{"list", core::json::array({patch})}}));
+        const auto list = editor::changes::lines_of(data, editor.context().components(), &editor.context());
+        REQUIRE(list.rows.size() == 2);
+        const auto &single = find_row(list, "Finish / Primary");
+        CHECK(single.before == "Red Paint");
+        CHECK(single.after == "Blue Paint");
+        CHECK(single.afterHint == "Blue Paint.prefab.json");
+        const auto &choices = find_row(list, "Finish / Choices");
+        CHECK(choices.before == "[Red Paint, Blue Paint]");
+        CHECK(choices.after == "[Blue Paint, Red Paint]");
+        CHECK(choices.afterHint == "Blue Paint.prefab.json\nRed Paint.prefab.json");
+        CHECK(choices.copyValue.root()[1].as_string() == first);
+    }
+
+    TEST_CASE("prefab changes - script occurrences keep whole lists, switches and local links separate") {
+        editor_test::headless_editor editor = {};
+        scene::copy_comparison data = {};
+        data.root.ids = {id(1)};
+        auto &wheel = data.parts.emplace_back();
+        wheel.edit.part.ids = {id(1), id(2)};
+        const auto key = "conjure.scripting.script_component";
+        const auto state = [&](bool changed) {
+            const auto fields = core::json::object({
+              {"Points", changed ? core::json::array({4, 5, 6}) : core::json::array({1, 2})},
+              {"Target", changed ? 32 : 31},
+              {"Parts", core::json::array({ecs::entity::archive_local(changed ? 32U : 31U).to_u64()})}
+            });
+            const auto entry = core::json::object({
+              {"class", "Wheel"}, {"hash", 77}, {"fields", fields}, {"enabled", !changed},
+              {"entityFields", core::json::array({"Target"})}
+            });
+            const auto other = core::json::object({{"class", "Wheel"}, {"hash", 77}});
+            return core::json::object({{key, core::json::object({{"scripts", core::json::array({other, entry})}})}});
+        };
+        wheel.inherited.emplace().components = state(false);
+        wheel.current.emplace().components = state(true);
+        const auto edit = core::json::document::parse(
+          R"({"list":[{"hash":77,"nth":1,"enabled":false,"set":{"Points":[4,5,6],"Target":32,"Parts":[32]}}]})"
+        ).value();
+        wheel.edit.components.set(key, edit);
+        data.links.push_back({31, {{id(1), id(3)}}, "Car / Body", false});
+        data.links.push_back({32, {{id(9)}}, "Workshop / Jack", true});
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        REQUIRE(list.rows.size() == 4);
+        usize matched = 0;
+        for (const auto &row : list.rows) {
+            CHECK(row.script);
+            if (row.label == "Wheel (2) / Points") {
+                CHECK(row.list);
+                CHECK(row.before == "[1, 2]");
+                CHECK(row.after == "[4, 5, 6]");
+                ++matched;
+            } else if (row.label == "Wheel (2) / Enabled") {
+                CHECK(row.before == "On");
+                CHECK(row.after == "Off");
+                ++matched;
+            } else if (row.label == "Wheel (2) / Parts") {
+                CHECK(row.local);
+                CHECK(row.list);
+                CHECK(row.before == "[Car / Body]");
+                CHECK(row.after == "[Workshop / Jack (local)]");
+                ++matched;
+            } else if (row.label == "Wheel (2) / Target") {
+                CHECK(row.local);
+                CHECK(row.before == "Car / Body");
+                CHECK(row.after == "Workshop / Jack (local)");
+                ++matched;
+            }
+        }
+        CHECK(matched == 4);
+    }
+#endif
 
     TEST_CASE("Open Prefab - nested views leave the dirty level and each previous document intact") {
         editor_test::headless_editor editor = {};

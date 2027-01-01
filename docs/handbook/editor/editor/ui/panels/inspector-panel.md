@@ -41,6 +41,12 @@ class asset_part_cache;
 class clip_kinds;
 ```
 
+### `ui::copy_changes_window` {#symbol-ui-copy-changes-window}
+
+```cpp
+class copy_changes_window;
+```
+
 ### `ui::inspector_selection` {#symbol-ui-inspector-selection}
 
 ```cpp

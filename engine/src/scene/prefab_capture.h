@@ -87,6 +87,8 @@ namespace conjure::scene::detail {
     /// What Apply and Create are asked about.
     /// </summary>
     struct plan_request {
+        const copy_change *only = nullptr;
+        bool insidePrefab = false;                         // a draft places its inner copy like an enclosing file
         shown_file scene = {};                             // the open scene; 'old' is its text, 'rows' the rows it
                                                            // holds
         u32 part = NO_ENTRY;                               // Apply: the root of the copy. Create: the part that
@@ -243,7 +245,8 @@ namespace conjure::scene::detail {
       const shown_file &scene,
       u32 part,
       const prefab_lookup &inner,
-      const ecs::component_registry &registry
+      const ecs::component_registry &registry,
+      copy_comparison *details = nullptr
     );
 
     /// <summary>

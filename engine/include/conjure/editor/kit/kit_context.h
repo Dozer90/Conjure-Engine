@@ -204,7 +204,10 @@ namespace conjure::editor::kit {
     /// The tokens, typography, icons, edit session and frame record of the kit.
     /// </summary>
     class CONJURE_API kit_context final {
+        friend class tile_drop_scope;
+
         private:
+            bool mTileTaken = false;
             token_set mTokens = {};
             std::optional<theme> mTheme = std::nullopt;             // the last applied theme
             f32 mUiScale = 1.0f;

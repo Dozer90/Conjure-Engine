@@ -45,6 +45,7 @@ namespace conjure::editor::kit::detail {
         widget_options options = {};
         options.kind = kind;
         options.interactive = false;
+        options.typed = true;
         return options;
     }
 

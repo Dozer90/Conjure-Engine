@@ -894,6 +894,44 @@ TEST_SUITE("scene/prefab_capture") {
         CHECK(entity_at(plan->file, box.ids.back())->place.parent == at({2}));
     }
 
+    TEST_CASE("plan_apply - two new wheel copies keep separate edits and a reference between their parts") {
+        library all = {};
+        fill(all);
+        scene::prefab_file level = garage();
+        level.instances.push_back(copy_of(51, 1, {}, "second"));
+        level.changes.push_back(values({50, 2}, set_speed(5.0f)));
+        level.changes.push_back(values({51, 2}, set_speed(7.0f)));
+        const u32 number = scene::FIRST_REFERENCE_NUMBER + 9;
+        level.references.push_back({number, at({50, 2})});
+        level.changes.push_back(values(
+          {51, 3}, std::format(R"({{"test.entity_holder":{{"set":{{"other":{}}}}}}})", number)
+        ));
+        stage shown(all.on, all.on.join(level).tree);
+        const u32 carEntry = shown.entry({20});
+        shown.hang(shown.entry({50}), carEntry, 1);
+        shown.hang(shown.entry({51}), carEntry, 2);
+        const scene::joined_tree tree = shown.tree();
+        const auto plan = scene::detail::plan_apply(all.request(tree, level, carEntry), all.lookup(), all.on.registry);
+        CONJURE_REQUIRE_OK(plan);
+        const prefab_path first = name_after(*plan, shown.entry({50}));
+        const prefab_path second = name_after(*plan, shown.entry({51}));
+        REQUIRE(first.size() == 2);
+        REQUIRE(second.size() == 2);
+        CHECK(first != second);
+        all.publish(2, plan->file);
+        const scene::joined_tree after = all.on.join(plan->scene).tree;
+        const u32 firstRim = entry_named(after, below(first, 2));
+        const u32 secondRim = entry_named(after, below(second, 2));
+        const u32 nut = entry_named(after, below(second, 3));
+        REQUIRE(firstRim != NO_ENTRY);
+        REQUIRE(secondRim != NO_ENTRY);
+        REQUIRE(nut != NO_ENTRY);
+        CHECK(all.on.speed_of(after, firstRim) == 5.0f);
+        CHECK(all.on.speed_of(after, secondRim) == 7.0f);
+        CHECK(all.on.link_of(after, nut) == firstRim);
+        CHECK(bytes_of(capture(all.on, after, plan->scene.kind, &plan->scene, {})) == bytes_of(plan->scene));
+    }
+
     TEST_CASE("plan_apply - refuses what is no copy, a missing prefab, and a prefab that would hold itself") {
         library all = {};
         fill(all);

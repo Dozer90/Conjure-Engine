@@ -123,6 +123,9 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/opening.cpp
     core/opening.h
     core/project_rename.h
+    core/prefab_changes.cpp
+    core/prefab_changes.h
+    core/property_display.h
     core/prefab_follow.cpp
     core/prefab_follow.h
     core/prefab_view.cpp
@@ -549,6 +552,7 @@ set(CONJURE_EDITOR_KIT_SOURCES
     kit/typography.h
     kit/action_list.h
     kit/view_frame.cpp
+    kit/tile_drop.h
     kit/view_frame.h
     kit/views.cpp
     kit/widget.cpp
@@ -768,7 +772,10 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/new_project_form.cpp
     ui/new_project_form.h
     ui/editor_workspace_script_menus.cpp
+    ui/script_attachment.h
     ui/gizmo_controller.cpp
+    ui/rotate_rings.cpp
+    ui/rotate_rings.h
     ui/light_handles.cpp
     ui/light_handles.h
     ui/volume_overlay.cpp
@@ -782,6 +789,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/project_icon.cpp
     ui/project_icon.h
     ui/prompt.cpp
+    ui/copy_changes_window.cpp
+    ui/copy_changes_window.h
     ui/prefab_screen.cpp
     ui/prefab_screen.h
     ui/property_drawer.cpp
@@ -834,8 +843,16 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/material_properties.h
     ui/panels/import_changes.cpp
     ui/panels/import_changes.h
+    ui/panels/model_preview.cpp
+    ui/panels/model_preview.h
+    ui/panels/model_tab.cpp
+    ui/panels/model_tab.h
     ui/panels/picture_tab.cpp
     ui/panels/picture_tab.h
+    ui/panels/sound_preview.cpp
+    ui/panels/sound_preview.h
+    ui/panels/sound_tab.cpp
+    ui/panels/sound_tab.h
     ui/panels/picture_view.h
     ui/panels/sprite_sheet_window.cpp
     ui/panels/sprite_sheet_window.h
@@ -897,8 +914,11 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CONJURE_PLATFORM_GLFW)
 endif()
 if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
     list(APPEND CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::renderer)
+    if(CONJURE_WITH_PHYSICS AND TARGET conjure::physics)
+        list(APPEND CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::physics)
+    endif()
 endif()
-# The Assets panel tells music from sounds by the clips' cooked headers (ui/clip_kinds.cpp).
+# The Assets panel reads the cooked headers. Sound tabs scan imported clips and play listening voices.
 if(CONJURE_WITH_AUDIO AND TARGET conjure::audio)
     list(APPEND CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::audio)
 endif()

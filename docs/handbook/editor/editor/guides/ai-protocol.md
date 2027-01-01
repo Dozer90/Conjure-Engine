@@ -234,9 +234,9 @@ line `--export`, `--distribution` and `--exec` are relative to the working direc
 **Files a command replaces.** `asset.import` (when it copies a file in), `asset.restore`, `script.create` and
 `script.write` replace each file in one step. The new bytes go into a temporary file beside the old one, which is
 flushed to disk and then renamed over it. A write that fails part way, or a replace the system refuses, leaves the
-old file whole, and the answer is `IO_ERROR` naming the file and the cause. The undo of `asset.set`, `asset.delete`,
-`prefab.apply` and an `asset.import` that replaced a file is an `asset.restore`, and the undo of `script.delete` a
-`script.write`, so they write the same way ([Importing and editing assets](#importing-and-editing-assets)).
+old file whole, and the answer is `IO_ERROR` naming the file and the cause. Undo uses `asset.restore` for
+`asset.set`, `asset.delete`, and an `asset.import` that replaced a file. Undo of `script.delete` uses
+`script.write`. A connected [prefab Apply](#compare-and-change-one-copy) uses `prefab.restore_files`.
 
 - `asset.restore` decodes `contentBase64` and `metaBase64` before it writes anything. When the `.meta` cannot be
   replaced after the asset was, the asset gets its old bytes back, or is removed when it is new, so both files
@@ -246,17 +246,19 @@ old file whole, and the answer is `IO_ERROR` naming the file and the cause. The 
 
 ## The catalogue
 
-139 commands in 21 groups (`editor.schema` lists each with its title, its summary, flags, and the JSON schemas of its
-arguments and result; the title, such as `Rename or Move Asset`, is what the AI Session panel calls the command):
+Use `editor.schema` to read the title, summary, flags, and argument and result schemas for each command.
+The built-in catalogue has 149 commands in 21 groups.
+
 `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction`, `end_transaction`, `wait_frames`,
 `exec_file`, `quit`, `layout.reset`, `theme.list`, `theme.get`, `theme.set`, `theme.save`, `theme.delete`,
 `preferences.get`, `preferences.set`), `history.*`, `project.*` (incl. `export`, `trust`, `revoke_trust`,
 `trust_state`), `scene.*`, `entity.*` (`create`, `create_many`, `destroy`, `destroy_many`, `restore`, `duplicate`,
-`rename`, `set_parent`, `set_transform`, `set_enabled`, `get`, `find`, `bounds`), `component.*` (`add`, `remove`, `set`,
-`set_many`, `set_enabled`, `get`, `list`, `expect`), `selection.*`, `asset.*` (`list`, `info`, `importers`, `import`,
+`rename`, `set_parent`, `set_transform`, `set_enabled`, `get`, `find`, `bounds`, `copy`, `paste`),
+`component.*` (`add`, `remove`, `set`, `set_many`, `set_enabled`, `get`, `list`, `expect`), `selection.*`,
+`asset.*` (`list`, `info`, `importers`, `import`,
 `reimport`, `create_folder`, `create_material`, `set`, `move`, `duplicate`, `delete`, `delete_folder`, `restore`,
-`unload_unused`), `prefab.*` (`create`, `instantiate`, `apply`, `revert`, `unpack`),
-`ui.*` (`create`, `get`, `edit`, `generate`),
+`unload_unused`), `prefab.*` (`open`, `save`, `close`, `changes`, `create`, `instantiate`, `apply`, `revert`,
+`unpack`, `restore_files`), `ui.*` (`create`, `get`, `edit`, `registry.edit`, `generate`),
 `script.*` (`create`, `read`, `write`, `delete`, `list`, `open`, `compile`, `reload`, `gc`, `attach`, `relink`),
 `play.*` (`start`, `stop`, `pause`, `resume`, `step`, `state`, `persist`, `unpersist`, `persisted`), `input.*`,
 `render.resolved_settings`, `view.*` (`screenshot`, `set_camera`, `get_camera`, `focus`, `pick`, `mode`, `set_mode`,
@@ -632,15 +634,11 @@ for imports. On `CANCELLED`, check `editor.state` again before deciding whether 
 
 #### Placing and Updating Copies
 
-`prefab.create`, `prefab.instantiate`, `prefab.apply` and `prefab.revert` wait for their prefab asset to load, so
-they are asynchronous: each answers once the prefab is loaded, at once when it is resident, and at once inside
-`editor.batch` or an undo or redo step (`sync_in_batch`). Each acts on the scene as it is when it completes, and
-answers `STALE_STATE`, having changed nothing, when the scene, the play state or its target changed meanwhile.
-
-A code module that is unloaded or reloaded can take component values out of the loaded prefabs, which are then read
-again. The commands wait for that read. When it fails, they answer `ASSET_NOT_FOUND` with a message that names the
-prefab and says to repair or rebuild the module, and the scene, the history and the files stay as they were. Send the
-command again once the prefab has loaded.
+The catalogue marks `prefab.create`, `prefab.instantiate`, `prefab.apply`, and `prefab.revert`
+as `async` and `sync_in_batch`. They can reply immediately. Connected copies use the document
+and its published prefab versions for Revert. Apply checks the source files and follows updates
+before planning a scene edit. For a request waiting on an asset, check for `STALE_STATE` if
+the scene, Play state, or target changed. Repair missing module components before retrying.
 
 `prefab.instantiate {prefab, parent?, name?, transform?, count?, guids?}` makes `count` instances (1 to 100,000; 1 by
 default) of the prefab (its uuid or asset path) under `parent`, each root with the optional `name` and `transform`.
@@ -677,14 +675,54 @@ from C++ on a model that is not imported yet answers `BUSY`.
 -> {"id":62,"cmd":"prefab.instantiate","args":{"prefab":"assets://models/tree.prefab.json"}}
 ```
 
-`prefab.revert {entity}` (`mutates`, `requires_project`, `requires_scene`, `async`, `sync_in_batch`) replaces a
-prefab instance (any entity of it names it) with a fresh one from its asset at the same place, keeping the root's
-guid, name and local transform. The instance's overrides are dropped and every other entity gets a fresh guid, even
-in an instance whose root guid was pinned; it
-answers `{guid, entities, overrides, revision}`, `overrides` counting what it dropped, and undo puts the instance
-back as it was. It answers once the prefab is loaded (at once when it is resident or inside `editor.batch`) and
-reverts the instance as it is then, with `STALE_STATE` when the scene or the play state changed or the entity left
-the instance.
+#### Compare and Change One Copy
+
+1. In Edit, send `prefab.changes` with the connected copy's **root** in `args.entity`.
+   This read-only command also works with an inspect token. Use the scene without a document
+   number. Inside a prefab you opened for editing, put its current `document` beside `cmd`
+   on the query and on each action. A covered or closed document number gives `STALE_STATE`.
+2. Check `guid`, `source`, `path`, and `nested` in the result. The comparison includes values
+   inherited through the enclosing prefab. `overrides` is the banner count. Two properties of
+   one component can share a count, and placement and unavailable rows add nothing to it.
+3. Pick a row in `changes`. Pass its `key` unchanged as `args.change` with the same `entity`
+   to `prefab.apply` or `prefab.revert`. Omit `change` for the whole copy. Send each action
+   inside a prefab as a separate request outside `editor.batch`.
+
+| Row Fields | How to Use Them |
+|---|---|
+| `part`, `component`, `property`, `explanation` | Identify the change and show its explanation. |
+| `prefab`, `copy` | Show the same readable values as the window, including angles in degrees. |
+| `prefabValue`, `copyValue` | Compare the raw values without parsing labels or rounding. |
+| `prefabPath`, `copyPath`, `prefabPosition`, `copyPosition` | Show asset paths or distinguish a sibling reorder from a change of parent. |
+| `list`, `placement`, `local`, `unavailable` | A list changes as a unit. Root placement has separate rules. An external link stays local. A retained change without a target has no row action. |
+| `canApply`, `canRevert` | Offer only the eligible actions. A read-only source prevents Apply but permits Revert on a writable copy. |
+
+A key identifies which difference to act on. The command looks up its current values again.
+Read the list again after an edit. A missing or unavailable row gives `STALE_STATE`.
+The command still checks the document and the source on disk, and the requested change
+must make sense on its own.
+
+- **Apply** writes the selected change to the source. Applying all changes to a direct scene
+  copy includes its root name, position, rotation, and scale. Position alone enables neither
+  the Apply button nor a row Apply. An inner Apply keeps the inner source's root name and
+  transform. A link outside the copy cannot be applied as a row.
+- **Revert** changes this copy. Revert All keeps the root name and transform but can discard
+  unavailable overrides. A single position Revert can restore the inherited position.
+  In the `prefab.revert` reply, `overrides` counts only the overrides that Revert dropped.
+  It can be zero when you restore placement or when another field keeps the same component
+  overridden. Query `prefab.changes` again for the current banner count.
+
+In an open prefab, Revert belongs to the draft's history. Apply writes the inner source, rejoins
+the outer draft, and marks it dirty. Its Undo belongs to the project. Return to the scene before
+sending `history.undo` without a document. Discarding the outer draft leaves the inner file edit
+in place. Saving the outer draft adds a separate file step.
+
+The first Apply can convert older scenes and prefabs that hold copies. Check `converted` in
+the reply. History uses `prefab.restore_files` to replay file contents. If only the main edit
+fits, `leftConverted` names the files that Undo will leave converted. If import or the draft
+rejoin fails, the editor attempts to roll back the writes.
+
+#### Unpack a Copy
 
 `prefab.unpack {entity, recursive?}` (`mutates`, `requires_scene`) removes the prefab markers of the instance that holds
 the entity (any entity of it names it), so its entities become plain entities, and answers `{guid, entities, revision}`:
@@ -693,16 +731,9 @@ stays an instance, whole: its root and members keep their markers, and `entities
 `recursive: true` the nested instances are unpacked too. Undo puts back exactly the markers the unpack removed, and
 nothing else.
 
-`prefab.apply {entity}` refuses an instance whose root no longer links to the root of its own prefab, with
-`INVALID_ARGS` before it writes. That is so for an instance that came into the scene as part of another prefab: its
-root links to an entry of the outer one, and applying it would give the inner prefab new entry guids. The message names
-both prefabs: apply the outer one, or change the inner one on an instance of its own. Applying the outer prefab leaves
-the links of the instances nested in it as they are.
-
-The redo of `prefab.create` and `prefab.apply` writes the recorded bytes back instead of capturing the entities again,
-so the prefab's entry guids stay the same through any number of undos and redos. Undo and redo also put the links of
-the scene's entities back, found by their guids, which marks the scene changed. A `prefab.apply` made while playing
-keeps only its file for history: its links belonged to the running scene.
+Applying a copy that would make its prefab contain itself, even indirectly, fails before
+writing the file. See [Connected Copies](../../../engine/scene/guides/scene-files-and-prefabs.md#connected-copies)
+for the scene operations behind these commands.
 
 ### Working with script assets
 
@@ -808,7 +839,8 @@ scripts look for them, and `play.stop` stops it after the scripts' `OnDestroy`. 
 answers `ASSET_NOT_FOUND`, and one that cannot be read or is not a registry `IO_ERROR`; the editor then stays editing.
 The game's sound follows as well: `play.pause` fades it out and holds it, `play.resume` lets it go on from there,
 `play.step` lets it go on for the forced frame, and `play.stop` ends every sound and gives the mix groups back
-the volume and the pause they had at `play.start`. No audio source starts while editing or paused.
+the volume and the pause they had at `play.start`. Scene audio sources wait while editing or paused.
+Sound tabs can play previews while editing. `play.start` stops those previews.
 `profiler.frame_stats` has two fields of the same names that are instead the engine's clocks (`engine_time.time` and
 `fixedStepIndex`, the clocks game code reads) since the engine started: they run on across play sessions, and
 `project.open` restarts them. `cpuMs`, `averageCpuMs` and `history` are a frame's time less the frame pacer's sleep,
@@ -1002,21 +1034,17 @@ and `persist.applied {applied, skipped, undoLabel}` follows the stop that applie
 
 ### Unsaved changes
 
-The scene has unsaved changes while it differs from its file. `editor.state` reports the flag as `scene.dirty` and
-`scene.info` as `dirty`, and the editor window shows it as a dot beside the scene's name in the Hierarchy
-([Unsaved changes](workspace-ui.md#the-title-area-and-unsaved-changes)). The window also keeps a copy to recover them
-from ([Autosave and recovery](workspace-ui.md#autosave-and-recovery)); a headless session keeps none.
+Read `scene.dirty` in `editor.state` or `dirty` in `scene.info`. In the window the
+[Hierarchy](workspace-ui.md#the-title-area-and-unsaved-changes) shows the mark.
+The window also keeps a [recovery copy](workspace-ui.md#autosave-and-recovery).
 
-- A `mutates` command that succeeds marks the scene dirty, unless it is `no_undo` or `on_disk`. An `on_disk`
-  command changes the project's files, not the scene, so the `asset.*` commands that write, `prefab.apply`,
-  `project.set_settings`, `project.move_scripts`, `script.create`, `script.write`, `script.delete`, `ui.create`,
-  `ui.edit` and `ui.generate` leave the flag as it was. A delete that clears or replaces references in the open scene
-  ([below](#deleting-scenes-and-exporting)) changes the scene and marks it. The
-  `no_undo` scene commands set it themselves: `scene.new` and the two saves clear it.
-- `history.undo` and `history.redo` follow the same rule for each command they run: undoing an `asset.set` leaves
-  the flag alone, undoing an `entity.create` marks the scene. An `editor.batch` marks it through its children, an
-  asynchronous command when it completes, and a module's command when it `mutates`, needs a scene and is not
-  `on_disk`. An undo or redo step that fails part way marks it.
+- A recorded scene edit marks the scene dirty. A batch does this through its children.
+  File-only edits such as `asset.set` leave the mark alone. A delete that replaces references
+  in the open scene changes the scene too.
+- A completed `history.undo` or `history.redo` that returns to the saved step clears the mark.
+  Replacing the saved step with another edit at the same depth does not clear it.
+  An open prefab has its own saved step and reports its own `dirty` flag.
+- `scene.new` and successful scene saves clear the scene mark.
 - `scene.open`, `scene.close` and a `project.open` clear it.
 - `play.start` records the flag and `play.stop` puts it back, since the restored scene is the one of before play.
   A restore that fails sets it (the emptied scene differs from its file), and so do the pinned values `play.stop`
@@ -1119,9 +1147,10 @@ sub-asset whose cooked data changed, also when the asset's type stays the same. 
 the asset loaded changes to the new version a few frames later (`editor.wait_frames`; `asset.info` answers `state`), and
 a same-type reload that fails keeps the old version. A reload asked for while the asset is still loading an earlier
 version is remembered and read once that load ends, so after several quick edits the asset ends on the last one, or
-keeps the last version that loaded if that one fails to load. Instances of a prefab already in the scene keep their
-values: `prefab.revert` rebuilds one from the new prefab. The undo and redo of an `asset.import` that replaced a file,
-of `asset.set`, of `prefab.apply` and of an importer change refresh what is loaded the same way. A load that had
+keeps the last version that loaded if that one fails to load. In Edit, connected copies follow a published
+prefab and keep their own overrides. Use [Revert](#compare-and-change-one-copy) to drop an override.
+Undo and Redo of an `asset.import` that replaced a file, of `asset.set`, and of an importer change
+also refresh loaded assets. A load that had
 failed is tried again too: after a successful cook, the
 asset and each of its sub-assets that had failed to load are retried, also when the cooked data is unchanged (a missing
 or damaged cooked file rebuilt as it was).

@@ -88,7 +88,9 @@ ui/                    editor_layer, editor_workspace (+ editor_workspace_layout
                        default layout; editor_workspace_menus.cpp: menus, shortcuts, dialogs, the unsaved-changes
                        question; editor_workspace_script_menus.cpp: Assets' Compile scripts, the New Script dialog,
                        Entity's Attach Script... and Create Prefab..., their dialogs, and the answers they wait
-                       for through support::tracked_command), editor_panel, hierarchy_cache,
+                       for through support::tracked_command), script_attachment (the same Attach Script checks
+                       for Add Component and .cs drops on the Hierarchy, Scene and Inspector), editor_panel,
+                       hierarchy_cache,
                        property_drawer, skylight_rows (Planet radius shown and stored in km),
                        gizmo_controller, imgui_frame_scope, start_screen, status_bar,
                        prompt (every question the editor asks), theme_applier, editor_icon (+ generated
@@ -114,6 +116,31 @@ Each canvas can use the renderer's resident texture or hold up to 256 preview ti
 including one for the full image. The worker handles file reads. The main thread admits
 at most one tile upload across the tabs per frame.
 
+## Sound Tabs
+
+A Sound tab uses the same file identity and pending edits as Pictures. A low-priority job opens the
+import by payload hash, then scans PCM or decodes a stream in blocks into at most 8,192 peaks per
+channel. Closing the tab or replacing the import cancels the read and stops its voice. The job owns
+the cache location and its answer, so it can finish after the project closes.
+Each tab owns its seek position, loop flag, and listening gain. The editor ends these voices before
+Play starts scripts and before releasing the engine. After Stop, listening waits until the last game
+voices have faded and the mixer gains are back.
+
+## Model Tabs
+
+A Model tab holds the imported model and its dependencies through the asset manager. It composes
+the node matrices in parent order in a private world. Only mesh instances, a ground plane, and
+a directional light enter that world. The model's own lights, cameras, and generated prefab stay out.
+The display uses the same scene picture and material bindings as Scene. The kit clips wireframe
+and collision edges to the last camera that drew the picture.
+
+The workspace gives one changed, visible tab the next available extraction through
+`application::preview_world`. Tabs take turns. Beside Scene or Game they wait at least one level
+frame and a thirtieth of a second between model pictures. The game keeps its input rectangle.
+A held view keeps its target, including any UI already drawn on it. A visible prefab shares the
+same turns after its first picture. A prefab drag, flight, or queued capture reserves the frame.
+Without a renderer the import settings and measurements remain available.
+
 ## Prefab Documents
 
 `prefab.open` returns a document number. The dispatcher routes commands carrying that number
@@ -125,6 +152,20 @@ Draft Undo belongs to the open view. `prefab.save` checks the file again, record
 in project Undo, and updates the draft's saved position in its own history. As new prefab
 versions arrive, the scene and parked drafts follow their dependencies. `prefab.close` needs
 explicit discard for unsaved changes. A model's own prefab stays read-only.
+
+For connected copies, `prefab.changes` lists stable keys beside display and stored values.
+`prefab.apply` and `prefab.revert` accept a single `change` key. Omit it for the whole copy.
+In a writable document, name the document explicitly. Revert uses that document's history.
+Apply records the child file in project history and rejoins the parent before committing the
+write. Only saving the parent writes its own overrides. Choose Back before undoing an inner
+Apply. With a read-only source the copy can still be reverted. Both actions recheck the
+mounted file before acting on a row, and only Apply needs write access to the source.
+
+The Inspector's Changes window operates on the displayed copy. Enter invokes Apply All
+when enabled and no other control consumes the key. In a scene it includes the root's
+name, position, rotation, and scale. Position alone does not enable Apply All. Inside
+another prefab it keeps the inner source's own root values. Revert All keeps the copy's
+name and placement. Hover the message above the buttons to see the destination path.
 
 ## How a command runs
 
@@ -155,6 +196,8 @@ explicit discard for unsaved changes. A model's own prefab stays read-only.
    (labelled `Undo X` / `Redo X`, or `... (failed)` after a step that broke off half-way). A mutating handler
    that returns no inverse is a logged `INTERNAL` error, never an abort. Module commands (`command_desc`)
    cannot return an inverse, so their `MUTATES` is registered as `MUTATES | NO_UNDO`.
+   Scenes and open prefabs track the saved history entry by identity. Undo and Redo clear the unsaved
+   mark there. Replacing the redo branch, clearing history, or editing without an inverse can lose that point.
    `component.set_many` resolves all targets before writing. Undo addresses every edit by the target's
    final guid and restores values in reverse order, even across a guid swap. Local transform edits use
    `scene::storable_rotation`. A batch assembles each rotation before validating it, so intermediate coordinates
@@ -1133,9 +1176,8 @@ request includes `discard: true`. Saving a scene leaves those settings waiting.
 editor. Game and entity cameras use their own post-processing switch. Disabling effects keeps configured values.
 
 The shell after editor UX round 2 (2026-12-09):
-- Title area (the kit menu bar, `editor_workspace_menus.cpp`): the project name, "/", the scene file name and, only
-  while that scene has unsaved changes, a 7 px dot in the play tone with the tooltip "Unsaved changes"
-  (`TITLE_UNSAVED_KEY`). It is the editor's one unsaved-changes indicator.
+- Unsaved changes: the first Hierarchy row shows a dot in the play tone beside the scene name, with the tooltip
+  "Unsaved changes" (`hierarchy_panel::UNSAVED_KEY`), only while the scene differs from its saved step.
 - Toolbar (`toolbar_panel`): Select (no transform handles, Q), Move, Rotate, Scale (the universal gizmo stays off the
   toolbar); the local/global space toggle (18 px icons); Snap; then Play/Pause (one toggle, lit in the play tone while
   paused), Stop and Step (Step pauses first when playing), all laid out in `draw_play_controls`. No state text, no
