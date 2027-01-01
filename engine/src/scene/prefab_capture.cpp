@@ -3612,7 +3612,10 @@ namespace {
         } else if (!one.part.starts_with(prefix)) {
             return inseparable(one);
         } else if (prefix.size() == 1 && root_value(one, prefix, fields)) {
-            const auto original = inner.find(inner.user, shown.markers[copy]);
+            const auto original = inner.find ? inner.find(inner.user, shown.markers[copy]) : nullptr;
+            if (!original || original->table.empty()) {
+                return inseparable(one);
+            }
             CONJURE_TRY_ASSIGN(const view defaults, view::make(*original, ids, text.name));
             file_instance source = {};
             root_fields(source, defaults, 0, ids, fields);

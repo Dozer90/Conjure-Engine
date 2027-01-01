@@ -3420,6 +3420,97 @@ TEST_SUITE("scene/prefab_scene_text") {
         }
     }
 
+    TEST_CASE("plan_scene_apply - one move changes the parent without publishing a value on the moved part") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        const auto source = wheel_with_hub();
+        cook(fixture, asset(1), source);
+        cook(fixture, asset(2), car());
+        text_shelf texts = {};
+        texts.add(asset(1), source);
+        texts.add(asset(2), car());
+        auto level = level_file();
+        level.changes.push_back(values({50, 2}, set_speed(9.0f)));
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level);
+        const auto kept = open_level(fixture, fs);
+        const auto root = root_named(fixture, "spare");
+        const auto rim = child_named(fixture, root, "rim");
+        const auto hub = child_named(fixture, root, "hub");
+        drag(fixture, rim, hub);
+        const auto prefabs = scene::published_prefabs(&fixture.assets);
+        const scene::copy_change one = {at({50, 2}), scene::copy_change::operation::MOVE};
+        const auto applied = scene::plan_scene_apply(fixture.active(), *kept, root, texts.lookup(), prefabs, &one);
+        CONJURE_REQUIRE_OK(applied);
+        const auto &parts = applied->file.entities;
+        const auto moved = std::ranges::find(parts, id(2), &scene::file_entity::guid);
+        REQUIRE(moved != parts.end());
+        CHECK(moved->place.parent == at({41}));
+        CHECK(moved->components.root()["test.speed"]["value"].as_f64() == 2.0);
+        const auto reverted = scene::plan_scene_step(
+          fixture.active(), *kept, root, scene::scene_step::REVERT, {}, prefabs, nullptr, &one
+        );
+        CONJURE_REQUIRE_OK(reverted);
+        (void) bring(fixture, *kept, *reverted);
+        CHECK(fixture.active().tree().parent_of(rim) == root);
+        CHECK(speed_of(fixture, rim) == doctest::Approx(9.0f));
+    }
+
+    TEST_CASE("plan_scene_apply - a list field owns every element but not its switch or neighbouring field") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        static constexpr ecs::keyed_list_hook ACTIONS = {"items", "kind", "data", "on", "links", &fill_action};
+        auto actions = ecs::describe_component<join_actions>();
+        actions.serializer.writeJson = &write_actions;
+        actions.serializer.readJson = &read_actions;
+        actions.serializer.remapEntities = &remap_actions;
+        actions.serializer.keyedList = &ACTIONS;
+        CONJURE_REQUIRE_OK(fixture.registry.register_described(actions));
+        auto source = wheel();
+        source.entities[1].components.set("test.join_actions", text(
+          R"({"items":[{"kind":9,"on":true,"data":{"points":[1,2],"weight":7}}]})"
+        ));
+        cook(fixture, asset(1), source);
+        cook(fixture, asset(2), car());
+        text_shelf texts = {};
+        texts.add(asset(1), source);
+        texts.add(asset(2), car());
+        auto level = level_file();
+        level.changes.push_back(values(
+          {50, 2},
+          R"({"test.join_actions":{"list":[{"kind":9,"nth":0,"on":false,"set":{"points":[3,4,5],"weight":8}}]}})"
+        ));
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level);
+        const auto kept = open_level(fixture, fs);
+        const auto root = root_named(fixture, "spare");
+        const auto prefabs = scene::published_prefabs(&fixture.assets);
+        const scene::copy_change one = {
+          at({50, 2}), scene::copy_change::operation::FIELD, "test.join_actions", "points", 0
+        };
+        const auto check = [](const scene::prefab_file &result) {
+            REQUIRE(result.changes.size() == 1);
+            const auto row = result.changes[0].components.root()["test.join_actions"]["list"][0];
+            REQUIRE(row.contains("on"));
+            CHECK_FALSE(row["on"].as_bool());
+            CHECK(row["set"]["weight"].as_i64() == 8);
+            CHECK_FALSE(row["set"].contains("points"));
+        };
+        const auto applied = scene::plan_scene_apply(fixture.active(), *kept, root, texts.lookup(), prefabs, &one);
+        CONJURE_REQUIRE_OK(applied);
+        check(applied->scene);
+        REQUIRE(applied->file.entities.size() == 3);
+        const auto item = applied->file.entities[1].components.root()["test.join_actions"]["items"][0];
+        CHECK(item["on"].as_bool(true));
+        CHECK(item["data"]["weight"].as_i64() == 7);
+        CHECK(core::json::document::from_value(item["data"]["points"]) == text("[3,4,5]"));
+        const auto reverted = scene::plan_scene_step(
+          fixture.active(), *kept, root, scene::scene_step::REVERT, {}, prefabs, nullptr, &one
+        );
+        CONJURE_REQUIRE_OK(reverted);
+        check(*reverted);
+    }
+
     TEST_CASE("plan_scene_step - one reverted field follows later edits and leaves its neighbours alone") {
         scene_fixture fixture = {};
         register_types(fixture);
