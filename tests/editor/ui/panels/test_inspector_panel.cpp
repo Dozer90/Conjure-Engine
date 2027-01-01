@@ -1192,7 +1192,10 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK_FALSE(can_choose(PASTE_VALUES));
         const auto cursor = editor.context().undo().cursor();
         const testing::log_capture logs;
-        rig.choose(PASTE_NEW);
+        {
+            const editor_test::info_log_scope infoLines = {};
+            rig.choose(PASTE_NEW);
+        }
         CHECK(logs.contains(core::log_level::INFO, "skipped 1 object"));
         CHECK(value_of(editor, second, LAMP) == value_of(editor, first, LAMP));
         CHECK(editor.context().undo().cursor() == cursor + 1);

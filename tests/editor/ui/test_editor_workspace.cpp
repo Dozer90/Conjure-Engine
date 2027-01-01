@@ -2363,6 +2363,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(zoom("156 %"));
         press_key(editor, workspace, scope, ImGuiKey_F);
         CHECK(zoom("100 %"));
+        editor.log().allow_errors();        // the broken picture below is meant to fail
         editor_test::write_file_with_folders(path, "Broken picture");
         CHECK_FALSE(editor.send("asset.reimport", core::json::object({{"asset", "map.png"}})).ok);
         frame();
