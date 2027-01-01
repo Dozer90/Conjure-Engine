@@ -3663,6 +3663,51 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(editor.context().revision() == revision);
     }
 
+    TEST_CASE("inspector_panel - a narrow Inspector gives Changes... a line of its own, and cuts no label") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Car");
+        (void) editor.ok("prefab.create", core::json::object({
+          {"entity", root}, {"path", "assets://Car.prefab.json"}
+        }));
+        select(editor, root);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto bounds_at = [&](f32 width) {
+            draw(editor, panel, scope, ImVec2(width, 1800.0f));
+            draw(editor, panel, scope, ImVec2(width, 1800.0f));
+            std::vector<kit::rect> found = {};
+            for (const auto key : {inspector_panel::CHANGES_PREFAB_KEY, inspector_panel::REVERT_PREFAB_KEY,
+              inspector_panel::APPLY_PREFAB_KEY}) {
+                found.push_back(CONJURE_REQUIRE_NOT_NULL(record().find(key)).bounds);
+            }
+            found.push_back(CONJURE_REQUIRE_NOT_NULL(record().find("prefab")).bounds);
+            // What follows the header keeps clear of it.
+            for (const kit::record_item &item : record().items()) {
+                if (item.kind == kit::widget_kind::SECTION) {
+                    CHECK(item.bounds.min.y >= found[2].max.y);
+                }
+            }
+            return found;
+        };
+        const auto wide = bounds_at(440.0f);
+        CHECK(wide[0].min.y == wide[1].min.y);
+        CHECK(wide[1].min.y == wide[2].min.y);
+        CHECK(wide[0].width() == doctest::Approx(wide[1].width()));
+        CHECK(wide[1].width() == doctest::Approx(wide[2].width()));
+        CHECK(wide[0].max.x < wide[1].min.x);
+        CHECK(wide[1].max.x < wide[2].min.x);
+        const auto narrow = bounds_at(200.0f);
+        CHECK(narrow[0].max.y < narrow[1].min.y);
+        CHECK(narrow[1].min.y == narrow[2].min.y);
+        CHECK(narrow[0].min.x == narrow[1].min.x);
+        CHECK(narrow[0].max.x == narrow[2].max.x);
+        CHECK(narrow[1].max.x < narrow[2].min.x);
+        CHECK(narrow[0].width() == doctest::Approx(narrow[3].width()));
+        CHECK(narrow[1].width() == doctest::Approx(narrow[2].width()));
+    }
+
     TEST_CASE("inspector_panel - a prefab instance's root shows its banner with Revert and Apply") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Cell");

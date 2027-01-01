@@ -2088,21 +2088,26 @@ namespace conjure::editor::ui {
         const f32 nameHeight = kit::height_of(kit::field_height::REGULAR, tokens);
         const f32 bannerHeight = kit::banner_height(kit::tone::PREFAB, shownSpans, metrics, tokens);
         const f32 applyHeight = kit::height_of(kit::control_height::SMALL, tokens);
+        constexpr kit::button_props SHOW_CHANGES = {
+          .label = "Changes...", .height = kit::control_height::SMALL, .compact = true, .fill = true
+        };
+        const f32 blockWidth = std::max(1.0f, grid.width() - 2.0f * side);
+        // Changes..., Revert and Apply share a line in thirds while the longest label fits its own.
+        const bool oneLine = (blockWidth - 2.0f * gap) / 3.0f >= kit::measure(SHOW_CHANGES, metrics, tokens).x;
         if (!mSelection) {
             take_apply_answer(context, guid);
         }
         // A copy: a press of Apply below changes it, and the block is measured for this one.
         const std::string problem = prefabPath.empty() ? std::string() : mApplyProblem;
-        const f32 problemWidth = std::max(1.0f, grid.width() - 2.0f * side);
         const f32 problemLine = metrics.measure(kit::type_role::BODY, "Ag").y;
         f32 problemHeight = 0.0f;
         const auto count_line = [&problemHeight, problemLine](std::string_view) {
             problemHeight += problemLine;
         };
-        kit::detail::for_each_wrapped_line(problem, problemWidth, metrics, kit::type_role::BODY, count_line);
+        kit::detail::for_each_wrapped_line(problem, blockWidth, metrics, kit::type_role::BODY, count_line);
         f32 content = nameHeight;
         if (showPrefab) {
-            content += gap + bannerHeight + gap + applyHeight;
+            content += gap + bannerHeight + (oneLine ? 1.0f : 2.0f) * (gap + applyHeight);
         }
         if (!problem.empty()) {
             content += gap + problemHeight;
@@ -2209,19 +2214,20 @@ namespace conjure::editor::ui {
                 }
                 kit.set_host(previous);
             }
-            const kit::rect actions = lines.take(applyHeight);
-            const f32 third = std::max(0.0f, (actions.width() - 2.0f * gap) / 3.0f);
-            const auto control = math::vec2(third, actions.height());
-            const auto changesSlot = kit::rect::at(actions.min, control);
-            const auto revertSlot = kit::rect::at({changesSlot.max.x + gap, actions.min.y}, control);
-            const kit::rect applySlot{math::vec2(actions.max.x - third, actions.min.y), actions.max};
+            kit::rect changesSlot = lines.take(applyHeight);
+            const kit::rect actions = oneLine ? changesSlot : lines.take(applyHeight);
+            const f32 parts = oneLine ? 3.0f : 2.0f;
+            const f32 part = std::max(0.0f, (actions.width() - (parts - 1.0f) * gap) / parts);
+            if (oneLine) {
+                changesSlot.max.x = changesSlot.min.x + part;
+            }
+            const kit::rect applySlot{math::vec2(actions.max.x - part, actions.min.y), actions.max};
+            const f32 revertLeft = applySlot.min.x - gap - part;
+            const auto revertSlot = kit::rect::at({revertLeft, actions.min.y}, {part, actions.height()});
             const kit::id_scope prefabOwner(mActionScope);
             {
                 const kit::disabled_scope stop(playing);
-                const kit::button_props show = {
-                  .label = "Changes...", .height = kit::control_height::SMALL, .compact = true, .fill = true
-                };
-                if (kit::button(CHANGES_PREFAB_KEY, show, changesSlot)) {
+                if (kit::button(CHANGES_PREFAB_KEY, SHOW_CHANGES, changesSlot)) {
                     mChanges = std::make_unique<copy_changes_window>();
                 }
                 (void) kit::tooltip(playing ? "Stop Play to compare a copy with its prefab." :
@@ -2268,7 +2274,7 @@ namespace conjure::editor::ui {
                 kit::label({line, kit::type_role::BODY, kit::colour_token::ERR}, at);
                 lineTop += problemLine;
             };
-            kit::detail::for_each_wrapped_line(problem, problemWidth, metrics, kit::type_role::BODY, draw_line);
+            kit::detail::for_each_wrapped_line(problem, blockWidth, metrics, kit::type_role::BODY, draw_line);
         }
 
         if (createdInPlay) {
