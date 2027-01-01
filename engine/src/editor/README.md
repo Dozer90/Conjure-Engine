@@ -155,6 +155,8 @@ explicit discard for unsaved changes. A model's own prefab stays read-only.
    (labelled `Undo X` / `Redo X`, or `... (failed)` after a step that broke off half-way). A mutating handler
    that returns no inverse is a logged `INTERNAL` error, never an abort. Module commands (`command_desc`)
    cannot return an inverse, so their `MUTATES` is registered as `MUTATES | NO_UNDO`.
+   Scenes and open prefabs track the saved history entry by identity. Undo and Redo clear the unsaved
+   mark there. Replacing the redo branch, clearing history, or editing without an inverse can lose that point.
    `component.set_many` resolves all targets before writing. Undo addresses every edit by the target's
    final guid and restores values in reverse order, even across a guid swap. Local transform edits use
    `scene::storable_rotation`. A batch assembles each rotation before validating it, so intermediate coordinates

@@ -1693,6 +1693,7 @@ namespace conjure::editor {
         if (context.scripting != nullptr) {
             // The file still has what the struct lost, until somebody saves over it: closing the scene asks.
             context.scripting->on_component_values_dropped = core::delegate<void()>::bind([this]() {
+                mUndo.forget_save_point();
                 if (!mPlay->is_editing()) {
                     mPlay->dirty_after_stop();
                 } else if (mSceneOpen) {

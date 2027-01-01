@@ -932,7 +932,7 @@ namespace conjure::editor {
         CONJURE_TRY_ASSIGN(auto view, support::prepare_view(context, std::move(draft), item.details.path));
         view->dirty = true;
         view->humanEdits = true;
-        view->atStart = false;
+        view->history.forget_save_point();
         view->separate = !same || view->fromModel || !view->writable;
         view->conflict = view->separate;
         if (view->separate) {

@@ -72,14 +72,7 @@ namespace conjure::editor {
     void prefab_view::mark_saved() {
         dirty = false;
         humanEdits = false;
-        atStart = !history.can_undo();
-        floor = history.mFloor;
-        saved.reset();
-        if (!atStart) {
-            const auto &row = history.mEntries[history.cursor() - 1];
-            row->coalesceKey = 0;   // never merge the next drag across the saved position
-            saved = row;
-        }
+        history.mark_saved();
         text = std::make_shared<const scene::scene_text>(draft.kept);
     }
 
@@ -126,9 +119,7 @@ namespace conjure::editor {
     }
 
     void prefab_view::update_mark() {
-        // A new branch can have the same cursor as Save. Compare the actual retained entry.
-        dirty = history.can_undo() ? saved.lock() != history.mEntries[history.cursor() - 1] :
-          !atStart || floor != history.mFloor;
+        dirty = !history.at_save_point();
     }
 
     bool support::draft_command(std::string_view name) {

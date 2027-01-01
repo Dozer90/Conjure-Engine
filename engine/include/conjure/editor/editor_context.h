@@ -1324,7 +1324,7 @@ namespace conjure::editor {
             /// <summary>
             /// True when the open scene differs from its file (04_editor.md D12). A successful undoable mutation
             /// that is not ON_DISK marks it dirty (an ON_DISK command changes the project's files, not the scene);
-            /// history.undo and history.redo do so through the commands they dispatch; NO_UNDO commands
+            /// Undo and Redo clear the mark on returning to the saved step. NO_UNDO commands
             /// (scene.save, scene.new, ...) manage the flag themselves; play.stop puts back the flag of before
             /// play, or sets it after a failed restore or when pinned values were applied (code sweep F473).
             /// </summary>

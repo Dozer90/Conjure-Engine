@@ -749,6 +749,29 @@ TEST_SUITE("editor/prefab_draft") {
         CHECK(editor_test::read_text_file(edit.path) == saved);
     }
 
+    TEST_CASE("prefab edit - the saved row is still the starting position when only newer edits fit") {
+        wheel_editor edit(false);
+        auto &context = edit.context;
+        const auto id = core::uuid(1, 10).to_string();
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        view.history.set_max_depth(1);
+        (void) local(context, "entity.rename", named(id, "Saved"));
+        CONJURE_REQUIRE_OK(editor::support::save_view(context, view.address()));
+        (void) local(context, "entity.rename", named(id, "Newer"));
+        REQUIRE(view.dirty);
+        REQUIRE(view.history.size() == 1);
+        (void) local(context, "history.undo");
+        CHECK(view.scene.name_of(view.root).view() == "Saved");
+        CHECK_FALSE(view.dirty);
+        (void) local(context, "history.redo");
+        CHECK(view.dirty);
+        (void) local(context, "entity.rename", named(id, "Newest"));
+        (void) local(context, "history.undo");
+        CHECK(view.scene.name_of(view.root).view() == "Newer");
+        CHECK(view.dirty);
+    }
+
     TEST_CASE("prefab edit - a parked parent follows a child save and keeps its own undo") {
         wheel_editor edit;
         auto &context = edit.context;

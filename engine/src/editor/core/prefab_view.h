@@ -74,9 +74,6 @@ namespace conjure::editor {
         event_broadcaster events = {};
         undo_stack history = {};
         command_dispatcher commands;
-        std::weak_ptr<undo_entry> saved = {};
-        u64 floor = 0;
-        bool atStart = true;
         ecs::entity root = {};
         ecs::entity selected = {};
         core::uuid openChild = {};

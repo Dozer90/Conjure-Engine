@@ -692,6 +692,9 @@ namespace conjure::editor {
                 // history and open transactions can refer to these ids once repair is done.
                 mUndo->trim_links();
             }
+            if (!canRestore && !mUndo->frozen()) {
+                mUndo->forget_save_point();
+            }
             outDetails.set("batchUnchanged", canRestore);
             // A file command such as prefab.apply may also change the scene's links.
             const bool restoreMark = canRestore && mContext->scene_dirty() != wasDirty;
@@ -1493,6 +1496,12 @@ namespace conjure::editor {
             mContext->start_new_history(request.command, outcome.label, outcome.unrecordedReason);
             outcome.result.set("unrecorded", true);
         }
+        // A file step since Save may have moved the cursor without editing this scene. Remember
+        // the clean position before recording, including the first edit of a batch or drag.
+        if (recorded && !mUndo->frozen() && !has_flag(flags, command_flags::ON_DISK) &&
+            !outcome.unrecorded && !mContext->scene_dirty()) {
+            mUndo->mark_saved();
+        }
         record_outcome(flags, request, outcome);
         // Only a scene edit makes the scene differ from its file. An ON_DISK command changes the project's files,
         // not the scene (code sweep F473); a NO_UNDO one (editor.batch) leaves the flag to the commands it runs. An
@@ -1688,6 +1697,9 @@ namespace conjure::editor {
         if (!outcome.inverse.has_value()) {
             // A programmer error in the handler, never a reason to abort the editor: the mutation stands and is
             // simply not undoable.
+            if (!mUndo->frozen() && !has_flag(flags, command_flags::ON_DISK)) {
+                mUndo->forget_save_point();
+            }
             CONJURE_LOG_ERROR(
               LOG_EDITOR,
               "{}: mutating command '{}' returned no inverse; the edit is not recorded for undo",
