@@ -217,19 +217,20 @@ editing state, an asset database, and no pending prefab request.
 - *Script Errors* says how many errors there are above a `kit::list_view` of files, lines, and messages, the warnings
   among them. After `MAX_ERROR_ROWS` (10) the list scrolls. Clicking a diagnostic for a C# file within the assets, or
   Open Script, calls `script.open`.
-- *Attach script* lists the sorted, de-duplicated union of the scripts among `script.list`'s
-  `scripts[].classes[]` and its `loadedClasses`, read once as the dialog opens, and sends
-  `script.attach {entity, className}`. With no class, Attach is disabled and a hint says that no script was found,
-  what a script is, how to make one, and to compile first when its base class comes from a library. When `script.list`
-  was refused, its message shows in the problem line instead and the hint is left out.
+- *Attach Script* lists the script classes from `script.list`'s `scripts[].classes[]` and `loadedClasses`
+  once each, in sorted order. With no classes, Attach is disabled and the dialog explains how to
+  make a script or shows the error from `script.list`. The dialog reads the list on opening and
+  checks it again on Attach. It sends `script.attach {entity, className}` for each of the original
+  objects that lacks the chosen class.
 - *Create Prefab* takes a name, filled in from the entity's, and a folder of the assets, `prefabs` to begin with. In
   the filled-in name every character but an ASCII letter, a digit, `-`, `_`, and a space becomes `_`, and a name that is
   empty or all spaces gives `prefab`. It sends `prefab.create {entity, path}`, never wrapped in `editor.batch`, so the
   main thread stays free while the new prefab loads.
 
-Attach script and Create prefab act on the entity that was primary as they opened; when it was destroyed meanwhile
-they say "The entity is gone: select another one." Compile scripts and Create prefab wait for their answers through
-two `support::tracked_command`s, which `poll_script_requests` takes once per frame, before the dialogs draw:
+Create Prefab keeps the primary object from when the dialog opened. If that object or an Attach
+Script target disappears, the dialog asks for another selection. Compile scripts and Create Prefab
+use separate `support::tracked_command`s. Each frame, `poll_script_requests` checks for their
+answers before the dialogs draw.
 
 - On success, Compile scripts logs warnings and the duration. When `can_run_scripts()` is true, the workspace
   requests `script.reload` unless a waiting Play has already loaded that build. If the build went stale during

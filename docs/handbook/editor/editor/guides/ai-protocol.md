@@ -777,7 +777,8 @@ that a script declares `to`: look it up with `script.list` first. When both name
 `from`, the scene, its revision and the undo history stay as they are. While playing or paused it answers
 `WRONG_PLAY_STATE`. On a prefab instance the change is an override until `prefab.apply`.
 
-`script.attach` adds another entry. Use it only when the object needs an additional script.
+Use `script.attach` for a different class. An object can have a given class only once.
+Both attachment and relinking to another class already on the object fail with `INVALID_ARGS`.
 
 ### Play mode
 

@@ -267,12 +267,16 @@ deletion does not offer, turns `warnUnrecorded` off. Cancel changes nothing.
 A menu action that opens, makes or closes a scene while a protocol client has a transaction open is refused with "A
 connected program is in the middle of a grouped change. Try again when it is done."
 
-Attach Script and Create Prefab act on the entity that was primary when the dialog opened, and say so when it was
-destroyed meanwhile. Attach Script lists the scripts `script.list` finds in the project's sources and the
-classes the running scripting runtime has loaded; when that command is refused, the dialog says why. Create Prefab takes
-a name, filled in from the entity's, and a folder of the assets, `prefabs` to begin with, and its Create button waits
-while the request does. A refusal stays in the dialog and a success closes it. Cancel only closes the dialog: the
-request still completes, and a later refusal is a message.
+Attach Script remembers the selected objects when it opens. It lists the classes `script.list` finds
+in the source or the running game. A class already on all the objects is disabled. Attach checks
+the selection's original objects and the class declaration again, then sends `script.attach` only
+for objects missing that class. The Console reports how many it skipped in a mixed selection.
+
+Create Prefab remembers the primary object, suggests a name from it, and starts in `prefabs`.
+Create checks that the object still exists before sending `prefab.create`. The button stays
+disabled while the request runs. Success closes the dialog. A refusal leaves the reason in it.
+Cancel closes the dialog without cancelling a request already sent. A later refusal appears
+as a message.
 
 <a id="the-title-area-and-unsaved-changes"></a>
 ### Unsaved changes
@@ -400,7 +404,7 @@ its window; a panel drawn on its own (a test) keeps its title. The built-in pane
 | `asset_properties_panel` (`conjure/editor/ui/panels/asset_properties_panel.h`) | Properties | the file selected in the Assets panel: its import settings, its last import's messages, and what was cooked from it, or a material's values. An edit of an import setting waits until Apply sends it in one `asset.import`; Revert drops what waits, and while the panel has the focus, Ctrl+Z takes back the last waiting edit first. A material's value is saved at once (`asset.set`). The lock keeps the shown file while another is selected. Closed by default |
 | `project_settings_panel` (`conjure/editor/ui/panels/project_settings_panel.h`) | Project Settings | the open project's settings on pages, each member edited through `project.set_settings` ([below](#the-project-settings-window)). Closed by default |
 | `preferences_panel` (`conjure/editor/ui/panels/preferences_panel.h`) | Preferences | what one person chose for the editor, whatever project is open, on the pages Graphics, Scene View, Inspector, Undo History, Themes, and Code Font, saved through `editor.preferences.set` and `editor.theme.set`. Edit > Preferences... opens it, on the start screen too. Closed by default |
-| `asset_browser_panel` (`conjure/editor/ui/panels/asset_browser_panel.h`) | Assets | a tree of the project's folders beside what the open one holds, folders first, as a list (`table_view`: name, type, and status) or as tiles (`grid_view` with `bands`), a filter over the open folder and everything below it, and an import field. The rows are built again only when `asset_database::revision()`, the registered asset types, the filter, the open folder, the folders on the disk, or the database changed, and a job lists the folders on the disk once a second. What is imported or dropped lands in the open folder; a drop runs over frames under a progress dialog and is one undo step. List and Tiles in the tool strip switch the view, saved per user as `assetsView`; the new view scrolls to the selected asset, or to its top. `look_of_asset` gives a tile its icon and band by the asset's type, or by its importer's id before the first import. A script (`.cs`) whose file is gone has no row, as only the scripts that are there compile. While a filter is typed a tile's second line names its folder. A texture's tile shows the texture itself (`ui/asset_pictures`, at most 512 pictures and 64 MiB; the asset is never loaded), and an audio clip shows as music or as a sound (`ui/clip_kinds`; the import setting `kind`, else whether the clip is streamed). A double click or Enter opens a folder, a scene (as File > Open scene does), or a script (`script.open` with the asset's path), or instantiates a prefab; it shows any other file in Properties. Every row's menu starts with Rename (F2), Cut, and Duplicate, and a folder's has Paste as well ([below](#moving-and-deleting-files)). A file's goes on with Properties, a script's with Open script and Show in folder, then Reimport, Change to music or Change to sound (audio clips), Open scene, Create prefab (glTF models; `prefab.create {asset}`, disabled while playing or paused and for a model with a problem), Instantiate, Copy UUID, and Delete. A row or a tile is dragged out with its asset's uuid ([below](#placing-an-asset)) |
+| `asset_browser_panel` (`conjure/editor/ui/panels/asset_browser_panel.h`) | Assets | a folder tree beside a list or grid of assets. [Opening an Asset](#opening-an-asset) describes activation. Drag a file by its UUID to [place it](#placing-an-asset) or use the menu to [move or delete files](#moving-and-deleting-files) |
 | `persist_panel` (`conjure/editor/ui/panels/persist_panel.h`) | Persist | the pins of the play session, each row going to its pin in the Inspector, and after a stop what it kept and skipped; a new pin brings it forward ([Persist in the workspace](#persist-in-the-workspace)) |
 | `console_panel` (`conjure/editor/ui/panels/console_panel.h`) | Console | the `console_buffer` ring with a choice of levels, a category filter that finds a part of the name in any letter case, Group duplicates (one row for equal lines, with their count), auto-scroll and clear; the levels and the grouping are kept per user. Its tab counts the warnings and errors since the last clear |
 | `history_panel` (`conjure/editor/ui/panels/history_panel.h`) | History | a Start row and the undo entries, oldest first, each with its label and who made it; a click steps the stack to that entry (`history.undo` or `history.redo` with a count and `countSkipped`, so a step skipped on the way counts and the jump stops at the clicked row); Clear. Closed by default |
@@ -444,6 +448,36 @@ class counter_panel final : public conjure::editor::ui::editor_panel {
 > drawn in a compatibility look and is deprecated ([The widget kit](widget-kit.md)).
 
 <a id="moving-and-deleting-files"></a>
+### Opening an Asset
+
+In the project's Assets panel, double-click a row or tile, or select it and press Enter.
+
+- A folder shows its contents. The workspace asks about unsaved changes before switching scenes.
+- A prefab opens in its own workspace. Choose **Instantiate** from the file's menu to place a copy
+  in the scene instead.
+- With the renderer, a picture or environment opens a [picture tab](../../user-interface.md#picture-tabs).
+- A script opens through `script.open` with the file's path. Other files open in Properties.
+
+A file's menu starts with Properties. The move actions include Rename (F2), Cut, and Duplicate.
+A folder offers Paste after Cut. File actions depend on the type. Scripts have Open script, audio
+clips can switch between music and sound, and scenes have Open scene. A glTF model without an
+import problem offers Create prefab while editing. Files also have Reimport, commands to reveal
+or copy their paths, Copy UUID, and Delete.
+
+**List and Tiles.** The panel remembers the view in `assetsView` and reveals the selected row or
+returns to the top on a switch. The table shows name, type, and status. Folders come first.
+Filtering lists files at every depth below the open folder. In the grid, a filtered tile names
+its folder on a second line. `look_of_asset` chooses the icon and band from the registered type
+or, failing that, the importer ID. `asset_pictures` reads cooked thumbnails with limits of 512
+pictures and 64 MiB. For audio, `clip_kinds` uses the import setting or checks whether the clip
+streams to distinguish music from sound.
+
+**Refresh and Import.** The panel caches the rows by database, revision, scene generation,
+registered types, filter, and folder. A background job checks folders on disk after a revision
+change or a one-second interval. A missing script source gets no row. Imports and file drops
+target the open folder or its nearest existing ancestor. A multi-file drop can run over several
+frames, with progress and one Undo.
+
 ### Moving and deleting files
 
 The Assets panel renames (F2, in place), moves (a drag onto a folder, or Cut and Paste), and copies (Ctrl+D) what is
@@ -856,10 +890,10 @@ tooltip names them.
   the value, nothing is written.
 - **Identity.** The entities are held by guid and handle. An edit in progress ends when one of them is destroyed or
   others are selected. What happens to other entities, such as a spawn during Play, does not end it.
-- **Scripts.** One component holds all the scripts of an entity, so a script's section goes by class and turn: the first
-  script of a class with the first on each other entity, the second with the second, wherever each stands in the list
-  of its entity. A field without a value of its own is compared by its class default. An edit writes only the fields that
-  changed, into what each entity holds itself. Reset takes the own value away, and during Play it writes the default.
+- **Scripts.** Objects share a script section when they all have that class, even if it occupies
+  different slots. Each object can have the class once. The Inspector compares a field without a
+  stored value by its class default. An edit writes only changed fields. Reset removes the stored
+  value while editing and writes the default during Play.
 - **What a script refuses.** No entity is changed when one of them no longer has the script, when the script could not
   read the new value, or when the game has changed the list of the edited item since the lists were compared.
 - **Lists that differ.** They share no order to edit by index, so the row is one dash in a field that takes no edit.
@@ -867,7 +901,10 @@ tooltip names them.
 - **Cost.** A still editor compares nothing again. While the game runs, values are compared again after
   `inspector_panel::OVERRIDE_RECOUNT_FRAMES` simulated frames, twice as many with 250 entities, three times as many with
   500, and so on. They are compared at once after a command, and after each step of a paused game.
-- **Not for several.** Pins, copying, Add Component, and the prefab buttons are disabled.
+- **Component values.** Copy Component Values and Copy as JSON need a single object, as do pins,
+  Add Component, and the prefab buttons. Paste Component Values can replace a shared component or
+  script class across the selection. Paste Component Values as New skips objects that already
+  have it. It cannot add a second Transform.
 
 A **Post Process Volume** has rows of its own (`draw_volume_rows`, private to the registry), in the order and under the
 headings of the table `VOLUME_ROWS` in `editor/ui/volume_rows.cpp`. A row with a tick edits two fields:
@@ -959,7 +996,7 @@ sit above the stored values, which are disabled. Both buttons are disabled durin
   `scripts/` folder of the project brings up the move question instead, if there is something to move. Then every object
   of the open scene with the missing class gets the chosen one, and the scripts are compiled. Only the class name and
   its hash change, never the fields. One Undo takes back the change and the copy.
-- **Remove** takes this entry alone, even if the object has the same class twice, and the component with its last entry.
+- **Remove** takes out the selected script entry. Removing the last entry removes the script component.
 
 On a prefab instance both buttons change the scene, and Apply takes the change to the prefab. Over the protocol, use
 [`script.relink`](ai-protocol.md#repairing-a-missing-script). The panel only notes that Locate was pressed: the
