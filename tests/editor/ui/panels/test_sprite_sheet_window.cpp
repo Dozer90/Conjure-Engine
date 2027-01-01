@@ -1032,6 +1032,14 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
         const auto original = CONJURE_REQUIRE_NOT_NULL(view.editor.context().project()).root_directory();
         view.open();
         view.grid("4", "2");
+        // In the editor, the panel and its search for the files that use the picture go before the old project does.
+        // This panel stays, so let the search end first: it reads the old project in a thread of its own.
+        view.wait_for([&view] {
+            const auto &record = view.uiKit.kit().record();
+            return std::ranges::any_of(record.items(), [&record](const kit::record_item &item) {
+                return record.text_of(item) == "Not used by any scene or prefab";
+            });
+        });
         SUBCASE("while it stands open") {}
         SUBCASE("while the import waits") {
             editor_ui_test::draw_kit_panel(view.editor, view.panel, view.scope, view.at("confirm").id);
