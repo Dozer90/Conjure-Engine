@@ -33,7 +33,6 @@ namespace conjure::editor::ui {
             changes::comparison mShown = {};
             std::string mProblem = {};
             std::string mRefusal = {};
-            std::string mBlocked = {};
             support::tracked_command mCommand = {};
             u64 mEpoch = 0;
             bool mApplyAll = false;

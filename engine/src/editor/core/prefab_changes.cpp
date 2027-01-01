@@ -617,7 +617,7 @@ namespace conjure::editor::changes {
               protocol_error_code::STALE_STATE, "'{}' changed. Wait for it to reload and check the list.", file.path
             );
         }
-        return support::require_writable(context, file.path);
+        return core::status::success();
     }
 
     core::result<comparison> inspect(editor_context &context, ecs::entity root) {
@@ -646,14 +646,19 @@ namespace conjure::editor::changes {
         result.guid = context.scene().guid_of(root).value_or(core::uuid{}).to_string();
         const auto *database = context.asset_database();
         result.file = database ? database->asset_path_of(id).value_or(id.to_string()) : id.to_string();
+        result.writable = database && support::require_writable(context, result.file).has_value();
         return result;
     }
 
     bool comparison::may_apply(const line &row) const noexcept {
-        return !row.unavailable && !row.local && (!row.placement || (!nested && row.target.field != "position"));
+        return writable && !row.unavailable && !row.local &&
+          (!row.placement || (!nested && row.target.field != "position"));
     }
 
     bool comparison::may_apply_all() const {
+        if (!writable) {
+            return false;
+        }
         return count != 0 || std::ranges::any_of(rows, [this](const line &row) {
             return row.placement && may_apply(row);
         });

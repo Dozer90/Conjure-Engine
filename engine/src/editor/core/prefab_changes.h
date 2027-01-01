@@ -52,6 +52,7 @@ namespace conjure::editor {
             std::string file = {};
             std::string guid = {};
             bool nested = false;
+            bool writable = true;
             [[nodiscard]] bool may_apply(const line &row) const noexcept;
             [[nodiscard]] bool may_apply_all() const;
             u32 count = 0;

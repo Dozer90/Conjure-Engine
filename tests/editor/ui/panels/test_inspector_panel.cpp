@@ -35,6 +35,7 @@
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
@@ -59,6 +60,7 @@
 #include "conjure/modules/module_manager.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
+#include "conjure/scene/register.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/null_script_host.h"
@@ -3140,6 +3142,72 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             CHECK(editor.context().undo().cursor() == steps);
         }
         CHECK(changes(other) == 1);
+    }
+
+    TEST_CASE("inspector_panel - a read-only mounted source allows Revert by row and Revert All") {
+        core::vfs::memory_file_system vendor = {};
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto original = editor.create_entity("Cell");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", original}, {"path", "prefabs/cell"}}));
+        const auto bytes = editor_test::read_text_file(editor.project_directory() / "assets/prefabs/cell.prefab.json");
+        constexpr std::string_view FILE_NAME = "parts/cell.prefab.json";
+        CONJURE_REQUIRE_OK(vendor.write_file(FILE_NAME, std::as_bytes(std::span(bytes))));
+        assets::asset_meta meta = {};
+        meta.id = assets::asset_id::generate();
+        meta.importerId = std::string(scene::PREFAB_IMPORTER_ID);
+        CONJURE_REQUIRE_OK(assets::write_asset_meta(vendor, "parts/cell.prefab.json.meta", meta));
+        CONJURE_REQUIRE_OK(database.add_mount("vendor", "", vendor, true));
+        CONJURE_REQUIRE_OK(database.add_file("vendor://parts/cell.prefab.json"));
+        auto &jobs = CONJURE_REQUIRE_NOT_NULL(context.engine_context().jobs);
+        CONJURE_REQUIRE_OK(database.import(std::array{meta.id}, jobs));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", meta.id.to_string()}}));
+        const std::string root(placed.root()["guids"][0].as_string());
+        (void) editor.create_entity("Left", root);
+        (void) editor.create_entity("Right", root);
+        const auto args = core::json::object({{"entity", root}});
+        const auto list = editor.ok("prefab.changes", args);
+        REQUIRE(list.root()["overrides"].as_u64() == 2);
+        for (const auto row : list.root()["changes"]) {
+            CHECK_FALSE(row["canApply"].as_bool(true));
+            CHECK(row["canRevert"].as_bool());
+        }
+        const auto steps = context.undo().cursor();
+        rig.inspect(root);
+        const auto press = [&](std::string_view key) {
+            const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+            REQUIRE_FALSE(button.has(kit::item_state_flags::DISABLED));
+            activate(editor, rig.panel, rig.scope, button.id);
+            rig.refresh();
+        };
+        press(inspector_panel::CHANGES_PREFAB_KEY);
+        for (const auto key : {"Apply", "confirm"}) {
+            CHECK(CONJURE_REQUIRE_NOT_NULL(record().find(key)).has(kit::item_state_flags::DISABLED));
+        }
+        CHECK(std::ranges::any_of(record().items(), [](const auto &item) {
+            return text_of(item) == "This prefab is read-only. You can still revert changes on this copy.";
+        }));
+        SUBCASE("the source still has to be current") {
+            const auto changed = bytes + " ";
+            CONJURE_REQUIRE_OK(vendor.write_file(FILE_NAME, std::as_bytes(std::span(changed))));
+            press("Revert");
+            press("alternative");
+            CHECK(editor.ok("prefab.changes", args).root()["overrides"].as_u64() == 2);
+            CHECK(context.undo().cursor() == steps);
+        }
+        SUBCASE("the file stays untouched") {
+            press("Revert");
+            CHECK(editor.ok("prefab.changes", args).root()["overrides"].as_u64() == 1);
+            CHECK(context.undo().cursor() == steps + 1);
+            press("alternative");
+            CHECK(editor.ok("prefab.changes", args).root()["overrides"].as_u64(99) == 0);
+            CHECK(context.undo().cursor() == steps + 2);
+            const auto saved = vendor.read_file(FILE_NAME);
+            CONJURE_REQUIRE_OK(saved);
+            CHECK(std::ranges::equal(*saved, std::as_bytes(std::span(bytes))));
+        }
     }
 
     TEST_CASE("inspector_panel - placement alone offers just a single Revert of the position") {

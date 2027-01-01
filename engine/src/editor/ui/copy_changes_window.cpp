@@ -1,6 +1,5 @@
 #include "editor/ui/copy_changes_window.h"
 
-#include "editor/core/commands/command_support.h"
 #include "editor/core/prefab_view.h"
 #include "editor/kit/prompt_box.h"
 #include "editor/kit/typography.h"
@@ -189,7 +188,6 @@ namespace conjure::editor::ui {
         ++mEpoch;
         mApplyAll = false;
         mRefusal.clear();
-        mBlocked.clear();
         mProblem.clear();
         mShown = {};
         mWidth = 0.0f;
@@ -203,10 +201,6 @@ namespace conjure::editor::ui {
         if (result.has_value()) {
             mShown = std::move(result).value();
             mApplyAll = mShown.may_apply_all();
-            const auto writable = editor::support::require_writable(context, mShown.file);
-            if (!writable.has_value()) {
-                mBlocked = writable.get_error().message();
-            }
         } else {
             mProblem = result.get_error().message();
         }
@@ -444,7 +438,7 @@ namespace conjure::editor::ui {
         header(context);
         const auto *draft = context.editing_prefab();
         const bool locked = draft && (!draft->writable || draft->fromModel || draft->conflict || draft->separate);
-        const bool enabled = !locked && mBlocked.empty() && mProblem.empty() && !mCommand.waiting();
+        const bool enabled = !locked && mProblem.empty() && !mCommand.waiting();
         const changes::line *picked = nullptr;
         bool apply = false;
         if (!mProblem.empty()) {
@@ -454,14 +448,19 @@ namespace conjure::editor::ui {
             kit::label({"This copy matches its prefab."});
         } else {
             table(enabled, picked, apply);
-            kit::label({std::format("Apply changes {} for every copy.", mShown.file), type_role::TITLE});
-            (void) kit::tooltip(mShown.apply_hint());
+            if (mShown.writable) {
+                kit::label({std::format("Apply changes {} for every copy.", mShown.file), type_role::TITLE});
+                (void) kit::tooltip(mShown.apply_hint());
+            } else {
+                kit::label({"This prefab is read-only. You can still revert changes on this copy."});
+                (void) kit::tooltip(mShown.file);
+            }
         }
         if (const auto answer = mCommand.take(); answer && !answer->ok && !answer->asked) {
             mRefusal = answer->errorMessage;
         }
         const std::string_view reason = locked ? "This prefab is read-only or has changed on disk." :
-          mBlocked.empty() ? std::string_view(mRefusal) : std::string_view(mBlocked);
+          std::string_view(mRefusal);
         if (!reason.empty()) {
             kit::label({reason, type_role::BODY, colour_token::ERR});
             (void) kit::tooltip(reason);
