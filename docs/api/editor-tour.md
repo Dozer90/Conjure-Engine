@@ -614,9 +614,9 @@ content, such as the engine font, is not listed: you name it by its `engine://` 
 - The wide field takes a file to import. Type its path, or press **...** at its end to choose the file in your
   system's file dialog. Choosing a file only fills the field: press **Import** to copy it into the open folder, or Enter
   while you are typing in the field.
-- Double-click a file, or select it and press Enter, to open it. A scene opens in place of the current one, a prefab is
-  added to the scene, and a script opens in the program your system uses for `.cs` files. Any other file opens in
-  [Properties](#properties), and so does a prefab while no scene is open.
+- Double-click a file, or select it and press Enter. A scene replaces the current one. A prefab opens for
+  [editing](#editing-a-prefab), a picture opens in its own tab, and a script opens in the program
+  your system uses for `.cs` files. For a file's settings, right-click it and choose **Properties**.
 - To give the tree more room, drag the line beside it; a double click on that line gives the tree its width back. To
   resize **Type** or **Status** in the list, drag the line just before its name. In a narrow panel the tree is hidden.
 
@@ -694,6 +694,29 @@ the game plays.
 
 If the open scene's file is gone already, what you see in the editor is the only copy left. To keep it, press **Cancel**
 and save the scene: that writes the file again. **Remove** closes the scene, and Undo cannot bring it back.
+
+#### Editing a Prefab
+
+Double-click a prefab in **Assets** to work on it on its own. To put a copy in the scene instead,
+drag it into the scene or right-click it and choose **Instantiate**. A prefab made from a model
+opens read-only. See [Models and their prefabs](#models-and-their-prefabs).
+
+Edit the parts in the **Hierarchy**, **Scene**, and **Inspector**. Keep one root object. You can
+place models, pictures, and other prefabs under it, and attach scripts to objects. Dropping a
+sound file into the Hierarchy won't create an object. A prefab can't contain itself, even through
+another prefab.
+
+Press **Ctrl+S** to save. Copies follow the changes and keep their own edits. **Undo** in this
+view steps through your edits, even across a save. Choose **Back** to return to the previous
+prefab or the scene. Back in the scene, one **Undo** takes back a whole prefab save.
+
+If you leave with **Unsaved Changes**, choose **Save**, **Don't Save**, or **Cancel** to stay.
+If another program changed the file while you were editing, choose **Save As...** to give your
+version a separate name in Assets, or **Keep Editing**. The other version stays on disk.
+
+After a crash, **File Recovery** can offer the prefab. Choose **Keep** to open the recovered edits
+without saving them, **Later** to decide another time, or **Discard** to throw the recovery copy
+away. If the source changed in the meantime, save your edits as a separate prefab.
 
 #### Placing prefabs and models
 

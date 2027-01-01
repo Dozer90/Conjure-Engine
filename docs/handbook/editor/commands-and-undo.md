@@ -52,6 +52,17 @@ first: with `dryRun` the command answers what it would change, and changes nothi
 ([Moving, renaming, and duplicating](editor/guides/ai-protocol.md#moving-and-duplicating)).
 
 See [Editor Architecture](editor.md) for dispatch, failure handling, transactions, coalescing, and play-mode undo.
+### Editing a Prefab
+
+The dispatcher checks the [document number](editor/guides/ai-protocol.md#addressing-an-open-prefab)
+before selecting a target. A writable foreground prefab has its own scene, selection, dispatcher,
+and Undo stack. A scoped target routes permitted edits there. A stale number cannot redirect a
+command to an object with the same handle in the level.
+
+Saving runs outside that scope. The editor checks the source bytes and the dependency graph
+against disk before writing. It records the before and after files in project history. Replay
+uses those files even after the draft closes. A save that would lose its Undo step is refused.
+Open copies and other open drafts follow published changes without recording another edit.
 <!-- doc-content:breakdown:end -->
 
 <!-- doc-content:threading:start -->

@@ -107,6 +107,18 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
                        widget_gallery_panel the kit's Widget gallery
 ```
 
+## Prefab Documents
+
+`prefab.open` returns a document number. The dispatcher routes commands carrying that number
+beside `cmd` to the current writable draft through `prefab_target`. Opening a prefab cancels
+pending remote mutations, scene requests, and file execution, and drops blocked requests
+waiting for imports with a cancellation reply. A screenshot already being encoded can finish.
+
+Draft Undo belongs to the open view. `prefab.save` checks the file again, records the change
+in project Undo, and updates the draft's saved position in its own history. As new prefab
+versions arrive, the scene and parked drafts follow their dependencies. `prefab.close` needs
+explicit discard for unsaved changes. A model's own prefab stays read-only.
+
 ## How a command runs
 
 1. A transport yields a line; `protocol_server::poll` parses it (`PARSE_ERROR` and `INVALID_REQUEST` answered

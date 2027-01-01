@@ -63,6 +63,8 @@ Types, fields, and state are described in the reference sections below.
 <!-- doc-content:body:start -->
 ## The wire
 
+To work on a [prefab](#addressing-an-open-prefab), put its `document` number beside `cmd`.
+
 One request per line, one response per line, events between them, UTF-8, at most `MAX_MESSAGE_BYTES` (16 MiB) per line.
 A longer line ends what is read of the client: the lines behind it are never read and get no answer, the requests sent
 before it are still run and answered, and `MESSAGE_TOO_LARGE` follows as the last line the client reads, before it is
@@ -605,6 +607,30 @@ a missing required prefab or insufficient Undo space stops the whole paste. Undo
 the recorded [scene changes](../../../engine/scene/guides/scene-files-and-prefabs.md#snapshots-for-paste).
 
 ### Prefabs
+
+#### Addressing an Open Prefab
+
+Send `prefab.open` with `args.prefab` set to the asset path or UUID. The reply gives you
+`result.document`, a positive integer, and `result.prefab`, including its path, revision,
+`readOnly`, `dirty`, and `humanEdits`. Send `editor.state` without a document to check which
+prefab is in front.
+
+Put the number beside `cmd` for edits, queries, local Undo, and navigation in that prefab.
+For example, if the editor returned 7, send `{"id":42,"cmd":"prefab.save","document":7}`.
+In `entity.paste`, the top-level number selects the destination and `args.document` holds
+the copied objects. A batch takes one destination for all its commands.
+
+- To open another prefab, include the current number with `prefab.open`. Only the front
+  document accepts commands. A number belonging to a closed or covered prefab gives `STALE_STATE`.
+- `prefab.save` records a changed file as one project Undo step. If `humanEdits` is true,
+  the person editing must save it. An agent's save returns `BUSY`.
+- `prefab.close` returns to the previous document. Unsaved edits give `BUSY` unless you pass
+  `args.discard: true`, which loses them. Check the returned document before continuing.
+
+Opening a prefab cancels outstanding agent edits and scene requests, including those waiting
+for imports. On `CANCELLED`, check `editor.state` again before deciding whether to retry.
+
+#### Placing and Updating Copies
 
 `prefab.create`, `prefab.instantiate`, `prefab.apply` and `prefab.revert` wait for their prefab asset to load, so
 they are asynchronous: each answers once the prefab is loaded, at once when it is resident, and at once inside
