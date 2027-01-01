@@ -15,7 +15,9 @@ namespace conjure::editor::examples {
         constexpr int VERIFY_PEER = 64;
         constexpr int VERIFY_HOST = 81;
         constexpr int NO_SIGNAL = 99;
-        constexpr int TIMEOUT_MS = 155;
+        constexpr int CONNECT_TIMEOUT_MS = 156;
+        constexpr int LOW_SPEED_LIMIT = 19;
+        constexpr int LOW_SPEED_TIME = 20;
         constexpr int WRITE_FUNCTION = 20011;
         constexpr int WRITE_DATA = 10001;
         constexpr int NO_PROGRESS = 43;
@@ -24,9 +26,21 @@ namespace conjure::editor::examples {
         constexpr int RESPONSE_CODE = 0x200002;
         constexpr int REDIRECT_URL = 0x10001f;
 
+        using get_info = int (*)(void *, int, ...);
+
+        struct body_sink {
+            void *handle = nullptr;
+            get_info info = nullptr;
+            receiver &out;
+        };
+
         usize receive(char *bytes, usize size, usize count, void *target) {
-            auto &out = *static_cast<receiver *>(target);
-            return out.append({bytes, size * count}) ? size * count : 0;
+            const auto &sink = *static_cast<body_sink *>(target);
+            long status = 0;
+            if (sink.info(sink.handle, RESPONSE_CODE, &status) != 0) {
+                return 0;
+            }
+            return sink.out.body(status, {bytes, size * count});
         }
 
         int cancelled(void *target, i64, i64, i64, i64) {
@@ -41,7 +55,7 @@ namespace conjure::editor::examples {
             void *(*open)() = library.symbol_as<void *(*)()>("curl_easy_init");
             void (*close)(void *) = library.symbol_as<void (*)(void *)>("curl_easy_cleanup");
             int (*set)(void *, int, ...) = library.symbol_as<int (*)(void *, int, ...)>("curl_easy_setopt");
-            int (*info)(void *, int, ...) = library.symbol_as<int (*)(void *, int, ...)>("curl_easy_getinfo");
+            get_info info = library.symbol_as<get_info>("curl_easy_getinfo");
             int (*perform)(void *) = library.symbol_as<int (*)(void *)>("curl_easy_perform");
             bool ready = initialise && finish && open && close && set && info && perform && initialise(3L) == 0;
 
@@ -59,11 +73,14 @@ namespace conjure::editor::examples {
                 }
                 long status = 0;
                 char *redirect = nullptr;
+                body_sink sink{handle, info, out};
+                // Bound setup and stalls, not the time a working connection takes to deliver a pack.
                 const bool ok = set(handle, URL, url.c_str()) == 0 && set(handle, USER_AGENT, "Conjure") == 0 &&
                   set(handle, FOLLOW_LOCATION, 0L) == 0 && set(handle, VERIFY_PEER, 1L) == 0 &&
                   set(handle, VERIFY_HOST, 2L) == 0 && set(handle, NO_SIGNAL, 1L) == 0 &&
-                  set(handle, TIMEOUT_MS, 5000L) == 0 && set(handle, WRITE_FUNCTION, &receive) == 0 &&
-                  set(handle, WRITE_DATA, &out) == 0 && set(handle, NO_PROGRESS, 0L) == 0 &&
+                  set(handle, CONNECT_TIMEOUT_MS, 5000L) == 0 && set(handle, LOW_SPEED_LIMIT, 1L) == 0 &&
+                  set(handle, LOW_SPEED_TIME, 5L) == 0 && set(handle, WRITE_FUNCTION, &receive) == 0 &&
+                  set(handle, WRITE_DATA, &sink) == 0 && set(handle, NO_PROGRESS, 0L) == 0 &&
                   set(handle, PROGRESS_FUNCTION, &cancelled) == 0 && set(handle, PROGRESS_DATA, &out) == 0 &&
                   perform(handle) == 0 && info(handle, RESPONSE_CODE, &status) == 0 &&
                   info(handle, REDIRECT_URL, &redirect) == 0;

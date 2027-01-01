@@ -201,6 +201,43 @@ TEST_SUITE("editor/example_packs") {
         CHECK(row(*service).error.empty());
     }
 
+    TEST_CASE("examples - only an HTTP 200 body counts towards the archive and progress") {
+        fixture data = {};
+        std::atomic<u64> count{0};
+        examples::receiver out{{}, count};
+        data.pack.tag = "v0.1.0-dev";
+        i32 status = 404;
+        SUBCASE("large error page still reports server failure") {}
+        SUBCASE("large redirect page followed by the real bytes") {
+            status = 302;
+        }
+        usize requests = 0;
+        const auto page = data.payload + "extra";
+        const auto source = [&](const std::string &, examples::receiver &sink) {
+            if (++requests == 1) {
+                CHECK(sink.body(status, page) == page.size());
+                CHECK(count.load() == 0);
+                CHECK(sink.data.empty());
+                CHECK_FALSE(sink.overflow);
+                return examples::response{status, "https://release-assets.githubusercontent.com/pack"};
+            }
+            CHECK(sink.body(200, data.payload) == data.payload.size());
+            return examples::response{200, {}};
+        };
+        const auto result = examples::transfer(data.engine, data.pack, source, out);
+        if (status == 404) {
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.get_error().message() == "The example is unavailable on GitHub.");
+            CHECK(requests == 1);
+            CHECK(count.load() == 0);
+        } else {
+            CONJURE_REQUIRE_OK(result);
+            CHECK(requests == 2);
+            CHECK(count.load() == data.payload.size());
+            CHECK(out.data == data.payload);
+        }
+    }
+
     TEST_CASE("examples - a foreign or insecure redirect is never contacted and a loop stops") {
         fixture data = {};
         std::string target = "https://github.com.example.org/trap";
