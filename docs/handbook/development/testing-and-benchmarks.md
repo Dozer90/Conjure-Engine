@@ -1170,8 +1170,8 @@ then restores the starting scene.
 
 Each 10,000-copy run first measures 1,000 copies of the same operation in the same process.
 Look for that baseline in the `1k` phase. The scenario fails if the larger median exceeds
-**15 times** the baseline median, even without `--enforce`. This comparison sets no absolute
-time limit.
+**15 times** the baseline median, even without `--enforce`. The absolute limits of all four
+scenarios are in `thresholds.json`.
 
 ### Editor frame budgets
 

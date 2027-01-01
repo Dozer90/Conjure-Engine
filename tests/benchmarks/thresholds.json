@@ -84,6 +84,22 @@
             "desktop": { "p50_ms": 250.0 },
             "ci": { "p50_ms": 750.0 }
         },
+        "scene.prefab_apply_1k": {
+            "desktop": { "p50_ms": 200.0 },
+            "ci": { "p50_ms": 600.0 }
+        },
+        "scene.prefab_apply_10k": {
+            "desktop": { "p50_ms": 2500.0 },
+            "ci": { "p50_ms": 7500.0 }
+        },
+        "scene.prefab_follow_1k": {
+            "desktop": { "p50_ms": 90.0 },
+            "ci": { "p50_ms": 270.0 }
+        },
+        "scene.prefab_follow_10k": {
+            "desktop": { "p50_ms": 1200.0 },
+            "ci": { "p50_ms": 3600.0 }
+        },
         "assets.first_scan_100": {
             "desktop": { "p50_ms": 1000.0 },
             "ci": { "p50_ms": 3000.0 }
