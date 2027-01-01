@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/gizmo_controller.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/kit/typography.h"
 #include "editor/ui/rotate_rings.h"
 #include "editor/ui/ui_common.h"
 
@@ -192,6 +193,34 @@ namespace conjure::editor::ui {
             from += step;
             return glm::translate(math::mat4(math::mat3(view)), -from);
         }
+
+        /// <summary>
+        /// Draws text in the kit's caption font while it lives: the readouts beside a drag, ImGuizmo's and the rings',
+        /// take ImGui's current font, which does not follow the UI scale. Nothing without a kit or its fonts.
+        /// </summary>
+        class readout_font {
+            private:
+                bool mPushed = false;
+
+            public:
+                readout_font() {
+                    const kit::kit_context *kit = kit::current();
+                    ImFont *font = kit != nullptr ? kit->type().font(kit::type_role::CAPTION) : nullptr;
+                    if (font != nullptr) {
+                        ImGui::PushFont(font);
+                        mPushed = true;
+                    }
+                }
+
+                ~readout_font() {
+                    if (mPushed) {
+                        ImGui::PopFont();
+                    }
+                }
+
+                readout_font(const readout_font &) = delete;
+                readout_font &operator=(const readout_font &) = delete;
+        };
 
         /// <summary>
         /// The axis (0 to 2) of a handle that scales along one axis; nullopt for every other handle.
@@ -415,6 +444,7 @@ namespace conjure::editor::ui {
         const gizmo_highlight role = highlight(context);
         apply_gizmo_style(support::theme_roles(context), role);
         apply_axis_style(role, wasOver && !wasOverRing);
+        const readout_font font;
         ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
         ImGuizmo::SetRect(rectMin.x, rectMin.y, rectSize.x, rectSize.y);
         ImGuizmo::SetOrthographic(context.camera().is_orthographic());

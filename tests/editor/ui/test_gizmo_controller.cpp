@@ -4,7 +4,10 @@
 
 #include "editor_test_support.h"
 
+#include "kit/text/bundled_font_support.h"
 #include "ui/draw_test_support.h"
+
+#include "editor/kit/typography.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
@@ -25,10 +28,13 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // gizmo_controller.h (docs/design/04_editor.md 3.9): ImGuizmo over the selection, edits through component.set_many;
@@ -303,6 +309,52 @@ TEST_SUITE("editor/ui/gizmo_controller") {
             CHECK(view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X));
             view.hover(view.centre + math::vec2(6.0f, 4.0f));
             CHECK(view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::Y));
+        }
+    }
+
+    TEST_CASE("gizmo_controller - the readout beside a drag grows with the UI scale") {
+        const std::array<std::filesystem::path, 1> fonts = {editor_test::bundled_font_folder()};
+        // How high the readout's letters stand at a UI scale, told by their shadow's colour.
+        const auto letters = [&](gizmo_operation operation, f32 scale) {
+            drag_scene view = {};
+            editor_test::ui_kit uiKit;
+            const auto theme = uiKit.kit().applied_theme();
+            REQUIRE(theme.has_value());
+            CONJURE_REQUIRE_OK(uiKit.kit().type().try_rebuild(*theme, scale, fonts));
+            view.gizmo.set_operation(operation);
+            const bool turns = operation == gizmo_operation::ROTATE;
+            const math::vec2 press = view.centre + (turns ? math::vec2(3.0f, 10.0f) : math::vec2(0.0f));
+            view.hover(press);
+            view.frame(press, true);
+            REQUIRE(view.gizmo.is_dragging());
+            view.frame(press + math::vec2(12.0f, -20.0f), true);
+            view.frame(press + math::vec2(14.0f, -24.0f), true);
+            const ImU32 shadow = ImGui::ColorConvertFloat4ToU32(ImGuizmo::GetStyle().Colors[ImGuizmo::TEXT_SHADOW]);
+            const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+            f32 top = 480.0f;
+            f32 bottom = 0.0f;
+            for (const ImDrawList *list : CONJURE_REQUIRE_NOT_NULL(ImGui::GetDrawData()).CmdLists) {
+                for (const ImDrawVert &vertex : list->VtxBuffer) {
+                    // Inside the window's border, which is as dark.
+                    const bool glyph = vertex.pos.x > 10.0f && vertex.pos.x < 630.0f &&
+                      (vertex.uv.x != white.x || vertex.uv.y != white.y);
+                    if (glyph && vertex.col == shadow && std::string_view(list->_OwnerName) == "Scene") {
+                        top = std::min(top, vertex.pos.y);
+                        bottom = std::max(bottom, vertex.pos.y);
+                    }
+                }
+            }
+            REQUIRE(bottom > top);
+            return bottom - top;
+        };
+        for (const auto operation : {gizmo_operation::ROTATE, gizmo_operation::TRANSLATE, gizmo_operation::SCALE}) {
+            CAPTURE(static_cast<i32>(operation));
+            const f32 small = letters(operation, 1.0f);
+            const f32 large = letters(operation, 2.0f);
+            CHECK(small > 6.0f);
+            CHECK(small < 16.0f);
+            CHECK(large > small * 1.7f);
+            CHECK(large < small * 2.3f);
         }
     }
 
