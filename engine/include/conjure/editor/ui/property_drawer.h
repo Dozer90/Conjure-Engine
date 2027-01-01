@@ -161,6 +161,7 @@ namespace conjure::editor::ui {
         // the next call.
         std::function<std::span<const asset_part>(std::string_view holder, std::string_view type)> find = {};
         asset_picker *picker = nullptr;         // the panel's picker for every asset field, including list rows
+        bool showLockedPicker = false;          // reserve the same buttons without opening a picker
         std::string listed = "";                // the asset whose parts the open list shows
         math::vec2 at = math::vec2(0.0f);       // where the list opened, in screen pixels
     };

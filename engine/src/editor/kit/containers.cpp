@@ -3164,6 +3164,7 @@ namespace conjure::editor::kit {
                 enabled.name = props.checkLabel;
                 enabled.checked = *props.checked;
                 enabled.partly = props.partlyChecked;
+                const disabled_scope lockCheck(props.checkDisabled);
                 mCheckPressed = checkbox("enabled", enabled, centred_square(check, check.width()));
                 if (mCheckPressed) {
                     ImGui::GetStateStorage()->SetInt(grid.mClickedKey, 0);

@@ -296,16 +296,9 @@ namespace conjure::editor::ui {
             }
             return std::nullopt;
         };
-        const asset_name_fn assetName = [&context](std::string_view text) -> std::optional<std::string> {
-            const auto *database = context.asset_database();
-            const auto id = core::uuid::parse(text);
-            if (database && id) {
-                if (const auto record = database->find(*id)) {
-                    return record->relativePath;
-                }
-            }
-            return std::nullopt;
-        };
+        const auto assetName = inspector_panel::asset_labels(context);
+        asset_part_source parts = {};
+        parts.showLockedPicker = true;
         for (const auto id : access::components_of(view.world, entity)) {
             if (entity_level_component(scene, id)) {
                 continue;
@@ -315,11 +308,12 @@ namespace conjure::editor::ui {
             const auto title = display::component_title(type);
             kit::property_section_props props = {};
             props.title = title;
-            if (id == scene.ids().localTransform) {
-                props.icon = "component.transform";
-            }
+            props.icon = inspector_panel::icon_of(type);
             if (info.is_switchable()) {
-                props.tag = view.world.is_component_enabled(entity, id) ? "Enabled" : "Disabled";
+                props.checked = view.world.is_component_enabled(entity, id);
+                props.checkLabel = "Enabled";
+                props.checkHint = PREFAB_READ_ONLY;
+                props.checkDisabled = true;
             }
             kit::property_section section(grid, type, props);
             if (!section.open()) {
@@ -339,6 +333,7 @@ namespace conjure::editor::ui {
             walk.entityName = &lookup;
             walk.missingObjects = missing;
             walk.assetName = &assetName;
+            walk.assetParts = &parts;
             walk.project = context.project() ? &context.project()->description() : nullptr;
             if (info.reflection != nullptr) {
                 (void) mDrawers.draw_object(*info.reflection, value.value(), true, section, walk);

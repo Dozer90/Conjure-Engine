@@ -326,6 +326,8 @@ namespace conjure::editor::ui {
             [[nodiscard]] static std::string layer_name(editor_context &context, u8 layer);
 
         private:
+            [[nodiscard]] static asset_name_fn asset_labels(editor_context &context);
+            [[nodiscard]] static std::string_view icon_of(std::string_view registered) noexcept;
             static void draw_locked_header(
               kit::property_grid &grid, bool enabled, std::string name, std::string_view hint
             );

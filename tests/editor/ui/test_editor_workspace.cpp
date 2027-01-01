@@ -1692,6 +1692,62 @@ TEST_SUITE("editor/ui/editor_workspace") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("editor_workspace - prefab switches and the mesh picker keep their places but cannot edit") {
+        editor_test::headless_editor editor = {};
+        const auto cube = editor.ok("entity.create", core::json::object({{"kind", "cube"}}));
+        const auto made = editor.ok("prefab.create", core::json::object({
+          {"entity", cube.root()["guid"]}, {"path", "Block"},
+        }));
+        auto &context = editor.context();
+        const auto depth = context.undo().size();
+        imgui_frame_scope scope(math::vec2(1600.0f, 1200.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        frame();
+        frame();
+        frame();
+        const auto click = [&](math::vec2 at) {
+            for (const bool down : {false, true, false}) {
+                scope.set_mouse(at, down);
+                frame();
+            }
+        };
+        for (const auto type : {"conjure.physics.box_collider", "conjure.renderer.mesh_renderer"}) {
+            CAPTURE(type);
+            const auto header = CONJURE_REQUIRE_NOT_NULL(record.find(type)).bounds;
+            const auto items = record.items();
+            const auto box = std::ranges::find_if(items, [&](const kit::record_item &item) {
+                return item.kind == kit::widget_kind::CHECKBOX && header.contains(item.bounds.centre());
+            });
+            REQUIRE(box != items.end());
+            CHECK(box->has(kit::item_state_flags::DISABLED));
+            CHECK(box->bounds.centre().x < header.centre().x);
+            click(box->bounds.centre());
+        }
+        const auto mesh = CONJURE_REQUIRE_NOT_NULL(record.find("/mesh")).bounds;
+        for (const auto key : {"slot_list", "slot_clear"}) {
+            const auto &button = CONJURE_REQUIRE_NOT_NULL(record.find(key));
+            CHECK(mesh.contains(button.bounds.centre()));
+            CHECK(button.has(kit::item_state_flags::DISABLED));
+            click(button.bounds.centre());
+        }
+        CHECK(std::ranges::any_of(record.items(), [&](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::TEXT_FIELD && mesh.contains(item.bounds.centre()) &&
+              item.has(kit::item_state_flags::DISABLED) && record.text_of(item) == "cube.glb";
+        }));
+        CHECK(context.undo().size() == depth);
+        const auto header = CONJURE_REQUIRE_NOT_NULL(record.find("conjure.renderer.mesh_renderer")).bounds;
+        click(header.centre());
+        frame();
+        CHECK(record.find("/mesh") == nullptr);
+    }
+#endif
+
     TEST_CASE("editor_workspace - a model prefab can be inspected and explains what will replace it") {
         editor_test::headless_editor editor = {};
         const auto model = editor_ui_test::register_elm(editor);

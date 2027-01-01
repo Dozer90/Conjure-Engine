@@ -1559,6 +1559,7 @@ namespace conjure::editor::kit {
         std::optional<u64> checkScope = {};     // end a press when its targets change, keeping the section open state
         f32 initialLabelWidth = 0.0f;           // resizable grid only, at 100 % scale. Zero uses the grid's label slot.
                                                 // A width chosen by the user always takes precedence.
+        bool checkDisabled = false;             // lock the switch without locking the fold
     };
 
     /// <summary>

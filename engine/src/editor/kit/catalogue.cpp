@@ -706,7 +706,7 @@ namespace conjure::editor::kit {
             {"page", BOOL, "false", {}, FIXED, "A settings window's page: plain titles, taller rows, always open."},
         }};
 
-        constexpr std::array<prop_desc, 17> PROPERTY_SECTION_PROPS = {{
+        constexpr std::array<prop_desc, 18> PROPERTY_SECTION_PROPS = {{
             {"title", STRING, "", {}, BOUND, "The header's title."},
             {"icon", ICON, "", {}, FIXED, "An icon before the title."},
             {"tag", STRING, "", {}, BOUND, "A mono tag at the header's end."},
@@ -725,6 +725,7 @@ namespace conjure::editor::kit {
             {"partlyChecked", BOOL, "false", {}, BOUND, "Only a part of what the checkbox switches is on."},
             {"checkScope", INTEGER, "none", {}, FIXED_NULLABLE, "What the checkbox acts on; a change ends its press."},
             {"initialLabelWidth", NUMBER, "0", {}, FIXED, "Its label slot at 100 % until dragged; 0: the grid's."},
+            {"checkDisabled", BOOL, "false", {}, BOUND, "Disable the checkbox alone. The section still folds."},
         }};
 
         constexpr std::array<event_desc, 3> SECTION_EVENTS = {{

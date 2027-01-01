@@ -797,6 +797,16 @@ namespace conjure::editor::ui {
                     props.refusal = refusal;
                 }
             }
+            // Keep the picker layout in a locked Inspector without giving the document a live picker.
+            if (context.assetParts && context.assetParts->showLockedPicker && kit::is_disabled()) {
+                kit::asset_slot_actions locked = {};
+                const auto id = core::uuid::parse(current);
+                locked.assigned = id ? !id->is_null() : !current.empty();
+                locked.keepButtons = true;
+                props.actions = &locked;
+                (void) kit::asset_slot(VALUE_KEY, current, props, bounds);
+                return false;
+            }
             const bool committed = picker != nullptr ?
               picker->draw(VALUE_KEY, current, props, bounds, {.type = context.assetType}) !=
                 asset_picker::change::NONE :

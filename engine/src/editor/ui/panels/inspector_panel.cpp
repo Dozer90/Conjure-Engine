@@ -224,43 +224,6 @@ namespace conjure::editor::ui {
             return std::round(base * tokens.scale);
         }
 
-        /// <summary>
-        /// The kit icon of a component's section, empty where no glyph exists yet (3.16.6).
-        /// </summary>
-        [[nodiscard]] std::string_view icon_of(std::string_view registered) noexcept {
-#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
-            if (registered == audio::AUDIO_SOURCE_TYPE_NAME || registered == audio::AUDIO_LISTENER_TYPE_NAME) {
-                return SOUND_TILE_ICON;
-            }
-#endif
-            if (registered == "conjure.renderer.post_process_volume") {
-                return "view.bounds";
-            }
-            if (registered == "conjure.renderer.post_process") {
-                return "view.shading";
-            }
-            if (registered == skylight_rows::TYPE) {
-                return "entity.light.skylight";
-            }
-            if (registered == "conjure.physics.moving_platform") {
-                return "view.physics";
-            }
-            const std::string_view name = display::component_name(registered);
-            if (name == "local_transform") {
-                return "component.transform";
-            }
-            if (name == "sprite") {
-                return "component.sprite";
-            }
-            if (name == "script_component") {
-                return "component.script";
-            }
-            if (name == "camera") {
-                return "entity.camera";
-            }
-            return {};
-        }
-
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         // One or two short lines, each a label with the full explanation on hover.
         using script_note = std::array<std::string_view, 2>;
@@ -1917,6 +1880,47 @@ namespace conjure::editor::ui {
             );
             return {check, settingsButton};
         }
+    }
+
+    /// <summary>
+    /// The kit icon of a component's section, empty where no glyph exists yet (3.16.6).
+    /// </summary>
+    std::string_view inspector_panel::icon_of(std::string_view registered) noexcept {
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        if (registered == audio::AUDIO_SOURCE_TYPE_NAME || registered == audio::AUDIO_LISTENER_TYPE_NAME) {
+            return SOUND_TILE_ICON;
+        }
+#endif
+        if (registered == "conjure.renderer.post_process_volume") {
+            return "view.bounds";
+        }
+        if (registered == "conjure.renderer.post_process") {
+            return "view.shading";
+        }
+        if (registered == skylight_rows::TYPE) {
+            return "entity.light.skylight";
+        }
+        if (registered == "conjure.physics.moving_platform") {
+            return "view.physics";
+        }
+        const std::string_view name = display::component_name(registered);
+        if (name == "local_transform") {
+            return "component.transform";
+        }
+        if (name == "sprite") {
+            return "component.sprite";
+        }
+        if (name == "script_component") {
+            return "component.script";
+        }
+        if (name == "camera") {
+            return "entity.camera";
+        }
+        return {};
+    }
+
+    asset_name_fn inspector_panel::asset_labels(editor_context &context) {
+        return asset_names(context);
     }
 
     void inspector_panel::draw_locked_header(

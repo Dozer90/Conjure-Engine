@@ -2912,11 +2912,12 @@ namespace conjure::editor::kit {
             const f32 top = centre_in(area.min.y, area.height(), height);
             rect field = rect::at(math::vec2(area.min.x, top), math::vec2(std::max(area.width(), 0.0f), height));
             const bool editable = !scope.disabled() && !has(props.marks, field_mark_flags::READ_ONLY);
+            const bool buttons = actions && (editable || (actions->keepButtons && scope.disabled()));
             if (actions != nullptr) {
                 actions->cleared = false;
                 actions->pick = false;
                 actions->reveal = false;
-                if (editable && actions->assigned && slot_clear(key, field, tokens)) {
+                if (buttons && actions->assigned && slot_clear(key, field, tokens) && editable) {
                     actions->cleared = true;
                     value.clear();
                     return whole_edit();
@@ -2988,14 +2989,14 @@ namespace conjure::editor::kit {
                 }
                 return edit_result{};
             }
-            if (actions != nullptr && editable && !dropped) {
+            if (buttons && !dropped) {
                 const f32 width = std::min(field.width(), tiny);
                 const rect arrow{math::vec2(field.max.x - width, field.min.y), field.max};
                 field.max.x = std::max(field.min.x, arrow.min.x - tokens.px(metric::GAP_ROW));
                 if (icon_button("slot_list", {
                   .icon = "chevron.down", .label = "Choose", .size = icon_button_size::HEADER,
                   .iconSize = metric::ICON_SMALL,
-                }, arrow)) {
+                }, arrow) && editable) {
                     actions->pick = true;
                 }
             }

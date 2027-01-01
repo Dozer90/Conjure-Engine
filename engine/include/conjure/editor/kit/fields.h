@@ -725,6 +725,7 @@ namespace conjure::editor::kit {
         bool assigned = false;
         bool open = false;
         std::function<u64()> picture = {};   // only requested when visible, 0 falls back to thumbnail or icon
+        bool keepButtons = false;   // show disabled Choose and Clear in an inspection view
         bool pick = false;          // output
         bool reveal = false;        // output
         bool cleared = false;       // output, distinct from committing an empty text edit
