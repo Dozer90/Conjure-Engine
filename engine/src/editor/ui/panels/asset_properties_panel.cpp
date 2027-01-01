@@ -1332,6 +1332,13 @@ namespace conjure::editor::ui {
         shell.set_flush(true);
         if (mState->fileTab) {
             shell.set_scrollable(false);
+            // The colour the file's kind has on its tile and in the head beside the canvas.
+            const auto shown = icon();
+            shell.set_icon(
+              shown, shown == "tile.model" ? kit::colour_token::BAND_MODEL :
+              shown == "tile.environment" ? kit::colour_token::BAND_ENVIRONMENT :
+              shown == TEXTURE_TILE_ICON ? kit::colour_token::BAND_TEXTURE : kit::colour_token::BAND_SOUND
+            );
         }
     }
 

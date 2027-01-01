@@ -295,9 +295,10 @@ TEST_SUITE("editor/model_tab") {
         CHECK_FALSE(stage.changed());
         CHECK(file.context.world().entity_count() == before);
         CHECK_FALSE(file.context.filesystem().exists("assets://pair.prefab.json"));
-        CHECK(stage.world.entity_count() == 4);
+        CHECK(stage.world.entity_count() == 5);
         const ecs::world &world = stage.world;
-        usize lit = 0;
+        usize suns = 0;
+        usize fills = 0;
         std::vector<f32> positions = {};
         usize floors = 0;
         for (const auto *block : world.archetypes()) {
@@ -305,9 +306,14 @@ TEST_SUITE("editor/model_tab") {
                 for (const auto entity : block->chunk_entities(chunk)) {
                     const auto &pose = CONJURE_REQUIRE_NOT_NULL(world.get<scene::render_world_transform>(entity));
                     if (const auto *lamp = world.get<renderer::light_component>(entity)) {
-                        ++lit;
-                        CHECK(lamp->lightData.type == renderer::light_type::DIRECTIONAL);
-                        CHECK(lamp->lightData.castsShadows);
+                        const auto &light = lamp->lightData;
+                        CHECK(light.type == renderer::light_type::DIRECTIONAL);
+                        // The approved drawing: the sun comes from the left and throws the shadows to the right; what
+                        // it does not reach is lit weakly and in blue, without a shadow of its own.
+                        ++(light.castsShadows ? suns : fills);
+                        CHECK((light.direction.x > 0.5f) == light.castsShadows);
+                        CHECK((light.colour == math::vec3(1.0f)) == light.castsShadows);
+                        CHECK((light.intensity > 3.0f) == light.castsShadows);
                         continue;
                     }
                     const auto &draw = CONJURE_REQUIRE_NOT_NULL(world.get<renderer::mesh_renderer_component>(entity));
@@ -324,7 +330,8 @@ TEST_SUITE("editor/model_tab") {
                 }
             }
         }
-        CHECK(lit == 1);
+        CHECK(suns == 1);
+        CHECK(fills == 1);
         std::ranges::sort(positions);
         REQUIRE(positions.size() == 2);
         CHECK(positions[0] == 3.0f);
@@ -429,6 +436,8 @@ TEST_SUITE("editor/model_tab") {
         CHECK(text().find("No renderer is available to draw this model.") != std::string_view::npos);
         CHECK(text().find("6 × 1 × 1 m") != std::string_view::npos);
         CHECK(text().find("1 material") != std::string_view::npos);
+        CHECK(tab.chrome().decoration().icon == "tile.model");
+        CHECK(tab.chrome().decoration().iconColour == kit::colour_token::BAND_MODEL);
         CHECK(record.find("model_fit") != nullptr);
         CHECK(CONJURE_REQUIRE_NOT_NULL(record.find("model.collision")).has(kit::item_state_flags::DISABLED));
         const auto toggle = [&](std::string_view key, bool on) {

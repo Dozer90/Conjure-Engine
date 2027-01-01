@@ -104,7 +104,7 @@ namespace conjure::editor::ui {
 
         // The colour of the ground at a place of it, 'line' times as light where a line is.
         [[nodiscard]] math::vec4 ground_colour(f32 x, f32 z, f32 line) {
-            constexpr math::vec3 GROUND_COLOUR(0.187f, 0.235f, 0.32f);
+            constexpr math::vec3 GROUND_COLOUR(0.15f, 0.188f, 0.256f);
             const f32 away = glm::smoothstep(GROUND_NEAR, GROUND_FAR, std::hypot(x, z));
             return {GROUND_COLOUR * glm::mix(1.0f, 0.15f, away) * glm::mix(line, 1.0f, away), 1.0f};
         }
@@ -243,14 +243,22 @@ namespace conjure::editor::ui {
             return false;
         }
 
+        // The sun from the left, and a weak blue light without shadows on the faces that are turned away from it.
         renderer::light_component sun = {};
         sun.lightData.type = renderer::light_type::DIRECTIONAL;
-        sun.lightData.direction = glm::normalize(math::vec3(0.4f, -1.0f, -0.55f));
-        sun.lightData.intensity = 3.0f;
+        sun.lightData.direction = glm::normalize(math::vec3(0.72f, -0.85f, 0.12f));
+        sun.lightData.intensity = 4.5f;
         sun.lightData.castsShadows = true;
-        const auto lamp = world.create_entity();
-        if (!lamp || !world.add(*lamp, sun) || !world.add(*lamp, scene::render_world_transform{})) {
-            return false;
+        auto fill = sun;
+        fill.lightData.direction = glm::normalize(math::vec3(-0.1f, -0.35f, -0.9f));
+        fill.lightData.colour = math::vec3(0.32f, 0.52f, 1.0f);
+        fill.lightData.intensity = 1.8f;
+        fill.lightData.castsShadows = false;
+        for (const auto &light : {sun, fill}) {
+            const auto lamp = world.create_entity();
+            if (!lamp || !world.add(*lamp, light) || !world.add(*lamp, scene::render_world_transform{})) {
+                return false;
+            }
         }
 
         // A private GPU mirror. This id never enters the project's asset database.
