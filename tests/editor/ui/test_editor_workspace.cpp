@@ -2205,10 +2205,28 @@ TEST_SUITE("editor/ui/editor_workspace") {
             return item.kind == kit::widget_kind::CHECKBOX && header.contains(item.bounds.centre()) &&
               item.has(kit::item_state_flags::DISABLED);
         }));
-        for (const auto key : {"slot_list", "slot_clear", "##name", inspector_panel::ADD_COMPONENT_KEY.data()}) {
+        for (const auto key : {"slot_list", "slot_clear", "##name", inspector_panel::ADD_COMPONENT_KEY.data(),
+              toolbar_panel::TOOL_KEYS[1].data()}) {
             CAPTURE(key);
             CHECK(CONJURE_REQUIRE_NOT_NULL(record.find(key)).has(kit::item_state_flags::DISABLED));
         }
+        const auto position = CONJURE_REQUIRE_NOT_NULL(record.find("/position")).bounds;
+        const auto mesh = CONJURE_REQUIRE_NOT_NULL(record.find("/mesh")).bounds;
+        const auto items = record.items();
+        const auto locked = [&](kit::widget_kind kind, const kit::rect &row) -> const kit::record_item * {
+            const auto found = std::ranges::find_if(items, [&](const kit::record_item &item) {
+                return item.kind == kind && row.contains(item.bounds.centre());
+            });
+            return found != items.end() && found->has(kit::item_state_flags::DISABLED) ? &*found : nullptr;
+        };
+        CHECK(locked(kit::widget_kind::NUMBER_FIELD, position) != nullptr);
+        const auto *name = locked(kit::widget_kind::TEXT_FIELD, mesh);
+        CHECK(record.text_of(CONJURE_REQUIRE_NOT_NULL(name)) == "triangle.gltf");
+
+        // The model's import can be undone in the scene, and not from inside its prefab.
+        REQUIRE(context.undo().can_undo_locally());
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Edit", "Undo"));
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "File", "Save prefab"));
         CHECK_FALSE(view.dirty);
         CHECK_FALSE(view.history.can_undo());
     }
