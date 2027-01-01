@@ -214,16 +214,11 @@ namespace conjure::editor::objects {
         ) {
             ++under.tail.order;
             *entry.place = under.tail;
-            if (offset == math::vec3(0.0f) && pose.above == under.above) {
+            const auto local = local_at(pose, offset, under.above, approximate);
+            if (!local) {
                 return;
             }
-            auto world = pose.world;
-            world[3] += math::vec4(offset, 0.0f);
-            const auto determinant = glm::determinant(under.above);
-            const auto local = std::abs(determinant) > 1.0e-12f ? glm::inverse(under.above) * world : world;
-            const auto transform = math::transform::from_matrix(local);
-            approximate |= !same(under.above * transform.to_matrix(), world);
-            const auto value = support::transform_json(transform);
+            const auto value = support::transform_json(*local);
             if (entry.entity) {
                 entry.entity->components.set("conjure.scene.local_transform", value);
             } else {
@@ -237,8 +232,28 @@ namespace conjure::editor::objects {
         }
     }
 
+    std::optional<math::transform> local_at(
+      const root_pose &pose, const math::vec3 &offset, const math::mat4 &above, bool &approximate
+    ) {
+        if (offset == math::vec3(0.0f) && pose.above == above) {
+            return std::nullopt;
+        }
+        auto world = pose.world;
+        world[3] += math::vec4(offset, 0.0f);
+        const auto determinant = glm::determinant(above);
+        const auto local = std::abs(determinant) > 1.0e-12f ? glm::inverse(above) * world : world;
+        const auto transform = math::transform::from_matrix(local);
+        approximate |= !same(above * transform.to_matrix(), world);
+        return transform;
+    }
+
+    bool available(editor_context &context) {
+        return context.has_scene() && !context.safe_mode() && !context.viewed_prefab() &&
+          (!context.host() || !context.host()->has_pending_project_open()) && support::steps_go_by_text(context);
+    }
+
     core::result<group> capture(editor_context &context, std::span<const ecs::entity> entities) {
-        if (!support::steps_go_by_text(context) || context.viewed_prefab()) {
+        if (!available(context)) {
             return invalid_args("Copy objects in an open, editable scene.");
         }
         auto &source = context.scene();

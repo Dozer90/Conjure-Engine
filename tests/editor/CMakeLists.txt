@@ -182,6 +182,7 @@ if(TARGET conjure::editor_ui)
         ui/test_box_selection_cards.cpp
         ui/test_settings_window.cpp
         ui/test_start_screen.cpp
+        ui/test_object_clipboard.cpp
         ui/test_status_bar.cpp
         ui/test_theme_applier.cpp
         ui/panels/test_ai_session_panel.cpp

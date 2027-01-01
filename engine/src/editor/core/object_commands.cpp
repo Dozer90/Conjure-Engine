@@ -174,7 +174,7 @@ namespace conjure::editor::objects {
 
         [[nodiscard]] core::result<command_outcome> paste_objects(command_invocation &invocation) {
             auto &context = invocation.context;
-            if (!support::steps_go_by_text(context) || context.viewed_prefab()) {
+            if (!available(context)) {
                 return invalid_args("Paste objects in an open, editable scene.");
             }
             CONJURE_TRY_ASSIGN(const auto where, destination_of(invocation.args));

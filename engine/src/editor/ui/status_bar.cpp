@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/status_bar.h"
 
+#include "editor/ui/object_clipboard.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
@@ -107,6 +108,9 @@ namespace conjure::editor::ui {
             return;
         }
         kit::status_strip strip(STRIP_KEY);
+        if (const auto notice = object_clipboard::notice(context); !notice.empty()) {
+            strip.segment({.text = notice});
+        }
         // The AI port segment exists only while a transport is open, and then leads with the online dot; nothing leads
         // otherwise (editor UX round 2, item 17).
         if (online()) {
