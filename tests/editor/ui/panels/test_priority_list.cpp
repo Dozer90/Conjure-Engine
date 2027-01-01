@@ -512,6 +512,44 @@ TEST_SUITE("editor/ui/panels/priority_list") {
         CHECK(view.item(kit::widget_kind::NUMBER_FIELD).id == field.id);
     }
 
+    TEST_CASE("priority_list - the winner stays green when its row is selected") {
+        priority_test::view view = {};
+        const auto eye = view.camera();
+        (void) view.volume(7);
+        view.editor.pump(2);
+        view.editor.context().selection().clear();
+        view.settle();
+        const auto check = [&] {
+            const auto &record = view.ui.kit().record();
+            const auto found = std::ranges::find_if(record.items(), [&](const auto &item) {
+                return item.kind == kit::widget_kind::LABEL && record.text_of(item) == "Winner";
+            });
+            REQUIRE(found != record.items().end());
+            CHECK(found->text == kit::colour_token::ONLINE);
+        };
+        check();
+        view.click(0);
+        view.settle();
+        REQUIRE(view.editor.context().selection().primary().to_string() == eye);
+        check();
+    }
+
+    TEST_CASE("priority_list - an unused group explains the empty space until a row arrives") {
+        priority_test::view view = {};
+        view.settle();
+        view.choose(0, "Cameras");
+        const auto &record = view.ui.kit().record();
+        const auto &note = CONJURE_REQUIRE_NOT_NULL(record.find("unused"));
+        CHECK(record.text_of(note) == "Nothing in this scene uses it.");
+        CHECK(note.text == kit::colour_token::MUTED);
+        CHECK(record.find("order") == nullptr);
+        (void) view.camera();
+        view.editor.pump(2);
+        view.settle();
+        CHECK(record.find("unused") == nullptr);
+        CHECK(view.item(kit::widget_kind::TABLE_ROW).bounds.height() > 0.0f);
+    }
+
     TEST_CASE("priority_list - the linked game camera follows removal down to an empty list") {
         priority_test::view view = {};
         REQUIRE(view.show(group::POST).empty());

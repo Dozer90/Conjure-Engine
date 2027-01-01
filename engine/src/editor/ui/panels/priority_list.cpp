@@ -361,7 +361,12 @@ namespace conjure::editor::ui::priorities {
         if (item.type >= kind::SPRITE) {
             row.hint(1, item.screen ? "Screen space" : "World space");
         }
-        row.text(4, item.result, kit::type_role::BODY, item.winner ? colour::PLAY : ink);
+        if (item.winner) {
+            // A normal table cell takes the selection's text colour. Keep the winning result green on blue too.
+            kit::label({.text = item.result, .colour = colour::ONLINE}, row.cell(4));
+        } else {
+            row.text(4, item.result, kit::type_role::BODY, ink);
+        }
         row.hint(4, item.result);
 
         auto [where, fresh] = mFields.try_emplace(index);
@@ -451,6 +456,12 @@ namespace conjure::editor::ui::priorities {
             }
         }
 
+        const auto rows = mOrder.rows();
+        if (rows.empty()) {
+            mHoldThrough = 0;
+            (void) kit::empty_state("unused", {.text = "Nothing in this scene uses it."});
+            return;
+        }
         const bool drawing = mGroup == group::DRAWING;
         const bool cameras = mGroup == group::CAMERAS;
         const bool values = drawing || cameras || mSetting != 0;
@@ -464,7 +475,6 @@ namespace conjure::editor::ui::priorities {
               .track = {kit::slot_kind::FIXED, values ? (narrow ? 106.0f : 144.0f) : 0.0f}, .resizable = values},
             {.header = "Result", .track = {kit::slot_kind::FIXED, narrow ? 140.0f : 182.0f}, .resizable = true},
         }};
-        const auto rows = mOrder.rows();
         kit::table_view table("order", {
           .columns = columns, .rows = rows.size(), .sort = {2, kit::sort_direction::DESCENDING},
           .selectable = true, .keyed = true, .toTop = mNewGroup,
