@@ -2227,6 +2227,7 @@ namespace {
             }
         }
     }
+
     /// <summary>
     /// What the wrapper says about the parts of an instance that goes into the file: the instance as it is
     /// shown against its own prefab, old text first with what the scene said about it.
@@ -2650,7 +2651,7 @@ core::result<detail::prefab_plan> detail::plan_apply(
             wrapper.changes.push_back(std::move(change));
         }
     }
-        const incoming_instances incoming(names, kept);
+    const incoming_instances incoming(names, kept);
     for (const u32 top : hand.got) {
         part_place place = {};
         place.parent = names.name(shown.parents[top]);
@@ -2661,7 +2662,7 @@ core::result<detail::prefab_plan> detail::plan_apply(
             root_fields(inner, shown, top, ids, fields);
             inner.place = std::move(place);
             wrapper.instances.push_back(std::move(inner));
-                CONJURE_TRY(instance_changes(top, names, incoming, scene.name, oldLookup, registry, wrapper.changes));
+            CONJURE_TRY(instance_changes(top, names, incoming, scene.name, oldLookup, registry, wrapper.changes));
         } else {
             numbers local = {};
             const document text = part_text(shown, top, fields, false, local, registry);

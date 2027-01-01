@@ -69,6 +69,7 @@ TEST_SUITE("editor/selection_set") {
         CHECK(selection.primary() == make_guid(2));
         token.release();
     }
+
     TEST_CASE("selection_set - lookups counts every contains, by guid or by entity, for the per-frame budgets") {
         selection_set selection = {};
         CHECK(selection.lookups() == 0);

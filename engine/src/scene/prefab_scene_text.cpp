@@ -53,6 +53,7 @@ namespace {
         }
         return found;
     }
+
     /// <summary>
     /// Finds a prefab among the versions a scene was joined with, and asks 'now' for one it was not joined with.
     /// The copies in the scene show those versions until they follow, so their text is taken against them: a

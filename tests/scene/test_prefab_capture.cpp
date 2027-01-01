@@ -931,6 +931,7 @@ TEST_SUITE("scene/prefab_capture") {
         CHECK(all.on.link_of(after, nut) == firstRim);
         CHECK(bytes_of(capture(all.on, after, plan->scene.kind, &plan->scene, {})) == bytes_of(plan->scene));
     }
+
     TEST_CASE("plan_apply - refuses what is no copy, a missing prefab, and a prefab that would hold itself") {
         library all = {};
         fill(all);

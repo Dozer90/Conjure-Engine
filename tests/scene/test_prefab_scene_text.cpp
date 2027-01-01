@@ -3095,6 +3095,7 @@ TEST_SUITE("scene/prefab_scene_text") {
         CHECK(kept.switches[1] == said.switches[0]);
         CHECK(kept.switches[2] == said.switches[2]);
     }
+
     TEST_CASE("follow - a scene is led to the versions that entities which come back were made from, and all "
       "follow from there (#395)") {
         scene_fixture fixture = {};
