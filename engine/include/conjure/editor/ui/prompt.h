@@ -524,6 +524,7 @@ namespace conjure::editor::ui {
             prompt_action saveAs = {};
             prompt_action later = {};
             std::string problem = {};           // why the last answer could not be carried out
+            bool allowSaveAs = true;
         };
 
         struct broken_reference {

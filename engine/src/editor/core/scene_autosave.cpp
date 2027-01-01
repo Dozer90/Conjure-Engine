@@ -2,6 +2,8 @@
 
 #include "editor/core/asset_move_files.h"
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/prefab_draft.h"
+#include "editor/core/prefab_view.h"
 #include "editor/core/undo_payload_store.h"
 
 #include "conjure/editor/background_imports.h"
@@ -417,6 +419,9 @@ namespace conjure::editor {
     std::unique_ptr<scene_autosave> scene_autosave::detach(editor_context &context) {
         if (context.mAutosave) {
             context.mAutosave->finish(context);
+            for (const auto &draft : context.mAutosave->mDrafts) {
+                draft.second->finish(context);
+            }
         }
         return std::move(context.mAutosave);
     }
@@ -489,6 +494,7 @@ namespace conjure::editor {
             item.file = entry.path;
             item.lock = std::move(held).value();
             item.checksum = digest(record.value());
+            item.details.prefab = info["kind"].as_string() == "prefab";
             item.details.name = info["name"].as_string();
             item.details.path = info["path"].as_string();
             item.details.time = info["time"].as_string();
@@ -527,7 +533,93 @@ namespace conjure::editor {
         mWrite.reset();
     }
 
+    scene_autosave &scene_autosave::writer_for(u64 token) {
+        auto &writer = mDrafts[token];
+        if (!writer) {
+            writer.reset(new scene_autosave());
+            writer->mProject = mProject;
+            writer->mFolder = mFolder;
+            writer->mComputer = mComputer;
+            writer->mProjectFile = mProjectFile;
+        }
+        return *writer;
+    }
+
+    void scene_autosave::retire_draft(editor_context &context, u64 token) {
+        const auto row = mDrafts.find(token);
+        if (row != mDrafts.end()) {
+            row->second->finish(context);
+            row->second->retire();
+            mDrafts.erase(row);
+        }
+    }
+
+    void scene_autosave::tick_drafts(editor_context &context) {
+        for (const auto &view : context.mPrefabViews) {
+            if (!view->dirty) {
+                retire_draft(context, view->token);
+                continue;
+            }
+            auto &copy = writer_for(view->token);
+            if (copy.mWrite && copy.mHandle.is_valid() && !copy.mHandle.is_complete()) {
+                continue;
+            }
+            copy.finish(context);
+            if (!copy.mActive.checksum.empty() && copy.mCaptured == view->revision &&
+                copy.mCapturedPath == view->sourcePath) {
+                continue;
+            }
+            const auto now = context.imports().clock().now_seconds();
+            if (!copy.mScheduled) {
+                copy.mScheduled = true;
+                copy.mDue = now + INTERVAL_SECONDS;
+            }
+            if (now < copy.mDue || view->history.has_open_transaction() || mDragging) {
+                continue;
+            }
+            copy.mDue = now + INTERVAL_SECONDS;
+            const auto saved = copy.capture_draft(context, *view);
+            if (!saved.has_value()) {
+                copy.warn(saved.get_error().message());
+            }
+        }
+    }
+
+    namespace {
+        std::string dependencies_of(const scene::prefab_draft &draft) {
+            std::vector<std::string> rows = {};
+            for (const auto &version : draft.kept.joinedWith) {
+                rows.push_back(std::format("{}:{}", version.prefab.to_string(),
+                  version.tree ? version.tree->madeFrom : 0));
+            }
+            std::ranges::sort(rows);
+            std::string joined = {};
+            for (const auto &row : rows) {
+                joined += row + "\n";
+            }
+            return joined;
+        }
+    }
+
+    core::result<void> scene_autosave::capture_draft(editor_context &context, const prefab_view &view) {
+        if (mComputer.empty()) {
+            return io_error("This computer could not be identified.");
+        }
+        // The kept versions are the ones displayed, including in a parked outer document.
+        CONJURE_TRY_ASSIGN(auto copy, scene::write_prefab_draft(view.scene, view.draft, {}));
+        const auto info = core::json::object({
+          {"version", 1}, {"computer", mComputer}, {"project", mProjectFile}, {"kind", "prefab"},
+          {"time", audit_log::format_time(std::chrono::system_clock::now())},
+          {"name", view.name}, {"source", view.separate ? std::string{} : digest(view.draft.bytes)},
+          {"asset", view.id.to_string()}, {"path", view.sourcePath}, {"dependencies", dependencies_of(copy)}
+        });
+        return store(context, info.to_string(), std::move(copy.bytes), view.revision, view.sourcePath);
+    }
+
     void scene_autosave::tick(editor_context &context, bool beforePlay) {
+        if (!context.mPrefabViews.empty() && !context.editing_prefab()) {
+            tick_drafts(context);
+        }
         if (mWrite) {
             if (!beforePlay && mHandle.is_valid() && !mHandle.is_complete()) {
                 return;
@@ -573,7 +665,24 @@ namespace conjure::editor {
             return io_error("This computer could not be identified.");
         }
         // A copy: what the scene keeps beside its entities stays as it is, the saved file has not changed.
-        CONJURE_TRY_ASSIGN(const std::string sceneText, context.write_scene());
+        CONJURE_TRY_ASSIGN(std::string sceneText, context.write_scene());
+        const auto info = core::json::object({
+          {"version", 1}, {"computer", mComputer}, {"project", mProjectFile},
+          {"time", audit_log::format_time(std::chrono::system_clock::now())},
+          {"name", context.scene().name()}, {"source", mSourceHash},
+          {"asset", mActive.details.asset}, {"metaHash", mActive.details.metaHash},
+          {"path", context.scene_path().empty() ? mOriginal : context.scene_path()}
+        });
+        return store(context, info.to_string(), std::move(sceneText), context.scene_edits(), context.scene_path());
+    }
+
+    core::result<void> scene_autosave::store(
+      editor_context &context,
+      std::string metadata,
+      std::string bytes,
+      u64 revision,
+      const std::string &path
+    ) {
         if (mActive.lock.held() && absent(mActive.lock.path())) {
             // Somebody emptied the folder, which only Windows prevents for a file in use. Without its name the lock
             // protects nothing, so the copy starts again under a new one.
@@ -607,16 +716,9 @@ namespace conjure::editor {
             mActive.file = mFolder / native(id + std::string(EXTENSION));
             mActive.lock = std::move(held);
         }
-        const auto info = core::json::object({
-          {"version", 1}, {"computer", mComputer}, {"project", mProjectFile},
-          {"time", audit_log::format_time(std::chrono::system_clock::now())},
-          {"name", context.scene().name()}, {"source", mSourceHash},
-          {"asset", mActive.details.asset}, {"metaHash", mActive.details.metaHash},
-          {"path", context.scene_path().empty() ? mOriginal : context.scene_path()}
-        });
         mWrite = std::make_shared<write_result>();
         auto write = [file = mActive.file, prior = mActive.checksum, result = mWrite,
-                      metadata = info.to_string(), scene = sceneText]() {
+                      metadata = std::move(metadata), scene = std::move(bytes)]() {
             auto record = metadata + "\n" + scene;
             record.insert(0, digest(record) + "\n");
             const auto saved = write_copy(file, prior, record);
@@ -626,8 +728,8 @@ namespace conjure::editor {
                 result->checksum = digest(record);
             }
         };
-        mCaptured = context.scene_edits();
-        mCapturedPath = context.scene_path();
+        mCaptured = revision;
+        mCapturedPath = path;
         if (auto *jobs = context.engine_context().jobs) {
             mHandle = jobs->schedule(std::move(write), core::jobs::job_priority::LOW);
         } else {
@@ -755,6 +857,9 @@ namespace conjure::editor {
         if (mOffers.empty()) {
             return support::invalid_args("The recovery copy is no longer there.");
         }
+        if (mOffers.back().details.prefab) {
+            return support::invalid_args("Open the recovered prefab before saving a copy.");
+        }
         if (!scene_path(path)) {
             return support::invalid_args("Choose a scene name under Assets.");
         }
@@ -804,16 +909,57 @@ namespace conjure::editor {
         return context.scene_generation() == mFirstScene && context.scene_edits() == mFirstEdits;
     }
 
+    core::result<void> scene_autosave::recover_draft(editor_context &context) {
+        auto &item = mOffers.back();
+        CONJURE_TRY_ASSIGN(const auto record, unchanged_copy(item.file, item.checksum));
+        CONJURE_TRY_ASSIGN(const auto info, header(record));
+        const auto id = core::uuid::parse(item.details.asset);
+        if (!id || id->is_null() || !core::str::iends_with(item.details.path, ".prefab.json") ||
+            !info.root()["dependencies"].is_string()) {
+            return io_error("The prefab recovery information is incomplete.");
+        }
+        CONJURE_TRY_ASSIGN(auto draft, support::recover_prefab_draft(
+          context, *id, std::string(payload(record)), item.details.path
+        ));
+        const auto disk = support::open_prefab_draft(context, *id);
+        const bool same = disk.has_value() && digest(disk.value().bytes) == item.details.sourceHash &&
+          dependencies_of(draft) == info.root()["dependencies"].as_string();
+        if (same) {
+            // Compare future writes with the source, never with the unsaved snapshot.
+            draft.bytes = disk.value().bytes;
+            draft.normalised = disk.value().normalised;
+        }
+        CONJURE_TRY_ASSIGN(auto view, support::prepare_view(context, std::move(draft), item.details.path));
+        view->dirty = true;
+        view->atStart = false;
+        view->separate = !same || view->fromModel || !view->writable;
+        view->conflict = view->separate;
+        if (view->separate) {
+            // The recovered document is a private copy. Its only exit to disk is a different asset.
+            view->fromModel = false;
+            view->writable = true;
+        }
+        CONJURE_TRY(context.enter_prefab(view));
+        auto &writer = writer_for(view->token);
+        writer.mActive = std::move(item);
+        mOffers.pop_back();
+        return core::status::success();
+    }
+
     core::result<void> scene_autosave::open_copy(editor_context &context) {
         // A copy opened while the editor quits would count as the scene that was open, and be removed with it.
         if (mOffers.empty() || context.engine().is_quit_requested()) {
             return support::invalid_args("The recovery copy cannot be opened now.");
         }
-        if (context.scene_dirty() || !context.play().is_editing() ||
+        const bool prefab = mOffers.back().details.prefab;
+        if ((!prefab && context.scene_dirty()) || context.viewed_prefab() || !context.play().is_editing() ||
             !context.undo().prepare_local_change() || !context.pending_import_files().empty() ||
             !context.pending_list_question().empty() || context.imports().running() ||
             (context.host() && context.host()->has_pending_project_open())) {
             return support::invalid_args("Finish the current edit before opening the recovery copy.");
+        }
+        if (prefab) {
+            return recover_draft(context);
         }
         auto &item = mOffers.back();
         CONJURE_TRY_ASSIGN(const auto record, unchanged_copy(item.file, item.checksum));

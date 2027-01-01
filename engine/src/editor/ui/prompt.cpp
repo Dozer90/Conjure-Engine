@@ -1362,7 +1362,9 @@ namespace conjure::editor::ui {
             question.add_problem(request.problem);
         }
         question.add_button("Keep", button_look::PRIMARY, std::move(request.keep));
-        question.add_button("Save As...", button_look::PLAIN, std::move(request.saveAs));
+        if (request.allowSaveAs) {
+            question.add_button("Save As...", button_look::PLAIN, std::move(request.saveAs));
+        }
         question.add_button("Discard", button_look::DESTRUCTIVE, std::move(request.discard));
         question.add_button("Later", button_look::PLAIN, std::move(request.later));
         return question;

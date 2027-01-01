@@ -91,6 +91,7 @@ namespace conjure::editor {
     class prefab_target {
         private:
             editor_context *mContext = nullptr;
+            bool mWasDirty = false;
             u64 mHistory = 0;
             u64 mRevision = 0;
         public:

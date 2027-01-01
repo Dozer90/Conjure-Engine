@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -15,11 +16,13 @@
 namespace conjure::editor {
 
     class editor_context;
+    struct prefab_view;
 
     // One writer per interactive project session. The job owns bytes, never a live scene.
     class scene_autosave {
         public:
             struct recovery {
+                bool prefab = false;
                 std::string name = "";
                 std::string path = "";
                 std::string time = "";
@@ -50,6 +53,7 @@ namespace conjure::editor {
             std::string mProjectFile = "";
             std::string mComputer = "";
             slot mActive = {};
+            std::map<u64, std::unique_ptr<scene_autosave>> mDrafts = {};
             std::vector<slot> mOffers = {};
             std::shared_ptr<write_result> mWrite = {};
             core::jobs::job_handle mHandle = {};
@@ -97,6 +101,7 @@ namespace conjure::editor {
             void tick(editor_context &context, bool beforePlay = false);
             void reset_scene(editor_context &context);
             void retire();
+            void retire_draft(editor_context &context, u64 token);
             void set_dragging(bool dragging) noexcept {
                 mDragging = dragging;
             }
@@ -161,6 +166,18 @@ namespace conjure::editor {
             );
 
         private:
+            scene_autosave() = default;
+            [[nodiscard]] scene_autosave &writer_for(u64 token);
+            void tick_drafts(editor_context &context);
+            [[nodiscard]] core::result<void> capture_draft(editor_context &context, const prefab_view &view);
+            [[nodiscard]] core::result<void> recover_draft(editor_context &context);
+            [[nodiscard]] core::result<void> store(
+              editor_context &context,
+              std::string metadata,
+              std::string bytes,
+              u64 revision,
+              const std::string &path
+            );
             void discover();
             void finish(editor_context &context);
             void warn(std::string_view problem);

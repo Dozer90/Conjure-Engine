@@ -918,7 +918,8 @@ namespace conjure::editor::ui {
             const bool ready = copy && !mPending && !mSaveAsPending && mDialog == dialog_kind::NONE &&
               !asks_person(context) && !context.rename_prompt() && !assets_importing() &&
               !context.imports().running() && !context.imports().has_waiting_action() &&
-              !context.script_compile_pending() && context.play().is_editing() && !context.scene_dirty() &&
+              !context.script_compile_pending() && context.play().is_editing() && !context.viewed_prefab() &&
+              (copy->prefab || !context.scene_dirty()) &&
               !context.undo().has_transaction(0) && !context.engine().is_quit_requested() &&
               (!context.host() || !context.host()->has_pending_project_open()) &&
               context.pending_import_files().empty() && context.pending_list_question().empty() &&
@@ -938,7 +939,7 @@ namespace conjure::editor::ui {
                 mRecoveryError = opened ? std::string() : opened.get_error().message();
                 return opened.has_value();
             };
-            if (autosave->untouched(context)) {
+            if (!copy->prefab && autosave->untouched(context)) {
                 // The scene comes back first, as unsaved changes. Its file stays as it is until the next save.
                 (void) openCopy();
             } else {
@@ -1004,6 +1005,9 @@ namespace conjure::editor::ui {
             return true;
         };
         if (request.keep) {
+            if (const auto *copy = autosave->offer(); copy && copy->prefab) {
+                request.allowSaveAs = false;
+            }
             // The copy still waits and brought its answers.
             request.later = later;
             prompts::recovery_prompt(std::move(request)).draw(KEY);

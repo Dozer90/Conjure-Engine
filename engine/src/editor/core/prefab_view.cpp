@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/prefab_draft.h"
+#include "editor/core/scene_autosave.h"
 #include "editor/core/undo_payload_store.h"
 
 #include "conjure/editor/log_category.h"
@@ -72,6 +73,7 @@ namespace conjure::editor {
             !view->writable || view->fromModel || !context.play().is_editing()) {
             return;
         }
+        mWasDirty = view->dirty;
         mHistory = view->history.revision();
         mRevision = view->revision;
         mContext = &context;
@@ -85,9 +87,8 @@ namespace conjure::editor {
         auto &view = *mContext->mEditingPrefab;
         mContext->mEditingPrefab = nullptr;
         if (mHistory != view.history.revision() && !view.history.has_transaction(0)) {
-            const bool wasDirty = view.dirty;
             view.update_mark();
-            if (view.dirty != wasDirty) {
+            if (view.dirty != mWasDirty) {
                 mContext->refresh_prefab_titles();
             }
         }
@@ -159,6 +160,9 @@ namespace conjure::editor {
         if (!writable || fromModel || !context.asset_database()) {
             return false;
         }
+        if (separate) {
+            return true;
+        }
         const auto &database = *context.asset_database();
         const auto pathNow = database.asset_path_of(id);
         const auto meta = database.read_meta(id);
@@ -203,6 +207,9 @@ namespace conjure::editor {
             outcome.replay->links = outcome.inverse->links;
             context.undo().record(std::move(*outcome.replay), std::move(*outcome.inverse), outcome.label, 0, 0);
             context.bump_revision();
+        }
+        if (auto *autosave = scene_autosave::get(context)) {
+            autosave->retire_draft(context, view->token);
         }
         view->id = view->draft.id;
         view->conflict = false;
@@ -254,7 +261,7 @@ namespace conjure::editor {
                 if (file.has_value()) {
                     const auto &now = file.value();
                     bool changed = now.path != view->sourcePath;
-                    if (!view->dirty || !now.fromModel) {
+                    if (!view->separate && (!view->dirty || !now.fromModel)) {
                         view->locate(*this, now.path);
                     }
                     if (now.bytes != view->draft.bytes || (now.fromModel && view->dirty)) {
@@ -430,6 +437,9 @@ namespace conjure::editor {
         if (!mPrefabViews.empty() && !mEditingPrefab && !mPrefabViews.back()->dirty) {
             if (auto *window = engine_context().window) {
                 window->set_title(mPrefabViews.back()->previousTitle);
+            }
+            if (mAutosave) {
+                mAutosave->retire_draft(*this, mPrefabViews.back()->token);
             }
             mPrefabViews.pop_back();
             refresh_prefab_titles();

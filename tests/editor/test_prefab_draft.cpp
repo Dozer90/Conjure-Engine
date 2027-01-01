@@ -5,15 +5,18 @@
 #include "editor/core/commands/prefab_draft.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
+#include "editor/core/scene_autosave.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
+#include "conjure/core/clock.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/world.h"
+#include "conjure/editor/background_imports.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
@@ -308,6 +311,106 @@ TEST_SUITE("editor/prefab_draft") {
         CHECK(editor_test::read_text_file(path) == saved);
         CHECK(editor_test::read_text_file(meta) == sidecar);
         CHECK(editor_test::read_text_file(edit.path) == "Changed outside");
+    }
+
+    TEST_CASE("prefab edit - File Recovery keeps a draft across Later and never writes over a changed base") {
+        core::manual_clock clock = {};
+        wheel_editor edit(false);
+        auto &context = edit.context;
+        context.imports().set_clock(&clock);
+        const auto folder = edit.host.project_directory() / ".conjure/autosave";
+        const auto copies = [&] {
+            usize count = 0;
+            if (std::filesystem::exists(folder)) {
+                for (const auto &file : std::filesystem::directory_iterator(folder)) {
+                    if (file.path().extension() == ".snapshot") {
+                        ++count;
+                    }
+                }
+            }
+            return count;
+        };
+        editor::scene_autosave::begin(context);
+        auto &copy = CONJURE_REQUIRE_NOT_NULL(editor::scene_autosave::get(context));
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        (void) local(context, "entity.rename", named(core::uuid(1, 10).to_string(), "Recovered"));
+        copy.tick(context);
+        clock.advance(59.0);
+        copy.tick(context);
+        CHECK(copies() == 0);
+        clock.advance(1.0);
+        copy.tick(context);
+        // End the session without a confirmed save or discard, then release the in-memory view.
+        editor::scene_autosave::detach(context).reset();
+        REQUIRE(copies() == 1);
+        (void) local(context, "history.undo");
+        context.leave_prefab();
+        context.imports().set_clock(nullptr);
+        editor::scene_autosave::begin(context);
+        auto &first = CONJURE_REQUIRE_NOT_NULL(editor::scene_autosave::get(context));
+        REQUIRE(first.offer());
+        CHECK(first.offer()->prefab);
+        first.later();
+        CHECK(copies() == 1);
+        editor::scene_autosave::detach(context).reset();
+        bool changed = false;
+        SUBCASE("the source remains the same") {}
+        SUBCASE("the file was changed while the editor was closed") {
+            changed = true;
+            editor_test::write_file_with_folders(edit.path, edit.before + "\n");
+        }
+        editor::scene_autosave::begin(context);
+        auto &again = CONJURE_REQUIRE_NOT_NULL(editor::scene_autosave::get(context));
+        CONJURE_REQUIRE_OK(again.open_copy(context));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        CHECK(view.dirty);
+        CHECK(view.scene.name_of(view.root).view() == "Recovered");
+        CHECK(view.conflict == changed);
+        CHECK(copies() == 1);
+        if (changed) {
+            CHECK_FALSE(editor::support::save_view(context, view.address()).has_value());
+            CHECK(copies() == 1);
+            CONJURE_REQUIRE_OK(editor::support::save_view(context, view.address(), "Recovered"));
+            CHECK(editor_test::read_text_file(edit.path) == edit.before + "\n");
+        } else {
+            CONJURE_REQUIRE_OK(editor::support::save_view(context, view.address()));
+            CHECK(editor_test::read_text_file(edit.path).find("Recovered") != std::string::npos);
+        }
+        CHECK(copies() == 0);
+        CHECK_FALSE(view.dirty);
+    }
+
+    TEST_CASE("prefab edit - a parked parent and a child each keep a separate locked recovery copy") {
+        core::manual_clock clock = {};
+        wheel_editor edit(false);
+        auto &context = edit.context;
+        const auto car = import_file(edit.host, containing("Car", 20, edit.id));
+        context.imports().set_clock(&clock);
+        editor::scene_autosave::begin(context);
+        auto &copy = CONJURE_REQUIRE_NOT_NULL(editor::scene_autosave::get(context));
+        CONJURE_REQUIRE_OK(context.open_prefab(car));
+        (void) local(context, "entity.rename", named(core::uuid(1, 20).to_string(), "Outer"));
+        copy.tick(context);
+        clock.advance(30.0);
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        (void) local(context, "entity.rename", named(core::uuid(1, 10).to_string(), "Inner"));
+        copy.tick(context);
+        clock.advance(30.0);
+        copy.tick(context);
+        clock.advance(30.0);
+        copy.tick(context);
+        editor::scene_autosave::detach(context).reset();
+        context.imports().set_clock(nullptr);
+        editor::scene_autosave::begin(context);
+        auto &again = CONJURE_REQUIRE_NOT_NULL(editor::scene_autosave::get(context));
+        REQUIRE(again.offer());
+        const auto name = again.offer()->asset;
+        CHECK((name == car.to_string() || name == edit.id.to_string()));
+        again.later();
+        REQUIRE(again.offer());
+        CHECK(again.offer()->asset == (name == car.to_string() ? edit.id.to_string() : car.to_string()));
+        CONJURE_REQUIRE_OK(again.discard_copy());
+        CHECK_FALSE(again.offer());
     }
 
     TEST_CASE("prefab edit - local Undo crosses Save and distinguishes branches at the same cursor") {
