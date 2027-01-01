@@ -1069,6 +1069,9 @@ namespace conjure::editor::ui {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+}
+
+namespace conjure::editor {
     void script_attachment::prepare(editor_context &context, core::uuid hit) {
         moment = context.moment();
         editing = context.play().is_editing();
@@ -1085,7 +1088,7 @@ namespace conjure::editor::ui {
         for (const auto guid : wanted) {
             const auto target = context.scene().resolve_guid(guid);
             if (!target.has_value()) {
-                problem = ENTITY_GONE;
+                problem = ui::ENTITY_GONE;
                 return;
             }
             targets.push_back({guid, target->to_u64(), std::string(context.scene().name_of(*target).view())});
@@ -1101,14 +1104,14 @@ namespace conjure::editor::ui {
             }
         }
         // Read on open and confirm, never while the person is choosing.
-        auto listed = support::run_command(context, "script.list", core::json::document::object());
+        auto listed = ui::support::run_command(context, "script.list", core::json::document::object());
         if (!listed) {
             problem = listed.get_error().message();
             return;
         }
         listing = std::move(listed).value();
         if (!shortcut) {
-            classes = listed_classes(listing.root());
+            classes = ui::listed_classes(listing.root());
             return;
         }
         // A class left in the running assembly after a rename is not a source declaration.
@@ -1195,15 +1198,15 @@ namespace conjure::editor::ui {
             }
         }
         if (recheck) {
-            const auto listed = support::run_command(context, "script.list", core::json::document::object());
+            const auto listed = ui::support::run_command(context, "script.list", core::json::document::object());
             if (!listed.has_value()) {
                 problem = listed.get_error().message();
                 return false;
             }
             const auto now = listed->root();
             const auto prior = listing.root();
-            if (now["project"] != prior["project"] || !std::ranges::binary_search(listed_classes(now), name) ||
-              declarations(now, name) != declarations(prior, name)) {
+            if (now["project"] != prior["project"] || !std::ranges::binary_search(ui::listed_classes(now), name) ||
+              ui::declarations(now, name) != ui::declarations(prior, name)) {
                 problem = "The script changed. Choose it again.";
                 return false;
             }
@@ -1213,7 +1216,7 @@ namespace conjure::editor::ui {
         for (const auto &target : targets) {
             const auto entity = context.scene().resolve_guid(target.guid);
             if (!entity.has_value() || entity->to_u64() != target.entity) {
-                problem = ENTITY_GONE;
+                problem = ui::ENTITY_GONE;
                 return false;
             }
             if (context.scene().name_of(*entity).view() != target.name) {
@@ -1240,7 +1243,7 @@ namespace conjure::editor::ui {
         const bool compiled = scripts && scripts->is_loaded();
         // Only a class inferred from an old assembly needs another build. A declaration in the
         // sources stands on its own, even when the same name is still in the loaded assembly.
-        if (loaded && !compiled && !script_files::declares_script(context, name)) {
+        if (loaded && !compiled && !support::declares_script(context, name)) {
             problem = "Compile the changed scripts before attaching this class.";
             return false;
         }
@@ -1249,11 +1252,11 @@ namespace conjure::editor::ui {
             return false;
         }
         if (targets.size() == 1) {
-            return support::succeeded(
-              support::run_status(context, "script.attach", std::move(steps.front().args)), problem
+            return ui::support::succeeded(
+              ui::support::run_status(context, "script.attach", std::move(steps.front().args)), problem
             );
         }
-        if (!entity_menu::edit_selection(context, std::format("Attach {}", name), steps)) {
+        if (!ui::entity_menu::edit_selection(context, std::format("Attach {}", name), steps)) {
             problem = "The script could not be attached. See the Console for details.";
             return false;
         }
@@ -1265,6 +1268,9 @@ namespace conjure::editor::ui {
         }
         return true;
     }
+}
+
+namespace conjure::editor::ui {
 #endif
 
     bool editor_workspace::draw_attach_script_dialog(editor_context &context, kit::modal_dialog &dialog) {

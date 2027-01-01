@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-namespace conjure::editor::ui {
+namespace conjure::editor {
 
     // The Entity menu, Add Component and Assets drops share one attachment transaction.
     // Only the new shortcuts require a live source and the same selection in Edit mode.
@@ -44,7 +44,9 @@ namespace conjure::editor::ui {
         [[nodiscard]] std::string duplicate(editor_context &context, std::string_view name) const;
         [[nodiscard]] bool attach(editor_context &context, const std::string &name, bool recheck);
     };
+}
 
+namespace conjure::editor::ui {
     void remember_script_drag(editor_context &context, core::uuid file);
     [[nodiscard]] bool dragging_script(editor_context &context, core::uuid file);
     void drop_script(editor_context &context, core::uuid file, core::uuid hit);
