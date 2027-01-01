@@ -62,9 +62,7 @@
 
 namespace conjure::editor {
     struct project_rename;
-    namespace ui {
-        struct object_transfer;
-    }
+    struct held_objects;
     /// <summary>
     /// The files undo keeps on disk (editor/core/undo_payload_store.h).
     /// </summary>
@@ -501,7 +499,7 @@ namespace conjure::editor {
             f32 mViewportScale = 1.0f;
             u64 mRevision = 0;
             core::uuid mSceneToken = core::uuid::generate();
-            std::shared_ptr<ui::object_transfer> mObjectTransfer = {};
+            std::shared_ptr<held_objects> mObjectTransfer = {};
             u64 mSceneGeneration = 0;                       // see scene_generation()
             u64 mSceneEdits = 0;                            // see scene_edits()
             u64 mAssetFolderRevision = 0;                   // see asset_folder_revision()
@@ -1257,7 +1255,7 @@ namespace conjure::editor {
             /// <summary>
             /// An unfinished Cut belongs to this editor alone. Clipboard text can authorise only a copy.
             /// </summary>
-            [[nodiscard]] std::shared_ptr<ui::object_transfer> &object_transfer() noexcept {
+            [[nodiscard]] std::shared_ptr<held_objects> &object_transfer() noexcept {
                 return mObjectTransfer;
             }
 

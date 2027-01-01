@@ -26,8 +26,8 @@
 #include <utility>
 #include <vector>
 
-namespace conjure::editor::ui {
-    struct object_transfer {
+namespace conjure::editor {
+    struct held_objects {
         std::string text = {};
         scene_moment moment = {};
         u64 revision = 0;
@@ -36,7 +36,9 @@ namespace conjure::editor::ui {
         std::string message = {};
         u32 frames = 0;
     };
+}
 
+namespace conjure::editor::ui {
     namespace object_clipboard {
         namespace {
             using core::uuid;
@@ -45,7 +47,7 @@ namespace conjure::editor::ui {
             void tell(editor_context &context, std::string text) {
                 auto &held = context.object_transfer();
                 if (!held) {
-                    held = std::make_shared<object_transfer>();
+                    held = std::make_shared<held_objects>();
                 }
                 held->message = std::move(text);
                 held->frames = 240;
@@ -57,7 +59,7 @@ namespace conjure::editor::ui {
                 return false;
             }
 
-            bool current(editor_context &context, const object_transfer &held) {
+            bool current(editor_context &context, const held_objects &held) {
                 return held.moment == context.moment() && held.revision == context.revision() &&
                   held.history == context.undo().revision() && available(context);
             }
@@ -93,7 +95,7 @@ namespace conjure::editor::ui {
 
             // A refused group can advance the revision while rolling back. A retry may still move the originals,
             // but only if the entire Cut snapshot survived that rollback.
-            void check_rollback(editor_context &context, object_transfer &held, const objects::group &copied) {
+            void check_rollback(editor_context &context, held_objects &held, const objects::group &copied) {
                 if (held.revision == context.revision() || held.moment != context.moment() ||
                   held.history != context.undo().revision() || !available(context)) {
                     return;
@@ -117,7 +119,7 @@ namespace conjure::editor::ui {
             }
 
             bool move_roots(
-              editor_context &context, object_transfer &held,
+              editor_context &context, held_objects &held,
               const objects::group &copied, const objects::placement &where
             ) {
                 const auto &scene = context.scene();
@@ -236,7 +238,7 @@ namespace conjure::editor::ui {
                 return refused(context, "Could not put the objects on the clipboard.");
             }
             if (cut) {
-                held = std::make_shared<object_transfer>();
+                held = std::make_shared<held_objects>();
                 held->text = text;
                 held->moment = context.moment();
                 held->revision = context.revision();
