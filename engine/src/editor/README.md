@@ -510,6 +510,11 @@ refuses it without `MUTATES` or with `NO_UNDO`, and `editor_module_consumer` dro
 GUIDs instead of capturing the instance again. A rollback during Play can still restore links in the running
 scene. After `play.stop`, Undo and Redo of an Apply made during Play leave the restored scene's links alone.
 
+For a connected prefab, Apply and the isolated source's Save share one file transaction. Both record
+the exact before and after contents, including any older files converted around the source. Only Apply
+can carry changes to the open scene's text. Save checks the asset id, source bytes, and model ownership
+again and advances the draft's baseline only when the transaction succeeds.
+
 After a code module change, a failed reread can leave a prefab resident without some component values
 (#376). The Inspector hides the override count even if it cached one at the same version. Revert and Apply
 stay disabled with an explanation. A pending reread hides the count and disables both actions without

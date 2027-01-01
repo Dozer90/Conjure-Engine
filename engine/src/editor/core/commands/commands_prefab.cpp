@@ -1,6 +1,7 @@
 #include "editor/core/commands/command_support.h"
 
 #include "editor/core/commands/model_base.h"
+#include "editor/core/commands/prefab_draft.h"
 #include "editor/core/commands/prefab_files.h"
 #include "editor/core/component_access.h"
 #include "editor/core/prefab_follow.h"
@@ -1244,6 +1245,26 @@ namespace conjure::editor::support {
                         return invalid_args(mProblem.empty() ? "The prefab could not be read." : mProblem);
                     }
                     return source->archive;
+                }
+
+                // Start a fresh dependency walk at the proposed root. A back edge to the source must fail
+                // even if its last saved version or a published copy of it could still be read.
+                [[nodiscard]] core::result<scene::prefab_draft> draft(
+                  const assets::asset_id &id,
+                  std::string bytes,
+                  std::string_view path
+                ) {
+                    mPublished = {};
+                    mJoining.push_back(id);
+                    auto result = scene::read_prefab_draft(id, std::move(bytes), path, trees(), *mRegistry);
+                    mJoining.pop_back();
+                    if (!mHoldThemselves.empty()) {
+                        return invalid_args("This prefab contains itself. Remove the circular reference first.");
+                    }
+                    if (!mProblem.empty()) {
+                        return invalid_args(mProblem);
+                    }
+                    return result;
                 }
 
                 [[nodiscard]] scene::prefab_texts lookup() noexcept {
@@ -3015,6 +3036,51 @@ namespace conjure::editor::support {
             return said;
         }
 
+        struct source_change {
+            assets::asset_id id = {};
+            std::string path = {};
+            std::string before = {};
+            std::string after = {};
+            std::string done = {};
+            std::string guid = {};     // Apply only
+        };
+
+        // One transaction for Apply and Save. Convert holders against the old source first. History owns
+        // both sides of the source, including any model bookkeeping that filing adds to the new text.
+        core::result<command_outcome> write_source(
+          command_invocation &invocation,
+          std::shared_ptr<filing::history> saved,
+          older_files converted,
+          source_change change
+        ) {
+            saved->files = std::move(converted.files);
+            filing::file applied = {};
+            applied.path = change.path;
+            applied.id = change.id;
+            applied.before = filing::contents_of(std::move(change.before));
+            applied.after = filing::contents_of(std::move(change.after));
+            applied.is = filing::role::APPLIED;
+            saved->files.push_back(std::move(applied));
+            command_outcome outcome = {};
+            outcome.label = saved->label;
+            outcome.result = core::json::object({{"uuid", change.id.to_string()}, {"path", change.path}});
+            if (!change.guid.empty()) {
+                outcome.result.set("guid", change.guid);
+            }
+            core::json::document list = core::json::document::array();
+            for (const std::vector<std::string> *paths : {&converted.prefabs, &converted.scenes}) {
+                for (const std::string &path : *paths) {
+                    list.push_back(path);
+                }
+            }
+            outcome.result.set("converted", list);
+            CONJURE_TRY_ASSIGN(
+              command_outcome done, filing::execute(invocation, std::move(outcome), std::move(saved))
+            );
+            say_older_files(change.done, converted);
+            return done;
+        }
+
         /// <summary>
         /// Apply on the copy 'entity' belongs to, in a scene whose text names its parts: the prefab's new file and
         /// the scene's new text are planned (scene::plan_scene_apply), and both are one step of History over the
@@ -3117,21 +3183,6 @@ namespace conjure::editor::support {
                 return wrap(after.get_error());
             }
             std::shared_ptr<filing::history> saved = std::make_shared<filing::history>();
-            // The older files that hold the prefab are written as files of today in the same step, as they look
-            // with the prefab of before. So they follow what this Apply changes.
-            older_files converted = older.around(id);
-            for (filing::file &holder : converted.files) {
-                saved->files.push_back(std::move(holder));
-            }
-            filing::file applied = {};
-            applied.path = *assetPath;
-            applied.id = id;
-            applied.before = filing::contents_of(std::string(
-              reinterpret_cast<const char *>(previous.value().data()), previous.value().size()
-            ));
-            applied.after = filing::contents_of(file.value());
-            applied.is = filing::role::APPLIED;
-            saved->files.push_back(std::move(applied));
             CONJURE_TRY_ASSIGN(core::json::document rows, text_changes(before, after.value()));
             saved->rows = without_older_copies(context, std::move(rows));
             saved->label = std::format("Apply prefab '{}'", name);
@@ -3145,21 +3196,14 @@ namespace conjure::editor::support {
                 }
                 saved->handed.push_back({.part = scene.name_of(part).to_string(), .prefab = prefab, .guid = partGuid});
             }
-            command_outcome outcome = {};
-            outcome.label = saved->label;
-            outcome.result = core::json::object({{"uuid", id.to_string()}, {"path", *assetPath}, {"guid", guid}});
-            core::json::document list = core::json::document::array();
-            for (const std::vector<std::string> *paths : {&converted.prefabs, &converted.scenes}) {
-                for (const std::string &path : *paths) {
-                    list.push_back(path);
-                }
-            }
-            outcome.result.set("converted", list);
-            CONJURE_TRY_ASSIGN(
-              command_outcome done, filing::execute(invocation, std::move(outcome), std::move(saved))
-            );
-            say_older_files(std::format("Applied '{}'.", prefab), converted);
-            return done;
+            source_change change = {};
+            change.id = id;
+            change.path = *assetPath;
+            change.before.assign(reinterpret_cast<const char *>(previous.value().data()), previous.value().size());
+            change.after = file.value();
+            change.done = std::format("Applied '{}'.", prefab);
+            change.guid = guid;
+            return write_source(invocation, std::move(saved), older.around(id), std::move(change));
         }
 
         /// <summary>
@@ -3656,6 +3700,96 @@ namespace conjure::editor::support {
                 return {.find = &shown_prefabs::find, .user = this};
             }
         };
+    }
+
+    namespace {
+        struct draft_source {
+            std::string path = {};
+            std::string bytes = {};
+            bool fromModel = false;
+        };
+
+        // Resolve the id again on every Save. A move within the project is fine, a file that took its
+        // place is not, even if its contents happen to be identical. Keep the BOM with the original bytes.
+        [[nodiscard]] core::result<draft_source> read_source(
+          const assets::asset_database &database,
+          const assets::asset_id &id
+        ) {
+            const auto path = database.asset_path_of(id);
+            const auto file = database.file_path_of(id);
+            const auto meta = database.read_meta(id);
+            if (!path || !file || !core::str::iends_with(*path, ".prefab.json") ||
+              !meta.has_value() || meta.value().id != id) {
+                return core::make_error(
+                  protocol_error_code::STALE_STATE, "The prefab is missing or has been replaced."
+                );
+            }
+            const auto bytes = database.vfs().read_file(*file);
+            if (!bytes.has_value()) {
+                return read_failure(*file, bytes.get_error());
+            }
+            draft_source source = {};
+            source.path = *path;
+            source.bytes.assign(reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size());
+            source.fromModel = meta.value().unknown.root()["modelPrefab"]["prefab"].as_string() == id.to_string();
+            return source;
+        }
+    }
+
+    core::result<scene::prefab_draft> open_prefab_draft(editor_context &context, const assets::asset_id &id) {
+        CONJURE_TRY_ASSIGN(const auto *database, commands_prefab_require_database(context));
+        CONJURE_TRY_ASSIGN(draft_source file, read_source(*database, id));
+        project_texts texts(context, *database);
+        return texts.draft(id, std::move(file.bytes), file.path);
+    }
+
+    core::result<command_outcome> save_prefab_draft(
+      command_invocation &invocation,
+      const scene::scene &source,
+      scene::prefab_draft &draft
+    ) {
+        editor_context &context = invocation.context;
+        if (!context.play().is_editing() || invocation.takingBack || &context.world() == &source.world()) {
+            return not_available("Open the prefab outside Play to save it.");
+        }
+        CONJURE_TRY_ASSIGN(const auto *database, commands_prefab_require_database(context));
+        CONJURE_TRY_ASSIGN(draft_source file, read_source(*database, draft.id));
+        CONJURE_TRY(require_writable(context, file.path));
+        if (file.fromModel) {
+            return not_available("This prefab comes from a model and is read-only.");
+        }
+        if (file.bytes != draft.bytes) {
+            return core::make_error(protocol_error_code::STALE_STATE, "'{}' changed on disk.", file.path);
+        }
+        project_texts texts(context, *database);
+        CONJURE_TRY_ASSIGN(scene::prefab_draft next, scene::write_prefab_draft(source, draft, texts.trees()));
+        if (next.bytes == file.bytes) {
+            command_outcome unchanged = {};
+            unchanged.skipRecording = true;
+            return unchanged;
+        }
+        // Capture compares with the copies on screen. Separately check the proposed dependency graph
+        // against the actual files, including unpublished changes below an instance.
+        project_texts fresh(context, *database);
+        CONJURE_TRY(fresh.draft(draft.id, next.bytes, file.path));
+        CONJURE_TRY(check_prefab_cycle(*database, draft.id, *next.tree->archive));
+        older_file_search older(context, *database, texts);
+        const std::string name = prefab_name(*database, draft.id);
+        auto saved = std::make_shared<filing::history>();
+        saved->label = std::format("Save prefab '{}'", name);
+        source_change change = {};
+        change.id = draft.id;
+        change.path = std::move(file.path);
+        change.before = std::move(file.bytes);
+        change.after = next.bytes;
+        change.done = std::format("Saved '{}'.", name);
+        // A source Save always has a project inverse. Undo and Redo use its stored sides, never this draft.
+        invocation.allowUnrecorded = false;
+        CONJURE_TRY_ASSIGN(
+          command_outcome outcome, write_source(invocation, std::move(saved), older.around(draft.id), std::move(change))
+        );
+        draft = std::move(next);
+        return outcome;
     }
 
     core::result<std::shared_ptr<const ecs::entity_archive>> prefab_source(
