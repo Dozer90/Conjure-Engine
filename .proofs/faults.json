@@ -1,0 +1,4906 @@
+[
+ {
+  "name": "271:undo",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/commands_history.cpp",
+    "if (stack.at_save_point()) {\n                    context.set_scene_dirty(false);",
+    "if (!undo && stack.at_save_point()) {\n                    context.set_scene_dirty(false);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=history - the scene is clean only on returning to its saved edit"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:redo",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/commands_history.cpp",
+    "if (stack.at_save_point()) {\n                    context.set_scene_dirty(false);",
+    "if (undo && stack.at_save_point()) {\n                    context.set_scene_dirty(false);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=history - the scene is clean only on returning to its saved edit"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:branch",
+  "edits": [
+   [
+    "engine/src/editor/core/undo_stack.cpp",
+    "mSaved.lock() == mEntries[mCursor - 1]",
+    "mSaved.expired() || mSaved.lock() == mEntries[mCursor - 1]"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=history - the scene is clean only on returning to its saved edit"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:clear",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/commands_history.cpp",
+    "invocation.context.set_scene_dirty(true);",
+    "invocation.context.set_scene_dirty(false);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=history - the scene is clean only on returning to its saved edit"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:unrecorded",
+  "edits": [
+   [
+    "engine/src/editor/core/undo_stack.cpp",
+    "mEntries.clear();\n        forget_save_point();",
+    "mEntries.clear();\n        mark_saved();"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=history - the scene is clean only on returning to its saved edit"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:drag",
+  "edits": [
+   [
+    "engine/src/editor/core/undo_stack.cpp",
+    "row->coalesceKey = 0;",
+    ""
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=history - the scene is clean only on returning to its saved edit"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:file-only",
+  "edits": [
+   [
+    "engine/src/editor/core/command_dispatcher.cpp",
+    "            mUndo->mark_saved();",
+    ""
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=history - the scene is clean only on returning to its saved edit"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:prefab-floor",
+  "edits": [
+   [
+    "engine/src/editor/core/undo_stack.cpp",
+    "oldest.expire_files();\n            mSavedAtStart = mSaved.lock() == mEntries.front();",
+    "oldest.expire_files();\n            mSavedAtStart = false;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab edit - the saved row is still the starting position when only newer edits fit"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:module",
+  "edits": [
+   [
+    "engine/src/editor/core/editor_module_consumer.cpp",
+    "invocation.context.undo().forget_save_point();",
+    "invocation.context.undo().mark_saved();"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=*F473 a module MUTATES and REQUIRES_SCENE command marks the scene dirty"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:untouched",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "noChanges(nothingToApply);",
+    "noChanges(false);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Apply ignores placement but accepts root name rotation and scale"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:reason",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "Nothing to apply: the instance is as its prefab has it",
+    "Nothing to apply"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Apply ignores placement but accepts root name rotation and scale"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:position",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "return placed.scale != pose.scale ||",
+    "return placed.position != pose.position || placed.scale != pose.scale ||"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Apply ignores placement but accepts root name rotation and scale"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:scale",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "return placed.scale != pose.scale ||",
+    "return"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Apply ignores placement but accepts root name rotation and scale"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:rotation",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "(placed.rotation != pose.rotation && placed.rotation != -pose.rotation)",
+    "(placed.rotation != pose.rotation && placed.rotation == -pose.rotation)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Apply ignores placement but accepts root name rotation and scale"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:name",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "if (level.name_of(root) != name.value)",
+    "if (level.name_of(root) != name.value && title.empty())"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Apply ignores placement but accepts root name rotation and scale"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "271:override",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "nothing && !rootChanged",
+    "overrides.has_value() && !rootChanged"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=*the Inspector stays quiet during a successful prefab rebuild"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:picker-group",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "if (scripts) {\n                for (const auto &name : scripts->classes)",
+    "if (scripts && !filter.empty()) {\n                for (const auto &name : scripts->classes)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Add Component lists project scripts*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:picker-filter",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "if (scripts) {\n                for (const auto &name : scripts->classes)",
+    "if (scripts && filter.empty()) {\n                for (const auto &name : scripts->classes)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Add Component lists project scripts*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:picker-duplicate",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "refusal = mAddScripts->duplicate(context, *row.script);",
+    "refusal.clear();"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Add Component lists project scripts*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:picker-hint",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "(void) kit::tooltip(refusal);",
+    "(void) kit::tooltip(\"Unavailable\");"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Add Component lists project scripts*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:row",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/hierarchy_panel.cpp",
+    "drop_script(context, *asset, placement.parent);",
+    "drop_script(context, *asset, {});"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=hierarchy_panel - script drops fill a mixed selection*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:scene",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/viewport_panel.cpp",
+    "drop_script(context, *asset, *hit);",
+    "drop_script(context, *asset, {});"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=viewport_panel - a script attaches at a Scene hit*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:inspector",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "drop_script(context, *file, primary);",
+    "drop_script(context, *file, {});"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a dropped script uses the selection*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:held-reason",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "problem = access::duplicate_script_message(\n              context.scene(), ecs::entity::from_u64(targets.front().entity), name\n            );",
+    "problem = \"Cannot attach this script.\";"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a dropped script uses the selection*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:mixed",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "if (!access::has_script(context, *entity, hash)) {",
+    "if (shortcut || !access::has_script(context, *entity, hash)) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=hierarchy_panel - script drops fill a mixed selection*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:selection",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "hit.is_null() || context.selection().contains(hit) ? selected",
+    "hit.is_null() ? selected"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=hierarchy_panel - script drops fill a mixed selection*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:batch",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "entity_menu::edit_selection(context, std::format(\"Attach {}\", name), steps)",
+    "entity_menu::edit_selection(context, std::format(\"Attach {}\", name), std::span(steps).first(1))"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=hierarchy_panel - script drops fill a mixed selection*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:mixed-log",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "if (steps.size() != targets.size()) {",
+    "if (steps.size() == targets.size()) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=hierarchy_panel - script drops fill a mixed selection*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:prefab",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "draft ? draft->writable && !draft->fromModel && draft->address() == document",
+    "draft ? draft->writable && draft->fromModel && draft->address() == document"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=hierarchy_panel - a dropped script uses only the open prefab*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:row-only",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "request->prepare(context, hit);",
+    "request->prepare(context);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - a dropped file offers only its scripts*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:choose",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "request->classes.size() == 1 && request->attach",
+    "!request->classes.empty() && request->attach"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - a dropped file offers only its scripts*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:same-file",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "if (!file.is_null() && source[\"path\"].as_string() != path) {",
+    "if (file.is_null() && source[\"path\"].as_string() != path) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - a dropped file offers only its scripts*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:selected",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "std::ranges::equal(selection, context.selection().guids())",
+    "selection.size() == context.selection().guids().size()"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - a dropped file offers only its scripts*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:chooser-source",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "if (inputs != latest) {",
+    "if (file.is_null() && inputs != latest) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - a dropped file offers only its scripts*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:drag-source",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "drag->selection != request->selection || drag->inputs != request->inputs",
+    "drag->selection != request->selection"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - script drops explain empty sources*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:no-class",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "'{}' has no attachable scripts.",
+    "Cannot use '{}'."
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - script drops explain empty sources*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:failed",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "if (const auto *failed = scripts.attachment_failure()) {",
+    "if (const auto *failed = scripts.attachment_failure(); failed && file.is_null()) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - script drops explain empty sources*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:stale",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "if (loaded && !compiled && !support::declares_script(context, name)) {",
+    "if (!loaded && !compiled && !support::declares_script(context, name)) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - script drops explain empty sources*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:empty-row",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/hierarchy_panel.cpp",
+    "if (!placement.parent.is_null()) {\n                    kit::focus_window();\n                    drop_script(context, *asset, placement.parent);",
+    "if (placement.parent.is_null()) {\n                    placement.parent = context.selection().primary();\n                }\n                if (!placement.parent.is_null()) {\n                    kit::focus_window();\n                    drop_script(context, *asset, placement.parent);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=hierarchy_panel - script drops fill a mixed selection*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:shape-hit",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/viewport_panel.cpp",
+    "const bool single = !scriptHit.is_null() && !context.selection().contains(scriptHit);",
+    "const bool single = false;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=viewport_panel - a script outlines the hit shape*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:shape-group",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/viewport_panel.cpp",
+    "const bool single = !scriptHit.is_null() && !context.selection().contains(scriptHit);",
+    "const bool single = !scriptHit.is_null();"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=viewport_panel - a script outlines the hit shape*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:shape-ink",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/viewport_panel.cpp",
+    "mDropTone = tokens.colour(kit::colour_token::DROP_LINE);",
+    "mDropTone = tokens.colour(kit::colour_token::BODY_TEXT);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=viewport_panel - a script outlines the hit shape*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:shape-leave",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/viewport_panel.cpp",
+    "mScriptHit = {};\n        const auto tile = kit::dragged_tile();",
+    "const auto tile = kit::dragged_tile();"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=viewport_panel - a script outlines the hit shape*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:shape-fallback",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/viewport_panel.cpp",
+    "if (silhouettes && mSelection->marked(entity)) {",
+    "if (silhouettes && (mSelection->marked(entity) || !mScriptHit.is_null())) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=viewport_panel - a script outlines the hit shape*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:inspector-frame",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "                kit::draw_drop_frame();",
+    "                kit::focus_window();"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a script frames the selected target*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:inspector-play-frame",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "if (script && context.play().is_editing() && !context.script_request() &&",
+    "if (script && !context.script_request() &&"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a script frames the selected target*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:inspector-slot",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "const kit::tile_drop_scope claim(script);",
+    "const kit::tile_drop_scope claim(false);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - script release draws the properties*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:inspector-flicker",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "const kit::tile_drop_scope claim(script);",
+    "const kit::tile_drop_scope claim(script);\n        if (script && context.play().is_editing() && kit::mouse_released(kit::mouse_button::LEFT)) {\n            drop_script(context, *file, primary);\n            return;\n        }"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - script release draws the properties*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:stale-source",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "if (loaded && !compiled && !support::declares_script(context, name)) {",
+    "if (loaded && !compiled) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - all attachment routes trust source*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:stale-entity",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "if (loaded && !compiled && !support::declares_script(context, name)) {",
+    "if (shortcut && loaded && !compiled && !support::declares_script(context, name)) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - all attachment routes trust source*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "272:play-queue",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "if (script && context.play().is_editing() && !context.script_request() &&",
+    "if (script && !context.script_request() &&"
+   ],
+   [
+    "engine/src/editor/ui/editor_workspace_script_menus.cpp",
+    "if (hit.is_null() || !context.has_scene() || !context.play().is_editing() || context.script_request()) {",
+    "if (hit.is_null() || !context.has_scene() || context.script_request()) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a dropped script uses the selection*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-open",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_browser_panel.cpp",
+    ".open = true, .sound = true",
+    ".open = true, .sound = false"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=asset_browser_panel - sound selection follows once and activation or its menu opens Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-explicit-properties",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_browser_panel.cpp",
+    "properties_request{row.uuid, true}",
+    "properties_request{row.uuid, true, false, true}"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=asset_browser_panel - sound selection follows once and activation or its menu opens Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-select-only",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_browser_panel.cpp",
+    "properties_request{row->uuid}",
+    "properties_request{row->uuid, true}"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=asset_browser_panel - sound selection follows once and activation or its menu opens Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-tab-per-id",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_menus.cpp",
+    "if (find_panel(name) == nullptr) {",
+    "if (request->sound || find_panel(name) == nullptr) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - sound tabs follow files and share one import draft with Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-single-draft",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_properties_panel.cpp",
+    "std::make_unique<state>(properties.mState->shared)",
+    "std::make_unique<state>(kind == preview_kind::SOUND ?\n          std::make_shared<state::drafts>() : properties.mState->shared)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - sound tabs follow files and share one import draft with Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-exclude-stale-file",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_properties_panel.cpp",
+    "if (data.fileTab && is_open() && !property_source_available(context, shown()))",
+    "if (data.fileTab && !is_open() && !property_source_available(context, shown()))"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - sound tabs follow files and share one import draft with Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-stereo",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "const f32 sample = samples[i + channel];",
+    "const f32 sample = samples[i];"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - stereo peaks cover both extremes and the very last partial block"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-trough",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "std::min(peak.low, sample)",
+    "std::max(peak.low, sample)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - stereo peaks cover both extremes and the very last partial block"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-last-bucket",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "while (first < frames) {",
+    "while (first + 1 < frames) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - stereo peaks cover both extremes and the very last partial block"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-cancel",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "|| cancelled.load())",
+    "|| (cancelled.load() && clip.is_streamed()))"
+   ],
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "if (cancelled.load(std::memory_order_relaxed))",
+    "if (cancelled.load(std::memory_order_relaxed) && clip.is_streamed())"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - stereo peaks cover both extremes and the very last partial block"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-stream-blocks",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "samples = std::span(scratch).first(read * count);",
+    "samples = std::span(scratch).first(read * count);\n                if (first > 0) { return false; }"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - streamed mono peaks include late samples and leave the clip encoded"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-gain",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "mMixer->set_volume(mVoice, mVolume);",
+    "mMixer->set_volume(mVoice, 0.65f);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - seek and volume reach only the listening voice and leave the import untouched"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-volume-rail",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_tab.cpp",
+    "mPlayer.volume(*gain);",
+    "mPlayer.volume(1.0f - *gain);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - seek and volume reach only the listening voice and leave the import untouched"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-cursor",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_tab.cpp",
+    "mPlayer.seek(static_cast<f64>(*fraction) * length, length);",
+    "mPlayer.seek((1.0 - static_cast<f64>(*fraction)) * length, length);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - seek and volume reach only the listening voice and leave the import untouched"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-seek-rail",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_tab.cpp",
+    "mPlayer.seek(static_cast<f64>(*to) * length, length);",
+    "mPlayer.seek((1.0 - static_cast<f64>(*to)) * length, length);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - seek and volume reach only the listening voice and leave the import untouched"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-seek-live",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "mMixer->seek(mVoice, mPosition);",
+    "mMixer->seek(mVoice, 0.0);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - seek and volume reach only the listening voice and leave the import untouched"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-pause",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "mMixer->pause(mVoice);",
+    "mMixer->resume(mVoice);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - seek and volume reach only the listening voice and leave the import untouched"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-resume",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "mMixer->resume(mVoice);",
+    "mMixer->pause(mVoice);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - seek and volume reach only the listening voice and leave the import untouched"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-local-only",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "mMixer->set_volume(mVoice, mVolume);",
+    "mMixer->set_master_gain(mVolume);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - seek and volume reach only the listening voice and leave the import untouched"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-start-offset",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    ".startSeconds = mPosition",
+    ".startSeconds = 0.0"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - independent positions and gains survive closing the other tab"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-independent",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "mMixer->stop(mVoice, 0.0f);",
+    "mMixer->stop_all(0.0f);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - independent positions and gains survive closing the other tab"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-update-cursor",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "static_cast<f64>(voice->cursorFrames) /",
+    "static_cast<f64>(voice->cursorFrames / 2) /"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - independent positions and gains survive closing the other tab"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-loop-live",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "mMixer->set_loop(mVoice, mLoop);",
+    "mMixer->set_loop(mVoice, false);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - changing Loop on a live voice wraps then lets it end"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-natural-end",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "if (!voice || !mMixer->is_playing(mVoice)) {\n            stop();",
+    "if (!voice || !mMixer->is_playing(mVoice)) {\n            mPosition = 0.0;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - changing Loop on a live voice wraps then lets it end"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-loop-before",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    ".loop = mLoop,",
+    ".loop = false,"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - closing or replacing an import ends even a covered tab's listening voice"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-close-covered",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_properties_panel.cpp",
+    "data.listening->update(context, is_open() ? shown() : assets::asset_id{});",
+    "data.listening->update(context, shown());"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - closing or replacing an import ends even a covered tab's listening voice"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-import-covered",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_tab.cpp",
+    "if (revision != mRevision) {",
+    "if (revision < mRevision) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - closing or replacing an import ends even a covered tab's listening voice"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-start-game",
+  "edits": [
+   [
+    "engine/src/editor/core/play_controller.cpp",
+    "mContext->on_end_listening().emit();",
+    "(void) mContext->on_end_listening();"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - Play and engine release stop every preview before another UI frame"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-release-engine",
+  "edits": [
+   [
+    "engine/src/editor/core/editor_context.cpp",
+    "mEndListening.emit();",
+    "(void) mEndListening;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - Play and engine release stop every preview before another UI frame"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-wait-for-mix",
+  "edits": [
+   [
+    "engine/include/conjure/editor/play_controller.h",
+    "return is_editing() && !mSoundBeforePlay;",
+    "return is_editing();"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - Play and engine release stop every preview before another UI frame"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-missing-import",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_tab.cpp",
+    "Could not read the imported sound. Reimport the file and try again.",
+    "Reading sound..."
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - a missing import reports the problem instead of playing the source"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-priming",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_preview.cpp",
+    "mMixer->stop(mVoice, 0.0f);",
+    "mMixer->pause(mVoice);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - a streamed voice can be closed while it primes"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-old-read",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/sound_tab.cpp",
+    "if (revision != mRevision) {",
+    "if (mReady && revision != mRevision) {"
+   ],
+   [
+    "engine/src/editor/ui/panels/sound_tab.cpp",
+    "if (file.payloadHash != mHash || attempt != mAttempt) {",
+    "if (!mRead && (file.payloadHash != mHash || attempt != mAttempt)) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=sound_tab - a superseded streamed read cannot replace the next waveform"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273:184-rename",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_layout.cpp",
+    "if (asset_properties_panel::file_tab(entry.name) && entry.panel->is_open()) {",
+    "if (entry.name.starts_with(asset_properties_panel::PICTURE_PREFIX) && entry.panel->is_open()) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - sound tabs follow files and share one import draft with Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-open",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_browser_panel.cpp",
+    ".open = true, .model = true",
+    ".open = true, .model = false"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=asset_browser_panel - model activation opens its tab but the menu still asks for Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-properties",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_browser_panel.cpp",
+    "properties_request{row.uuid, true};",
+    "properties_request{.uuid = row.uuid, .open = true, .model = true};"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=asset_browser_panel - model activation opens its tab but the menu still asks for Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-file-tab",
+  "edits": [
+   [
+    "engine/src/editor/ui/editor_workspace_menus.cpp",
+    "request->model ? panel::MODEL_PREFIX",
+    "request->model ? panel::SOUND_PREFIX"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - the model file tab owns its view and hands a material to Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-icon",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_properties_panel.cpp",
+    "return \"tile.model\";",
+    "return \"tile.image\";"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - the model file tab owns its view and hands a material to Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-view-material",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_properties_panel.cpp",
+    "shared->materialRequest = part.id;",
+    "shared->materialRequest = model;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - the model file tab owns its view and hands a material to Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-key",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_properties_panel.cpp",
+    "mState->geometry->fit();",
+    "(void) mState->geometry;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - the model file tab owns its view and hands a material to Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-drag",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_tab.cpp",
+    "mView.move(delta, mMiddle, canvas.height(), wheel);",
+    "mView.move(delta * 0.0f, mMiddle, canvas.height(), wheel);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=editor_workspace - the model file tab owns its view and hands a material to Properties"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-fit",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "local.z + 1.12f * radius",
+    "local.z + 0.65f * radius"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - Fit frames every corner after orbit pan and zoom at either aspect"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-orbit",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "camera.orbit(-delta.x * 0.005f, delta.y * 0.005f);",
+    "camera.orbit(0, 0);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - Fit frames every corner after orbit pan and zoom at either aspect"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-pan",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "math::vec2(-delta.x, delta.y) * camera.world_units_per_pixel(height)",
+    "math::vec2(0) * camera.world_units_per_pixel(height)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - Fit frames every corner after orbit pan and zoom at either aspect"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-wheel",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "camera.zoom(zoom);",
+    "camera.zoom(1.0f / zoom);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - Fit frames every corner after orbit pan and zoom at either aspect"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-rotate",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.h",
+    "next = index + 1;",
+    "next = index;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - visible dirty tabs rotate and leave a live frame and a thirtieth between turns"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-level-turn",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.h",
+    "previous || now - last",
+    "now - last"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - visible dirty tabs rotate and leave a live frame and a thirtieth between turns"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-preview-rate",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.h",
+    "1.0 / 30.0",
+    "1.0 / 60.0"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - visible dirty tabs rotate and leave a live frame and a thirtieth between turns"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-one-world",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.h",
+    "previous = true;\n                        break;",
+    "previous = true;\n                        continue;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - visible dirty tabs rotate and leave a live frame and a thirtieth between turns"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-reused",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.h",
+    "return previous;",
+    "return previous || count != 0;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - visible dirty tabs rotate and leave a live frame and a thirtieth between turns"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-grid",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "const i32 lines = grid ?",
+    "const i32 lines = !grid ?"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - the grid changes the shadow receiver without covering the model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-floor",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "bounds.min.y - span * gap",
+    "bounds.min.y + span * gap"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - the grid changes the shadow receiver without covering the model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-hierarchy",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "matrices[node.parent] * local",
+    "local"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-world-pose",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "scene::render_world_transform{matrix}",
+    "scene::render_world_transform{matrix * 0.5f}"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-material",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "part.surface.materials[slot]",
+    "part.surface.materials[(slot + 1) % renderer::MAX_MATERIAL_SLOTS]"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-triangles",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "triangles += mesh->triangle_count();",
+    "triangles = mesh->triangle_count();"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-bounds",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "bounds.expand(mesh->bounds().transformed(part.matrix));",
+    "bounds.expand(mesh->bounds());"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-materials-count",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "materials = model.materials().size();",
+    "materials = model.nodes().size();"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-directional",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "sun.lightData.type = renderer::light_type::DIRECTIONAL;",
+    "sun.lightData.type = renderer::light_type::POINT;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-shadows",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "sun.lightData.castsShadows = true;",
+    "sun.lightData.castsShadows = false;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-floor-bounds",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "world.add(*base, box);",
+    "world.add(*base, scene::local_bounds{{box.box.max, box.box.max}});"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-wire",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "emit_mesh(part.matrix, data.positions",
+    "emit_mesh(math::mat4(1), data.positions"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-edge-limit",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "mLines.size() >= MAX_OVERLAY_LINES",
+    "mLines.size() > MAX_OVERLAY_LINES"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-publication",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "part.handle.version() != part.version;",
+    "part.handle.version() < part.version;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-exact",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "mConvex || collision == \"exact\"",
+    "mConvex || collision == \"missing\""
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - collision follows the cooked triangle or hull and ignores an old removed shape"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-hull",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "if (!mConvex) {",
+    "if (mConvex) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - collision follows the cooked triangle or hull and ignores an old removed shape"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-removed",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "mConvex || collision == \"exact\"",
+    "mConvex || collision != \"missing\""
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - collision follows the cooked triangle or hull and ignores an old removed shape"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-fallback",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_tab.cpp",
+    "No renderer is available to draw this model.",
+    "No renderer."
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - headless canvas keeps counts settings and local controls then releases the source"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-dimensions",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_tab.cpp",
+    "metres.x, metres.y, metres.z,",
+    "metres.y, metres.x, metres.z,"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - headless canvas keeps counts settings and local controls then releases the source"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-controls",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_tab.cpp",
+    "value = !value;",
+    "value = enabled;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - headless canvas keeps counts settings and local controls then releases the source"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-unavailable",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_tab.cpp",
+    "mShapes, mStage && mStage->has_collision()",
+    "mShapes, mStage != nullptr"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - headless canvas keeps counts settings and local controls then releases the source"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-release",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_properties_panel.cpp",
+    "data.geometry->update(context, is_open() ? shown() : assets::asset_id{});",
+    "data.geometry->update(context, shown());"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - headless canvas keeps counts settings and local controls then releases the source"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-empty",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_tab.cpp",
+    "This model has no mesh to show.",
+    "Opening model…"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - a node tree with no meshes explains the empty canvas without creating a prefab"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-draft",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_properties_panel.cpp",
+    "mState(std::make_unique<state>(properties.mState->shared))",
+    "mState(std::make_unique<state>(properties.mState->fileTab ? properties.mState->shared : std::make_shared<state::drafts>()))"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - headless canvas keeps counts settings and local controls then releases the source"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-scale",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_tab.cpp",
+    "const auto metres = stage.bounds.size();",
+    "const auto metres = stage.bounds.size() / stage.instances.front().matrix[1].y;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - headless canvas keeps counts settings and local controls then releases the source"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-prefab-first",
+  "edits": [
+   [
+    "engine/src/editor/ui/prefab_screen.cpp",
+    "mPages.back()->token != view->token || mFirstPicture",
+    "mPages.back()->token != view->token"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - a prefab owns its first picture then shares turns only with a changed model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-prefab-visible",
+  "edits": [
+   [
+    "engine/src/editor/ui/prefab_screen.cpp",
+    "return mDrawn ? picture_claim::SHARE : picture_claim::NONE;",
+    "return picture_claim::SHARE;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - a prefab owns its first picture then shares turns only with a changed model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-prefab-hold",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.h",
+    "claim == picture_claim::RESERVE ||",
+    "(claim == picture_claim::RESERVE && previous) ||"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - a prefab owns its first picture then shares turns only with a changed model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-prefab-draft",
+  "edits": [
+   [
+    "engine/src/editor/ui/prefab_screen.cpp",
+    "dragging || context.is_dragging() || context.scene_flying()",
+    "dragging || context.scene_flying()"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - a prefab owns its first picture then shares turns only with a changed model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-prefab-flight",
+  "edits": [
+   [
+    "engine/src/editor/ui/prefab_screen.cpp",
+    "context.is_dragging() || context.scene_flying() || mViewport.mBox",
+    "context.is_dragging() || mViewport.mBox"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - a prefab owns its first picture then shares turns only with a changed model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-prefab-pointer",
+  "edits": [
+   [
+    "engine/src/editor/ui/prefab_screen.cpp",
+    "if (dragging || context.is_dragging()",
+    "if ((dragging && movingModel) || context.is_dragging()"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - a prefab owns its first picture then shares turns only with a changed model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-model-orbit-priority",
+  "edits": [
+   [
+    "engine/src/editor/ui/prefab_screen.cpp",
+    "!movingModel && (kit::mouse_dragging",
+    "(void(movingModel), true) && (kit::mouse_dragging"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - a prefab owns its first picture then shares turns only with a changed model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-prefab-dirty",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.h",
+    "            return previous;",
+    "            return previous || claim == picture_claim::SHARE;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - a prefab owns its first picture then shares turns only with a changed model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "273m:528-second-sun",
+  "edits": [
+   [
+    "engine/src/engine/subsystems/renderer_subsystem.cpp",
+    "auto &warnedSun = preview ? mPreviewExtraSun : mExtraSun;",
+    "auto &warnedSun = mExtraSun;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_engine_tests",
+    [
+     "--test-case=renderer_subsystem - a model preview cannot rearm the scene warning about a second sun"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-inherited",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "item.inherited = before.side(base.resolve(change.part), common, registry);",
+    "item.inherited = after.side(now.resolve(change.part), common, registry);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=compare_scene_copy - two wheels use their own joined values and leave the text alone"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-component-count",
+  "edits": [
+   [
+    "engine/src/scene/prefab_scene_text.cpp",
+    "CONJURE_TRY_ASSIGN(result.count, detail::count_changes(file, asked.part, inner, registry, &result));",
+    "CONJURE_TRY_ASSIGN(result.count, detail::count_changes(file, asked.part, inner, registry, &result));\n    ++result.count;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=compare_scene_copy - two wheels use their own joined values and leave the text alone"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-additions",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "return !now.path(entry).starts_with(prefix) && now.is_below(entry, copy);",
+    "return !now.path(entry).starts_with(prefix) && entry == copy;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=compare_scene_copy - part identities survive additions* removals* moves and missing paths"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-kept-rows",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "if (removed && top_of(base, was, is_gone) != was) {",
+    "if (base.resolve(change.part) == NO_PART || (removed && top_of(base, was, is_gone) != was)) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=compare_scene_copy - part identities survive additions* removals* moves and missing paths"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-sibling",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "positions[child] = ++place;",
+    "positions[child] = place++;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=compare_scene_copy - part identities survive additions* removals* moves and missing paths"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-move-out",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "item.movedOut = item.current.has_value();",
+    "item.movedOut = false;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=compare_scene_copy - a move out retains the original part and shows the new parent"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-missing",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "scene_error::PREFAB_NOT_LOADED, \"The prefab is missing or could not be loaded.\"",
+    "scene_error::BAD_FORMAT, \"The prefab is missing or could not be loaded.\""
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=compare_scene_copy - missing source refuses comparison and keeps the text"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-inspect",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/commands_prefab.cpp",
+    "command_flags::READ_ONLY | command_flags::REQUIRES_SCENE,\n            &inspect_prefab_copy",
+    "command_flags::MUTATES | command_flags::REQUIRES_SCENE,\n            &inspect_prefab_copy"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=command_catalogue - the commands an inspect-only client may run are these and no others"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-draft",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_view.cpp",
+    "\"prefab.changes\", \"prefab.instantiate\"",
+    "\"prefab.instantiate\""
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab.changes - a document token reads the child copy without reaching the parked level"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-agent",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "{\"prefab\", row.before}, {\"copy\", row.after}",
+    "{\"prefab\", row.before}, {\"copy\", row.before}"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab.changes - querying a renamed child reports both values without changing history"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-file",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "{\"path\", file}, {\"nested\", nested}",
+    "{\"path\", guid}, {\"nested\", nested}"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab.changes - a document token reads the child copy without reaching the parked level"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-placement",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "type == \"conjure.scene.name\" || type == \"conjure.scene.local_transform\"",
+    "type == \"conjure.scene.name\""
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab.changes - root placement is shown separately and retained entries stay inactive"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-inactive",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "presence(row, false, false);",
+    "presence(row, false, true);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab.changes - root placement is shown separately and retained entries stay inactive"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-parents",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "left.parent == right.parent;",
+    "left.parentName == right.parentName;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - hierarchy moves distinguish parent identity* names and sibling order"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-same-name",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "paths ? left.parentHierarchy : left.parentName",
+    "left.parentName"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - hierarchy moves distinguish parent identity* names and sibling order"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-order",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "Moved in the Hierarchy. Still under {}.",
+    "Moved in the Hierarchy under {}."
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - hierarchy moves distinguish parent identity* names and sibling order"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-moved",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "Moved in the Hierarchy from {} to {}.",
+    "Moved from {} to {}."
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - hierarchy moves distinguish parent identity* names and sibling order"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-metres",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "path == \"lightData.range\"",
+    "path == \"lightData.height\""
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - a light switch and its range share a count but have distinct keys"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-switch",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "row.after = now ? \"On\" : \"Off\";",
+    "row.after = now ? \"Off\" : \"On\";"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - a light switch and its range share a count but have distinct keys"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-whole-list",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "!style.colour && style.type != kind::QUAT);",
+    "!style.colour && style.type == kind::QUAT);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - script occurrences keep whole lists* switches and local links separate"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-script-slot",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "row.label += std::format(\" ({})\", nth + 1);",
+    "row.label += std::format(\" ({})\", nth);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - script occurrences keep whole lists* switches and local links separate"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-local",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "local = local || link.local;",
+    "local = local && link.local;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - script occurrences keep whole lists* switches and local links separate"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-unknown-class",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "(item.is_array() && std::any_of(item.begin(), item.end(), packed))",
+    "(item.is_array() && item.size() > 1 && std::any_of(item.begin(), item.end(), packed))"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - script occurrences keep whole lists* switches and local links separate"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-width",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/inspector_panel.cpp",
+    "kit::rect::at(actions.min, control);",
+    "kit::rect::at(actions.min, {third * 0.8f, actions.height()});"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a prefab instance's root shows its banner with Revert and Apply"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-last",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "if (guid == wanted) {",
+    "if (guid != wanted) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes starts on the last copy and switching never edits the selection"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-chooser",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "if (picked && *picked != mIndex)",
+    "if (picked && *picked == mIndex)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes starts on the last copy and switching never edits the selection"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-row-actions",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "const kit::disabled_scope disabled(!enabled || !available);",
+    "const kit::disabled_scope disabled(enabled || !available);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes starts on the last copy and switching never edits the selection"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-all",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    ".confirmEnabled = enabled && mApplyAll",
+    ".confirmEnabled = enabled && !mApplyAll"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes starts on the last copy and switching never edits the selection"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-ambiguous",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "if (group.count > 1)",
+    "if (group.count > 2)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes separates identical copy paths and expands both values together"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-expand",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "if (row.key != mExpanded) {",
+    "if (row.key != mExpanded || row.list) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes separates identical copy paths and expands both values together"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-scroll",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "static_cast<usize>(box.scroll() / height)",
+    "static_cast<usize>(box.scroll() / (height * 2.0f))"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes scrolls a thousand additions with the actions outside the list"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-reload",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "if (slot && slot->componentValuesStripped.load(std::memory_order_acquire)) {",
+    "if (slot && slot->componentValuesStripped.load(std::memory_order_acquire) && instance->prefab.id().is_null()) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes discards stale values during a reload even without a scene edit"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-label",
+  "edits": [
+   [
+    "engine/src/editor/core/property_display.h",
+    "label = \"Ambient Occlusion\";",
+    "label = \"SSAO\";"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - labels match the Inspector including abbreviations and field exceptions"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-filename",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "return std::string(display::asset_stem(path.substr(path.find_last_of(\"/\\\\\") + 1)));",
+    "return std::string(path);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - replacement names both files with full paths and raw identifiers"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-raw-id",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "source.copyValue = raw(core::json::array({to}).root()[0]);",
+    "source.copyValue = raw(core::json::array({from}).root()[0]);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - replacement names both files with full paths and raw identifiers"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-asset-path",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "hover += record->relativePath;",
+    "hover += \"missing\";"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - replacement names both files with full paths and raw identifiers"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-legacy-script",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "name.empty() ? 0 : scripting::script_name_hash(name)",
+    "!name.empty() ? 0 : scripting::script_name_hash(name)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - script assets show every file name and hover path even without a stored hash"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-rotation",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "return angles(item, precise);",
+    "return angles(item, !precise && item.size() == 5);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - rotations show three angles and preserve a difference below one thousandth"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-swatch",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "static_cast<f64>(item[i].as_f32()) * 255.0",
+    "static_cast<f64>(item[i].as_f32()) * 250.0"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - colours have swatches and booleans and choices read like controls"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-choice",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "return display::choice_label(info, name);",
+    "return name;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - colours have swatches and booleans and choices read like controls"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-boolean",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "return item.as_bool() ? \"On\" : \"Off\";",
+    "return item.as_bool() ? \"Yes\" : \"No\";"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - colours have swatches and booleans and choices read like controls"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-precision",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "display::detail::number_text(number, single && !precise)",
+    "display::detail::number_text(number, false)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - angles and single precision values show without conversion noise"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-top-placement",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "Apply All writes the root name, position, rotation, and scale.",
+    "Apply All writes the root name, rotation and scale."
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - both placement hints distinguish the whole root from eligibility"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-inner-placement",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "Apply All keeps the inner prefab's root name, position, rotation, and scale.",
+    "Apply All writes the inner prefab's root name, position, rotation, and scale."
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - both placement hints distinguish the whole root from eligibility"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-enabled-only",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "key += ecs::OFF_TAG_SUFFIX;",
+    "key += \":disabled\";"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=plan_scene_apply - switching a nested rim never promotes the enclosing prefab's speed"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-root",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "const bool all = !one && !nested;",
+    "const bool all = !nested;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=plan_scene_apply - publish one field without transferring placement or the other overrides"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-skip-others",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "if (one && !is_own(child) && !ownerTaken &&",
+    "if (one && !is_own(child) && !ownerTaken && one->action == operation::ADD_PART &&"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=plan_scene_apply - publish one field without transferring placement or the other overrides"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-dependent",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "if (shown.is_below(entry, top) && !comes_along(*one, shown.path(entry))) {",
+    "if (shown.is_below(entry, top) && entry == NO_PART && !comes_along(*one, shown.path(entry))) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=plan_scene_apply - an added part with another new child needs both changes"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-revert-selected",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "return revert_one(*request.only, std::move(text), shown, copy, oldLookup, registry);",
+    "text.changes.clear();\n        return revert_one(*request.only, std::move(text), shown, copy, oldLookup, registry);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=plan_scene_step - one reverted field follows later edits and leaves its neighbours alone"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-one-move",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "picked = unit_of(file_change{.place = it->place});",
+    "picked = unit_of(file_change{});"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=plan_scene_apply - one move changes the parent without publishing a value on the moved part"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-list-field",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "if (enabled == take && row.contains(hook.enabledMember))",
+    "if (enabled != take && row.contains(hook.enabledMember))"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=plan_scene_apply - a list field owns every element but not its switch or neighbouring field"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-only-one",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/commands_prefab.cpp",
+    "if (!single && !draft) {",
+    "if (!draft) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab rows - apply and revert one child each take one independent undo step"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-unscanned",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "record->sourceHash != (hash == 0 ? 1 : hash)",
+    "record->sourceHash == (hash == 0 ? 1 : hash)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab rows - apply and revert one child each take one independent undo step"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-draft-scope",
+  "edits": [
+   [
+    "engine/src/editor/core/command_dispatcher.cpp",
+    "const bool copyAction = target && request.document != 0",
+    "const bool copyAction = target && request.document == 0"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab agents - inner Apply uses project history while Revert stays in the outer draft"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-draft-undo",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/commands_prefab.cpp",
+    "if (outcome.replay && outcome.inverse) {\n                outcome.replay->fileEdit",
+    "if (outcome.replay && outcome.inverse && !view.dirty) {\n                outcome.replay->fileEdit"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab agents - inner Apply uses project history while Revert stays in the outer draft"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-draft-rejoin",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/prefab_files.cpp",
+    "if (rejoin) {",
+    "if (rejoin && !first) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab agents - inner Apply uses project history while Revert stays in the outer draft"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-single-arg",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "request.args.set(\"change\", only->key);",
+    "request.args.set(\"change\", mShown.guid);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes uses the displayed copy for one line and both whole-copy actions"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-single-press",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "request.command = apply ? \"prefab.apply\" : \"prefab.revert\";",
+    "request.command = apply ? \"prefab.revert\" : \"prefab.apply\";"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes uses the displayed copy for one line and both whole-copy actions"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-press-revision",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "++mEpoch;",
+    "mEpoch = 1;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes uses the displayed copy for one line and both whole-copy actions"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-on-disk",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "if (!only && !draft) {",
+    "if (only && !draft) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes uses the displayed copy for one line and both whole-copy actions"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-position-alone",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "!nested && row.target.field != \"position\"",
+    "!nested && row.target.field != \"rotation\""
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - placement alone offers just a single Revert of the position"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-placement-revert",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "!take_root_value(*placed, source, one, fields)",
+    "take_root_value(*placed, source, one, fields)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - placement alone offers just a single Revert of the position"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-reply-count",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/commands_prefab.cpp",
+    "overrides -= std::min(overrides, remaining.value());",
+    "overrides = std::max(overrides, remaining.value());"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab rows - apply and revert one child each take one independent undo step"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-mounted-check",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/command_support.cpp",
+    "        const std::optional<std::string> path = database->file_path_of(id);\n        if (!path.has_value()) {\n            return source_presence::THERE;\n        }\n        const core::result<core::vfs::file_stat> stat = source_files(*database, id).stat(*path);\n",
+    "        const std::optional<std::string> path = database->asset_path_of(id);\n        if (!path.has_value()) {\n            return source_presence::THERE;\n        }\n        const core::result<core::vfs::file_stat> stat = context.filesystem().stat(*path);\n"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a read-only mounted source allows Revert by row and Revert All"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-mounted-source",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/commands_prefab.cpp",
+    "source_files(database, id).read_file(*file)",
+    "database.vfs().read_file(*file)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a read-only mounted source allows Revert by row and Revert All"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-mounted-inner",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/commands_prefab.cpp",
+    "source_files(*mDatabase, file).read_file(*path)",
+    "mDatabase->vfs().read_file(*path)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a read-only mounted source allows Revert by row and Revert All"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-revert-permission",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "return core::status::success();\n    }\n\n    core::result<comparison> inspect",
+    "return support::require_writable(context, file.path);\n    }\n\n    core::result<comparison> inspect"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a read-only mounted source allows Revert by row and Revert All"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-read-only-row",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "return writable && !row.unavailable && !row.local &&",
+    "return !row.unavailable && !row.local &&"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a read-only mounted source allows Revert by row and Revert All"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-read-only-all",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "if (!writable) {\n            return false;",
+    "if (!writable) {\n            return true;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a read-only mounted source allows Revert by row and Revert All"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-read-only-revert",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "const bool enabled = !locked && mProblem.empty()",
+    "const bool enabled = !locked && mShown.writable && mProblem.empty()"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a read-only mounted source allows Revert by row and Revert All"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-read-only-reason",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "This prefab is read-only. You can still revert changes on this copy.",
+    "This prefab is read-only."
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a read-only mounted source allows Revert by row and Revert All"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-read-only-fresh",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "if (!record || record->sourceHash != (hash == 0 ? 1 : hash))",
+    "if (!record || (support::require_writable(context, file.path).has_value() && record->sourceHash != (hash == 0 ? 1 : hash)))"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - a read-only mounted source allows Revert by row and Revert All"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-primary-button",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    ".confirmEnabled = enabled && mApplyAll,",
+    ".confirmEnabled = enabled && mApplyAll, .destructive = true,"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes uses the displayed copy for one line and both whole-copy actions"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-caption-name",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "\"Apply changes {} for every copy.\", mShown.source",
+    "\"Apply changes {} for every copy.\", mShown.file"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes uses the displayed copy for one line and both whole-copy actions"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-hover-path",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "std::format(\"{}\\n{}\", mShown.file, mShown.apply_hint())",
+    "mShown.apply_hint()"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes uses the displayed copy for one line and both whole-copy actions"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-inner-notice",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "Applied '{}'. To undo it, choose Back first.",
+    "Applied '{}'."
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - applying a Wheel change in Car shows how to undo the file edit"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-narrow",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "area.max.x - x * scale, top",
+    "area.max.x - (x - 48.0f) * scale, top"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - narrow Changes and the agent act on the same row and leave the same history"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-same-key",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "request.args.set(\"change\", only->key);",
+    "request.args.set(\"change\", mShown.rows.back().key);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - narrow Changes and the agent act on the same row and leave the same history"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-escape",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "if (action == kit::dialog_choice::CANCEL) {",
+    "if (action == kit::dialog_choice::CANCEL && mChoices.empty()) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Escape leaves Changes without touching the level or either prefab depth"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-source-view",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_browser_panel.cpp",
+    "request_prefab_view(context, core::uuid::parse(uuid).value_or(core::uuid{}));",
+    "request_prefab_view(context, core::uuid::parse(path).value_or(core::uuid{}));"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=asset_browser_panel - List and Tiles open the source written by one Apply and leave Undo alone"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "274:461-changes-interrupted-import",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/prefab_files.cpp",
+    "return fail(done.get_error());\n            }\n            if (rejoin)",
+    "return done.get_error();\n            }\n            if (rejoin)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab agents - a failed inner row import restores the source and closed level before retry"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "276:order",
+  "edits": [
+   [
+    "engine/src/scene/prefab_scene_text.cpp",
+    "if (waiting.insert(waits.part).second) {",
+    "if (!waiting.insert(waits.part).second) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=say_again - first waiting place*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "276:parts",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "piece.sceneTargets = incoming.targets;",
+    "piece.sceneTargets = {};"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=plan_apply - two new wheel copies*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "276:selection",
+  "edits": [
+   [
+    "engine/src/editor/core/selection_set.cpp",
+    "return gone.contains(guid);",
+    "return !gone.contains(guid);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=selection_set - bulk removal*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:tab: only focus the next field",
+  "edits": [
+   [
+    "engine/src/editor/kit/widget_look.cpp",
+    "options.typed = true;",
+    "options.typed = false;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=fields - Tab and Shift+Tab go to the next field and open it for typing? with its whole text selected"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:tab: only focus the next number in Scale",
+  "edits": [
+   [
+    "engine/src/editor/kit/widget_look.cpp",
+    "options.typed = true;",
+    "options.typed = false;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Tab carries on typing in the next number of Scale"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:tab: register no field as typed",
+  "edits": [
+   [
+    "engine/src/editor/kit/widget.cpp",
+    "flags |= ImGuiItemFlags_Inputable;",
+    "flags |= ImGuiItemFlags_None;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=fields - Tab and Shift+Tab go to the next field and open it for typing? with its whole text selected"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: answer on the line alone",
+  "edits": [
+   [
+    "engine/src/editor/ui/gizmo_controller.cpp",
+    "constexpr f32 RING_REACH = 8.0f;",
+    "constexpr f32 RING_REACH = 2.0f;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - a rotation ring seen from its edge answers beside its line? and the nearest ring wins"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: answer far away",
+  "edits": [
+   [
+    "engine/src/editor/ui/gizmo_controller.cpp",
+    "constexpr f32 RING_REACH = 8.0f;",
+    "constexpr f32 RING_REACH = 14.0f;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - a rotation ring seen from its edge answers beside its line? and the nearest ring wins"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: the first ring wins",
+  "edits": [
+   [
+    "engine/src/editor/ui/rotate_rings.cpp",
+    "                nearest = distance;\n                found = handle;",
+    "                nearest = 0.0f;\n                found = handle;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - a rotation ring seen from its edge answers beside its line? and the nearest ring wins"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: light no axis",
+  "edits": [
+   [
+    "engine/src/editor/ui/gizmo_controller.cpp",
+    "mLitAxis = static_cast<gizmo_axis>(*over);",
+    "mLitAxis = gizmo_axis::Z;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - a rotation ring seen from its edge answers beside its line? and the nearest ring wins"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: always turn on the plane",
+  "edits": [
+   [
+    "engine/src/editor/ui/rotate_rings.cpp",
+    "constexpr f32 EDGE = 0.3f;",
+    "constexpr f32 EDGE = 0.0f;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - a ring seen from its edge turns with the pointer's way along it? without jumps"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: turn the wrong way along",
+  "edits": [
+   [
+    "engine/src/editor/ui/rotate_rings.cpp",
+    "mAlong = way / (length",
+    "mAlong = -way / (length"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - a ring seen from its edge turns with the pointer's way along it? without jumps"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: forget what was given",
+  "edits": [
+   [
+    "engine/src/editor/ui/rotate_rings.cpp",
+    "        mGiven = wanted;\n",
+    "        mGiven = 0.0f;\n"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - a ring seen from its edge turns with the pointer's way along it? without jumps"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: no steps",
+  "edits": [
+   [
+    "engine/src/editor/ui/rotate_rings.cpp",
+    "snap > 0.0f ? snap * std::round(mTurned / snap) : mTurned",
+    "snap > 1.0e6f ? snap * std::round(mTurned / snap) : mTurned"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - a ring seen from its edge turns with the pointer's way along it? without jumps"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: jump at the half turn",
+  "edits": [
+   [
+    "engine/src/editor/ui/rotate_rings.cpp",
+    "mTurned += wrapped(*angle - *mPlaneAngle);",
+    "mTurned += *angle - *mPlaneAngle;\n            mTurned = std::min(mTurned, 2.5f);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=gizmo_controller - a ring that faces the eye follows the pointer round it"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: the outer ring never wins",
+  "edits": [
+   [
+    "engine/src/editor/ui/rotate_rings.cpp",
+    "if (outer < reach && outer <= nearest + SAME_LINE) {",
+    "if (outer < reach && outer <= nearest - reach) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=gizmo_controller - a ring that faces the eye follows the pointer round it"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: keep hold after Escape",
+  "edits": [
+   [
+    "engine/src/editor/ui/gizmo_controller.cpp",
+    "        mDragged.clear();\n        mRings->release();",
+    "        mDragged.clear();"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=gizmo_controller - a ring that faces the eye follows the pointer round it"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:rings: turn about the world in Local",
+  "edits": [
+   [
+    "engine/src/editor/ui/gizmo_controller.cpp",
+    "if (mSpace == gizmo_space::LOCAL) {\n                const math::mat3 axes(mPivot);",
+    "if (mSpace != gizmo_space::LOCAL) {\n                const math::mat3 axes(mPivot);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=gizmo_controller - a ring of a turned object turns about the object's own axis in Local"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:waiting: Apply loses it in the scene",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "    keep_waiting(keep, waiting, prefix, settled);",
+    "    if (waiting.empty()) {\n        keep_waiting(keep, waiting, prefix, settled);\n    }"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=plan_scene_apply - a switch that waits for its type stays in the text that says it"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:waiting: Apply loses it in the prefab",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "    target.switches = waitingInFile;",
+    "    target.switches = std::span(waitingInFile).first(0);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=plan_scene_apply - a switch that waits for its type stays in the text that says it"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:waiting: Create Prefab loses it",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "    keep_waiting(kept, waiting, prefix, after);",
+    "    if (waiting.empty()) {\n        keep_waiting(kept, waiting, prefix, after);\n    }"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=plan_scene_apply - a switch that waits for its type stays in the text that says it"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:recovery: keep the copy after Undo",
+  "edits": [
+   [
+    "engine/src/editor/core/scene_autosave.cpp",
+    "            drop_copy();\n            return;",
+    "            return;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=scene_autosave - Undo back to the saved scene removes its copy? and Redo gets a new one"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:recovery: keep the copy after the Undo of a move",
+  "edits": [
+   [
+    "engine/src/editor/core/commands/asset_move.cpp",
+    "autosave->tick(context, true);",
+    "autosave->tick(context, false);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=asset.move - Undo of a move leaves no recovery copy of a scene that is as it was saved"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: a row for every removed child",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "if (removed && top_of(base, was, is_gone) != was) {",
+    "if (removed && top_of(base, was, is_gone) == NO_PART) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - an object that came or went with its children is one change of the copy"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: forget what went with a removed object",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "item.below = std::move(went[was]);",
+    "(void) went[was];"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - an object that came or went with its children is one change of the copy"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: a row for every added child",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "if (is_added(entry) && top_of(now, entry, is_added) == entry) {",
+    "if (is_added(entry)) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - an object that came or went with its children is one change of the copy"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: forget what came with an added object",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "added.below = std::move(came[entry]);",
+    "(void) came[entry];"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - an object that came or went with its children is one change of the copy"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: count every added child",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "count += is_added(entry) && top_of(shown, entry, is_added) == entry ? 1U : 0U;",
+    "count += is_added(entry) ? 1U : 0U;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=count_scene_changes - *"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: count every removed child",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "top_of(base, made, is_gone) == made ? 1U : 0U;",
+    "top_of(base, made, is_gone) != NO_PART ? 1U : 0U;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=count_scene_changes - *"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: refuse an added object with children",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "            return part.starts_with(more);",
+    "            return more.empty() && part.starts_with(more);"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - an object that came or went with its children is one change of the copy"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: take only the removed object itself",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "                all.push_back(std::move(more));",
+    "                (void) more;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - an object that came or went with its children is one change of the copy"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: an added child stays in the scene",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "return part == one.part || std::ranges::find(one.below, part) != one.below.end();",
+    "return part == one.part;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - an object that came or went with its children is one change of the copy"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: put the added object below its own child",
+  "edits": [
+   [
+    "engine/src/scene/prefab_capture.cpp",
+    "if (one && shown.parents[at] == above) {",
+    "if (one) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=regression - an object that came or went with its children is one change of the copy"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: round too far",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "number = std::round(number * 1000.0) / 1000.0;",
+    "number = std::round(number * 10.0) / 10.0;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - a number shows three decimals*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: do not round",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "number = std::round(number * 1000.0) / 1000.0;",
+    "number = std::round(number * 1000000.0) / 1000000.0;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - a number shows three decimals*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: two different values look the same",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "row.after = row.afterWhole;",
+    "row.after = row.before;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - a number shows three decimals*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: a prefab shows the plain icon",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "isCopy ? \"entity.prefab\" :",
+    "isCopy ? \"entity.group\" :"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - a row has the icon the Hierarchy gives its object"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: a camera shows the plain icon",
+  "edits": [
+   [
+    "engine/src/editor/core/prefab_changes.cpp",
+    "contains(\"conjure.renderer.camera\") ? \"entity.camera\" :",
+    "contains(\"conjure.renderer.camera\") ? \"entity.group\" :"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=prefab changes - a row has the icon the Hierarchy gives its object"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:list: the scene has another name",
+  "edits": [
+   [
+    "engine/src/editor/ui/copy_changes_window.cpp",
+    "std::string(context.scene_title())",
+    "std::string(scene.name())"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=inspector_panel - Changes starts on the last copy and switching never edits the selection"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:model: Fit goes by the box",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "MOST_FIT_POINTS = 1000000;",
+    "MOST_FIT_POINTS = 1;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - Fit goes as near as the model's own points allow"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:model: the ground stays light",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "glm::mix(1.0f, 0.15f, away)",
+    "glm::mix(1.0f, 0.9f, away)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - the ground and its lines are lost in the dark away from the model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:model: far lines stay light",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "glm::mix(line, 1.0f, away)",
+    "glm::mix(line, line, away)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - the ground and its lines are lost in the dark away from the model"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:label: no name",
+  "edits": [
+   [
+    "engine/src/scene/entity_label.cpp",
+    "given == nullptr || given->value.view().empty()",
+    "given == nullptr || !given->value.view().empty()"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_scene_tests",
+    [
+     "--test-case=label_of - *"
+    ]
+   ],
+   [
+    "conjure_physics_tests",
+    [
+     "--test-case=regression - #552 *"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:slot: Tab opens an object slot",
+  "edits": [
+   [
+    "engine/src/editor/kit/fields.cpp",
+    "        options.typed = false;",
+    "        options.typed = true;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=reference_field - Tab stops at it*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:slot: Tab opens an asset slot",
+  "edits": [
+   [
+    "engine/src/editor/kit/fields.cpp",
+    "nameOptions.typed = false;",
+    "nameOptions.typed = true;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=property_drawer_registry - a named asset slot reached by Tab*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:tab icon: white for a model",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/asset_properties_panel.cpp",
+    "shown == \"tile.model\" ? kit::colour_token::BAND_MODEL :",
+    "shown == \"tile.model\" ? kit::colour_token::BAND_FILE :"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - headless canvas keeps counts settings*"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:tab icon: a colour stays",
+  "edits": [
+   [
+    "engine/src/editor/kit/containers.cpp",
+    "mChrome->mDecoration.iconColour = colour;",
+    "if (colour) {\n            mChrome->mDecoration.iconColour = colour;\n        }"
+   ],
+   [
+    "engine/src/editor/kit/containers.cpp",
+    "        decoration.iconColour.reset();\n",
+    ""
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=panel_shell - a decoration set after begin asserts and is ignored: the tab keeps its spelt width"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:tab icon: no colour",
+  "edits": [
+   [
+    "engine/src/editor/kit/containers.cpp",
+    "mChrome->mDecoration.iconColour = colour;",
+    "(void) colour;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=panel_shell - a decoration set after begin asserts and is ignored: the tab keeps its spelt width"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:light: the sun comes from the right",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "math::vec3(0.72f, -0.85f, 0.12f)",
+    "math::vec3(-0.72f, -0.85f, 0.12f)"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:light: two shadows",
+  "edits": [
+   [
+    "engine/src/editor/ui/panels/model_preview.cpp",
+    "fill.lightData.castsShadows = false;",
+    "fill.lightData.castsShadows = true;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=model_tab - two instances share the imported mesh and paint in an independent lit world"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:menu: a nested icon makes a column of its own",
+  "edits": [
+   [
+    "engine/src/editor/kit/popups.cpp",
+    "menu_columns{!props.icon.empty() && !props.nested, props.checked}",
+    "menu_columns{!props.icon.empty(), props.checked}"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=menu_item - a nested row has its icon in the indent? and opening its group moves no heading"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:menu: a nested row measures an icon column",
+  "edits": [
+   [
+    "engine/src/editor/kit/popups.cpp",
+    "const menu_columns columns{!props.icon.empty() && !props.nested, props.checked};",
+    "const menu_columns columns{!props.icon.empty(), props.checked};"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=menu_item - a nested row has its icon in the indent? and opening its group moves no heading"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:menu: a nested icon stands at the row's edge",
+  "edits": [
+   [
+    "engine/src/editor/kit/popups.cpp",
+    "const f32 left = parts.label.min.x + menu_indent(tokens, true, false);",
+    "const f32 left = parts.label.min.x;"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=menu_item - a nested row has its icon in the indent? and opening its group moves no heading"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:menu: a nested row paints no icon",
+  "edits": [
+   [
+    "engine/src/editor/kit/popups.cpp",
+    "if (content.nested && !content.icon.empty()) {",
+    "if (content.nested && content.icon.empty()) {"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_editor_tests",
+    [
+     "--test-case=menu_item - a nested row has its icon in the indent? and opening its group moves no heading"
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "own:groups: components from C# keep the old group",
+  "edits": [
+   [
+    "engine/src/ecs/component_registry.cpp",
+    "core::string_id::intern(\"C# Components\")",
+    "core::string_id::intern(\"Script\")"
+   ]
+  ],
+  "tests": [
+   [
+    "conjure_ecs_tests",
+    [
+     "--test-case=component_registry - Add Component groups survive a reload without changing a component's identity"
+    ]
+   ]
+  ]
+ }
+]
