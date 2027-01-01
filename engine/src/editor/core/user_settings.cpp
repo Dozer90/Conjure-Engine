@@ -279,6 +279,11 @@ namespace conjure::editor {
                     settings.valueForms.emplace(std::string(entry.key), std::string(entry.item.as_string()));
                 }
             }
+            for (const core::json::member entry : root["spriteClips"].members()) {
+                if (!entry.key.empty() && entry.item.is_string() && !entry.item.as_string().empty()) {
+                    settings.spriteClips.emplace(entry.key, entry.item.as_string());
+                }
+            }
             // A view this version does not know leaves the default, for the same reason.
             for (const assets_view view : {assets_view::LIST, assets_view::TILES}) {
                 if (root["assetsView"].is_string() && root["assetsView"].as_string() == to_string(view)) {
@@ -415,6 +420,13 @@ namespace conjure::editor {
             }
             if (!settings.valueForms.empty() || document.root().contains("valueForms")) {
                 document.set("valueForms", forms);
+            }
+            if (settings.spriteClips != original.spriteClips) {
+                auto clips = core::json::document::object();
+                for (const auto &[key, name] : settings.spriteClips) {
+                    clips.set(key, std::string_view(name));
+                }
+                document.set("spriteClips", clips);
             }
             // Written once a person chose another view than the default, and from then on.
             if (settings.assetsView != assets_view::LIST || document.root().contains("assetsView")) {

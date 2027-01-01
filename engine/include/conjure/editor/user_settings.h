@@ -186,6 +186,8 @@ namespace conjure::editor {
         std::map<std::string, std::string, std::less<>> valueForms = {};    // the form a value is shown in where a
                                                                     // person chose one ("quaternion"), by
                                                                     // "<component>.<field>"
+        // Last clip turned off in the Inspector, by project, scene, object, and picture.
+        std::map<std::string, std::string, std::less<>> spriteClips = {};
         assets_view assetsView = assets_view::LIST;                 // the Assets panel's view, as last chosen
         box_selection boxSelection = box_selection::ENCOMPASS;      // what a box in the Scene view selects
         bool preciseIntersect = false;                             // refine only the Intersect style

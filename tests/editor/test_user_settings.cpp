@@ -119,6 +119,28 @@ TEST_SUITE("editor/user_settings") {
         CHECK_FALSE(options.orthoOnAxisSelect);
     }
 
+    TEST_CASE("user settings - remembered sprite clips survive other editors and forget only the reset picture") {
+        const testing::temp_directory directory = {};
+        CHECK(load_user_settings(directory.path()).settings.spriteClips.empty());
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &settings) {
+            settings.spriteClips["hill/fox"] = "Jump";
+            settings.spriteClips["hill/bird"] = "Fly high";
+        }));
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &settings) {
+            settings.smoothViewChange = false;
+        }));
+        const auto read = load_user_settings(directory.path()).settings;
+        REQUIRE(read.spriteClips.size() == 2);
+        CHECK(read.spriteClips.at("hill/fox") == "Jump");
+        CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [](editor_user_settings &settings) {
+            settings.spriteClips.erase("hill/fox");
+        }));
+        const auto next = load_user_settings(directory.path()).settings;
+        CHECK_FALSE(next.smoothViewChange);
+        REQUIRE(next.spriteClips.size() == 1);
+        CHECK(next.spriteClips.at("hill/bird") == "Fly high");
+    }
+
     TEST_CASE("user settings - Scene icon size and distance travel together across editors") {
         const testing::temp_directory directory = {};
         const auto defaults = load_user_settings(directory.path()).settings;
