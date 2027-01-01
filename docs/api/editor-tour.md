@@ -314,7 +314,8 @@ From the top:
 Stop Play and select an object in a scene or a prefab you can edit.
 
 - **Choose a class.** In the Inspector, open **Add Component > Scripts** or search for the class by name.
-  Hover over a grey script to see who already has it. Switching the script off keeps it attached.
+  Each object can have a script class only once. Hover over a grey script to see which object
+  already has it. Switching the script off keeps it attached.
 - **Use a file.** Drag a `.cs` file from **Assets** onto an object in the **Hierarchy** or **Scene** view.
   If the file has one script class, it attaches straight away. For several, choose one in **Attach Script**
   and click **Attach**. Press Esc to cancel.
@@ -409,31 +410,67 @@ These components have rules worth knowing before you set them.
 - **Moving Platform** helps crates follow a starting or turning platform. Search for it in **Add Component**
   on the platform itself. Use a kinematic or dynamic body, or a character controller.
 
-A prefab instance's root shows a **Prefab** banner with the prefab's path and, if the instance has overrides, how many.
-**Revert** puts the instance back as its prefab has it, and **Apply** writes the instance's changes back into the
-prefab. If your project uses a native code module, a change to it can leave a prefab without some of its values. The
-banner then shows no count, and both buttons are greyed until the prefab has loaded again. That usually takes a moment.
-If it does not happen, repair or rebuild the module, as the buttons' tooltip says. If **Redo** would apply such a
-prefab, it changes nothing, and you can redo again once the prefab is whole. When it is still not whole at the second
-try, Redo skips that step.
-
-Check the path in the banner before you apply changes. Suppose you place a wheel, then use **Create Prefab...**
-on that wheel to make a racing wheel. **Apply** on that instance now changes the racing wheel. New copies you place
-from the racing wheel file also belong to it, even if you made the file in an older editor. Opening an existing
-scene leaves each copy linked to the prefab recorded in the scene.
-
-When **Apply** cannot write the prefab, the reason appears in the error colour below the two buttons, until you change
-the scene, press **Apply** again or select something else. One reason is a prefab inside another prefab, such as a wheel
-that came into the scene as part of a car. The wheel cannot be applied there. Apply the car instead, which keeps your
-change in the car's prefab, or change a wheel that you placed in the scene on its own.
-
-A prefab can't contain itself, directly or through another prefab. If you put a car, which has wheels in it, below a wheel
-and press **Apply** on that wheel, nothing is written. The reason names both prefabs and the one to take out first.
+Select the root of a prefab copy to see its file in the **Prefab** banner.
+Choose [**Changes...**](#compare-a-copy-with-its-prefab) to compare the copy with that file.
+If **Apply** fails, look below the buttons for the reason.
 
 For a [script list](first-csharp-script.md#group-fields-and-edit-lists), right-click an item number
 such as `[0]` and choose **Copy value**, **Paste value**, or **Reset to default**. These commands act on
 that item alone. Right-click the list name to work on the whole list. Select just one object to copy
 a value. You can paste or reset an item on several objects together when their lists match.
+
+#### Compare a Copy With Its Prefab
+
+Stop Play, select the copy's root in the Hierarchy, and click **Changes...** in the Inspector.
+With several copies selected, choose one at the top right. Only the displayed copy supplies
+changes, even when you choose **Apply All**.
+
+1. Compare **Prefab** with **This Copy**. Hover over a file name to see its path
+   or on a move to see how the object changed places in the Hierarchy.
+2. To keep the prefab's value, click **Revert** on that row. To make the copy's value
+   the new default for every copy, click **Apply**. Other copies keep their own overrides.
+3. Click **Close** or press Esc to leave. Changes you made already stand.
+
+Click a list's name to expand both values. Apply and Revert act on the whole list.
+A link to an object outside the copy stays local. You can't apply that link to the prefab.
+
+<!-- screenshot: editor-tour/prefab-changes: Changes with Prefab and This Copy values, the row buttons, and the root position below them; feature_test project, scenes/feature_test.scene.json, instantiate crate.prefab.json, move it, switch off Casts Shadows, and open Changes on its root, editing, Midnight theme, 100 % scale -->
+
+**Change the Whole Copy**
+
+Check the file named at the bottom of the window. Hover over the message to see its path.
+If you made a racing wheel with **Create Prefab...** from a copy of Wheel, that copy now
+writes to the racing wheel file.
+
+- **Apply All** writes the changes to that prefab. Enter chooses **Apply All** when enabled.
+  For a copy placed directly in the scene, this includes its root name, position, rotation, and scale.
+  For a copy inside another prefab, the inner prefab keeps its own root name and transform.
+- **Revert All** drops the copy's overrides and keeps its root name, position, rotation, and scale.
+  To put back just the position, use **Revert** on its row. Check **Unavailable changes** first.
+  Revert All can discard changes kept for missing parts or properties.
+
+For a single copy in the scene, the banner's **Apply** and **Revert** are shortcuts for the whole copy.
+The banner counts overrides, so two changed fields on one component can count as one.
+**Apply** is grey when there are no overrides and the root name, rotation, and scale match the prefab.
+Moving the root alone leaves it grey.
+
+**Change an Inner Copy**
+
+Suppose you open Car and select a Wheel inside it. Use **Changes...** on Wheel.
+**Revert** changes the copy in Car. Undo it while editing Car.
+**Apply** writes Wheel immediately and leaves Car with unsaved changes. To undo the file change,
+choose **Back** to return to the scene and use the project's [Undo history](#history).
+Discarding your edits to Car leaves the change to Wheel in place.
+
+**When an Action Is Unavailable**
+
+- If the source file is read-only, you can still revert one change or all overrides on an editable
+  copy. You can't write back to that file. Opening a prefab read-only lets you inspect it.
+- If a code module change left a prefab incomplete, the banner hides the count and disables
+  **Revert** and **Apply**. Wait for the prefab to reload. If it stays incomplete, repair or rebuild
+  the module. A blocked **Redo** of Apply allows one retry before it skips the step.
+- A prefab can't contain itself, even through another prefab. If applying Wheel would put Car
+  inside Wheel while Car already contains Wheel, the editor refuses the change.
 
 #### Math in Number Fields
 
@@ -469,14 +506,19 @@ read their names.
 - **You can add to values that differ.** Click the number, press End, and type behind the dash: `— + 5` adds 5 to each
   entity's own value, and `— * 2` doubles each. If the sum cannot be worked out for one of them, none changes.
 
-Some actions need a single entity and are greyed out: renaming, **Add Component**, everything that copies, and the
-prefab buttons. During Play, so are the pins.
+Select one entity to rename it, use **Add Component**, copy component values, or use the banner's
+**Revert** and **Apply** shortcuts. For several prefab roots, [**Changes...**](#compare-a-copy-with-its-prefab)
+lets you work on one copy at a time. Pins need a single selection during Play.
 
 Scripts work the same way, wherever a script stands among the others on its entity:
 
 - **Attach to several objects.** Drop the file on the Inspector or choose **Entity > Attach Script...**.
   If only some objects have the script, the others get it and the Console tells you how many already had it.
   One **Undo** removes just the attachments you made. If all the objects have it, nothing changes.
+- **One copy per class.** Each object can have several different scripts. The Inspector groups
+  matching classes even if you attached them in a different order. Calling `AddScript<Mover>()`
+  on an object that already has a Mover throws `InvalidOperationException`. Use `GetScript<Mover>()`
+  to reach the existing one. See [Attach the script](first-csharp-script.md#attach-the-script).
 - **Fields you never set** keep following your code until you change them. **Reset to default** makes a field follow the
   code again.
 - **Lists that differ** show one dash and no items. Right-click the list's name and choose **Paste value** or **Reset to
@@ -743,8 +785,10 @@ sound file into the Hierarchy won't create an object. A prefab can't contain its
 another prefab.
 
 Press **Ctrl+S** to save. Copies follow the changes and keep their own edits. **Undo** in this
-view steps through your edits, even across a save. Choose **Back** to return to the previous
-prefab or the scene. Back in the scene, one **Undo** takes back a whole prefab save.
+view steps through your edits, even across a save. The star beside the prefab's name disappears
+when Undo or Redo returns to the saved step. Choose **Back** to return to the previous prefab or
+the scene. Back in the scene, one **Undo** takes back a whole prefab save.
+[Applying a change from an inner copy](#compare-a-copy-with-its-prefab) has its own project Undo step.
 
 If you leave with **Unsaved Changes**, choose **Save**, **Don't Save**, or **Cancel** to stay.
 If another program changed the file while you were editing, choose **Save As...** to give your
@@ -1295,8 +1339,10 @@ Use the mouse over the Scene view:
 A camera drag that starts over the picture keeps going until you let go of the button, wherever the pointer goes. While
 you look around and fly, the pointer is hidden; it comes back where you pressed. Escape ends the flight too.
 
-F frames the selection, or the whole scene when nothing is selected. It works from any panel, but not while you type in
-a field, fly, or play in the Game panel. **Entity > Focus** does the same from the menu.
+In the Scene view, press F or choose **Entity > Focus** to frame the selection.
+With nothing selected, you see the whole scene. F waits while you type in a field, fly, or play
+in the Game panel. With a [picture](#picture-tabs) or [model](#model-tabs) tab focused, F fits
+that preview instead.
 
 Try focusing a door with F, then pan until the door is to one side. Hold Alt and drag with either mouse button.
 The camera turns around the door and keeps it in the same place in the picture. You can let go of Alt once you start.
@@ -1684,10 +1730,11 @@ Pin a script field to keep that value, or pin the script's header to keep its fi
 switch. On an entity created during Play, any pin keeps the whole entity. On a component added during
 Play, any pin keeps the whole component. The menu there says **Pin component**.
 
-Suppose an object has **Spin** followed by **Flight**. During Play, change **Speed** on **Flight**, pin the
-value, and remove **Spin**. **Flight** moves up, and its pin, original value, and **Changed by** entry follow it.
-If the game changes the speed again after your Inspector edit, **Changed by** shows **game**. At Stop, both
-scripts return to their starting places and **Flight** keeps the new speed.
+Suppose an object has a steering script followed by a movement script. During Play, change
+**Speed** on the movement script, pin it, then remove the steering script. The pin follows
+the movement script when it moves up. If the game then changes the speed, **Changed by** shows
+**game**. At Stop, the steering script returns and the movement
+script keeps the pinned speed.
 
 If you remove the pinned script itself, Stop skips its pins and explains why. Reattaching the script
 doesn't transfer the pins. If you attach an extra script to an entity that already had scripts at
@@ -1758,7 +1805,7 @@ the checks when you choose **Continue Without Undo**.
 | **File** | **New project...**, **Open project...**, **Recent projects**, **Show Start Screen** (closes the project); **New scene**, **Open scene...**, **Save scene** (Ctrl+S), **Save scene as...**, **Save project** (writes the project's `.cnjr` file); **Export...**; **Quit** |
 | **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y), **Create Entity**, **Delete Selection** (Del), and [**Preferences...**](make-it-yours.md) |
 | **Assets** | **Create** with **Folder...**, **Material...**, **Script...** (see [Your first C# script](first-csharp-script.md)), **UI...** (a new screen, see [Add a Screen](ui-registry.md#add-a-screen)), and **Audio** with **Music...** and **Sound...** ([Music and sounds](#music-and-sounds)); **Import...** (a file and the folder to copy it into, which starts as the one open in the Assets panel); **Compile scripts** |
-| **Entity** | **Create Empty** (a root entity), **Create Child** (under the selected entity), and **Shape**, **Light**, **Camera**, **Sprite**, and **Sound**, as in the [Hierarchy](#hierarchy). **Duplicate** (Ctrl+D), **Delete** (Del), and **Attach Script...** act on the selection. **Create Prefab...** and **Focus** (F) |
+| **Entity** | **Create Empty** (a root entity), **Create Child** (under the selected entity), and **Shape**, **Light**, **Camera**, **Sprite**, and **Sound**, as in the [Hierarchy](#hierarchy), **Duplicate** (Ctrl+D), **Delete** (Del), **Attach Script...** for selected objects that need the class, **Create Prefab...** for the active object, and **Focus** (F) |
 | **Play** | **Play** (F5), **Pause** (F5), **Resume**, **Step**, **Stop** (Shift+F5), and **Release Mouse** (Shift+F1) |
 | **Window** | every panel, with a check mark beside the open ones: click one to open or close it; then **Reset layout** |
 | **Help** | **About Conjure...** (the version, build, GPU, and AI port), then a line that names the port AI agents use, or says the AI protocol is off |
@@ -1885,7 +1932,9 @@ fixed the same way when Conjure imports its file.
 
 ### Unsaved changes
 
-The dot after the scene's name in the Hierarchy means the scene has changes you have not saved.
+An orange dot after the scene's name in the Hierarchy marks unsaved changes. Save the scene,
+move an object, and press Ctrl+Z. The dot disappears when **Undo** returns to the saved step.
+If you undo past that step, **Redo** back to it clears the dot too.
 
 The editor asks before anything throws them away: opening or creating a project, **Show Start Screen**, opening or
 creating a scene (the Assets panel's double-click included), **Quit**, and closing the window. The **Unsaved Changes** dialog names
@@ -1975,7 +2024,9 @@ yours](make-it-yours.md) covers your layouts, themes, and the other ways to set 
 | Shift+F5 | stop | anywhere |
 | Q, W, E, R | Select, Move, Rotate, Scale | Scene panel focused or under the pointer |
 | W, A, S, D, E, Q | [fly](#moving-the-camera); Shift is faster | Scene view, while you hold the right button |
-| F | frame the selection | anywhere |
+| F | frame the selection or the whole scene | Scene |
+| F | fit the picture or model | focused picture or model tab |
+| Enter | apply all changes from the displayed copy when **Apply All** is enabled | Changes |
 | Ctrl+C, Ctrl+X, Ctrl+V | [copy, cut, and paste objects](#copy-cut-and-paste-objects) | Hierarchy or Scene, while editing outside a text field |
 | Ctrl+D | duplicate the selected entities; in Assets, copy the selected files and folders | anywhere |
 | F2 | rename the selected entity, file, or folder | Hierarchy, Scene, Assets |

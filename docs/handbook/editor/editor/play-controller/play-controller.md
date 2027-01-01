@@ -91,6 +91,12 @@ class CONJURE_API play_controller
 
 <p>Puts the engine into the mode the state requires (<code>PAUSED</code> while <code>EDITING</code>): called after the engine is (re)initialised.</p>
 
+#### `can_listen` {#function-can-listen}
+
+<div class="function-declaration" id="function-can-listen-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> can_listen() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when a preview can use the editor&#x27;s mixer. After Stop the last game voices must fade out and the saved gains return before a looping preview can start.</p>
+
 #### `changed_by` {#function-changed-by}
 
 <div class="function-declaration" id="function-changed-by-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../play-edit-log.html#symbol-edit-origin">edit_origin</a> changed_by(
