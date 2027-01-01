@@ -161,6 +161,7 @@ namespace conjure::editor::ui {
 
         private:
             void reload(const editor_context &context);
+            [[nodiscard]] starter::sources required() const;
             void rebuild_rows();
             void add_rows(usize first, usize end, usize depth, std::string_view parent);
             void draw_packs(const kit::rect &area);

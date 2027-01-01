@@ -269,13 +269,18 @@ namespace conjure::editor::ui {
     }
 
     // Compute dependencies, ranges, counts, and tooltip strings only on a change, never on an idle frame.
-    void new_project_form::rebuild_rows() {
-        mNeeds = mCatalogue.required_by(template_id(), mPicked);
+    starter::sources new_project_form::required() const {
+        auto needs = mCatalogue.required_by(template_id(), mPicked);
         if (!mExample.empty() && !mPicked.empty()) {
             for (const auto &[id, owner] : mCatalogue.required_by(mExample, {})) {
-                mNeeds[id] = owner;
+                needs[id] = owner;
             }
         }
+        return needs;
+    }
+
+    void new_project_form::rebuild_rows() {
+        mNeeds = required();
         mRows.clear();
         const auto &items = mCatalogue.entries;
         usize first = 0;
@@ -558,6 +563,16 @@ namespace conjure::editor::ui {
             if (kit::checkbox(leaf ? std::string_view(item.id) : "pack", props, box)) {
                 const starter_pack pack(items.subspan(row.first, row.length), mPicked, mNeeds);
                 pack.toggle(mPicked, mNeeds);
+                // An item that only another one of the group needed can go too, now that one is gone.
+                for (usize before = mPicked.size() + 1; !pack.canAdd && mPicked.size() < before;) {
+                    before = mPicked.size();
+                    const auto needs = required();
+                    for (const auto &member : pack.items) {
+                        if (!needs.contains(member.id)) {
+                            mPicked.erase(member.id);
+                        }
+                    }
+                }
                 changed = true;
             }
             if (!row.reason.empty()) {
