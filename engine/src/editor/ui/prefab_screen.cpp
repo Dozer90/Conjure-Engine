@@ -233,8 +233,12 @@ namespace conjure::editor::ui {
     }
 
     void prefab_screen::ask(editor_context &context, question kind) {
+        const auto *front = context.viewed_prefab();
+        if (!front) {
+            return;
+        }
         if (mQuestion == question::NONE) {
-            mAsked = context.viewed_prefab()->address();
+            mAsked = front->address();
             kit::open_popup(DRAFT_QUESTION);
         }
         mQuestion = kind;
@@ -256,7 +260,11 @@ namespace conjure::editor::ui {
     }
 
     bool prefab_screen::save(editor_context &context, std::string_view path) {
-        auto &view = *context.viewed_prefab();
+        auto *front = context.viewed_prefab();
+        if (!front) {
+            return false;
+        }
+        auto &view = *front;
         const auto saved = editor::support::save_view(context, view.address(), path);
         if (!saved.has_value()) {
             if (path.empty() && view.conflict) {
@@ -278,7 +286,11 @@ namespace conjure::editor::ui {
     }
 
     void prefab_screen::answer(editor_context &context) {
-        auto &view = *context.viewed_prefab();
+        auto *front = context.viewed_prefab();
+        if (!front) {
+            return;
+        }
+        auto &view = *front;
         if (!kit::is_popup_open(DRAFT_QUESTION) || mAsked != view.address()) {
             prompt::close(DRAFT_QUESTION);
             cancel();
