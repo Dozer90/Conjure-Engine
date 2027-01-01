@@ -102,19 +102,27 @@ namespace conjure::editor::ui::sprite_rows {
 
         [[nodiscard]] std::vector<sprite_target> read_sprites(editor_context &context, ecs::component_id animation) {
             const auto &scene = context.scene();
+            const auto &world = scene.world();
+            const auto picture = context.components().find(core::string_id(PICTURE));
+            if (!picture.is_valid()) {
+                return {};
+            }
             std::vector<sprite_target> items = {};
             items.reserve(context.selection().size());
             for (const auto &guid : context.selection().guids()) {
                 const auto entity = scene.find_guid(guid);
-                const auto *sprite = scene.world().get<renderer::sprite_component>(entity);
+                const auto *sprite = static_cast<const renderer::sprite_component *>(world.get_raw(entity, picture));
                 if (!sprite) {
                     return {};
                 }
                 sprite_target item = {.guid = guid, .texture = sprite->texture.id(), .picture = sprite->texture.get()};
-                if (const auto *pose = scene.world().get<renderer::sprite_animation_component>(entity)) {
+                const auto *pose = static_cast<const renderer::sprite_animation_component *>(
+                  world.get_raw(entity, animation)
+                );
+                if (pose) {
                     item.pose = *pose;
                     item.present = true;
-                    item.disabled = !scene.world().is_component_enabled(entity, animation);
+                    item.disabled = !world.is_component_enabled(entity, animation);
                 }
                 items.push_back(item);
             }
