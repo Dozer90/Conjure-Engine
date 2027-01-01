@@ -1176,9 +1176,8 @@ request includes `discard: true`. Saving a scene leaves those settings waiting.
 editor. Game and entity cameras use their own post-processing switch. Disabling effects keeps configured values.
 
 The shell after editor UX round 2 (2026-12-09):
-- Title area (the kit menu bar, `editor_workspace_menus.cpp`): the project name, "/", the scene file name and, only
-  while that scene has unsaved changes, a 7 px dot in the play tone with the tooltip "Unsaved changes"
-  (`TITLE_UNSAVED_KEY`). It is the editor's one unsaved-changes indicator.
+- Unsaved changes: the first Hierarchy row shows a dot in the play tone beside the scene name, with the tooltip
+  "Unsaved changes" (`hierarchy_panel::UNSAVED_KEY`), only while the scene differs from its saved step.
 - Toolbar (`toolbar_panel`): Select (no transform handles, Q), Move, Rotate, Scale (the universal gizmo stays off the
   toolbar); the local/global space toggle (18 px icons); Snap; then Play/Pause (one toggle, lit in the play tone while
   paused), Stop and Step (Step pauses first when playing), all laid out in `draw_play_controls`. No state text, no
