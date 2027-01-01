@@ -2706,7 +2706,7 @@ TEST_SUITE("editor/kit/popups") {
         }
     }
 
-    TEST_CASE("modal_dialog - keyboard only: Enter on a focused field starts its edit, the next commits and confirms") {
+    TEST_CASE("modal_dialog - keyboard only: Tab opens a field for typing, Enter commits and confirms") {
         kit_test::kit_test_frame frame;
         enable_keyboard();
         dialog_fixture dialog;
@@ -2718,12 +2718,12 @@ TEST_SUITE("editor/kit/popups") {
         open_dialog(frame, body);
         const u32 field = find(frame, "##path")->id;
         ImGuiContext &context = *ImGui::GetCurrentContext();
-        for (i32 tab = 0; tab < 6 && (context.NavId != field || !context.NavCursorVisible); ++tab) {
+        for (i32 tab = 0; tab < 6 && context.ActiveId != field; ++tab) {
+            REQUIRE_FALSE(dialog.edit.started);
             press(frame, ImGuiKey_Tab, body);
         }
         REQUIRE(context.NavId == field);
-        REQUIRE_FALSE(dialog.edit.started);
-        press(frame, ImGuiKey_Enter, body);
+        REQUIRE(context.ActiveId == field);
         CHECK(dialog.edit.started);
         CHECK(dialog.choices.empty());
         kit_test::type_text("3");

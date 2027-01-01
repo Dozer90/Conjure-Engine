@@ -1459,6 +1459,69 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(log.cancelled == 2);
     }
 
+    TEST_CASE("fields - Tab and Shift+Tab go to the next field and open it for typing, with its whole text selected") {
+        // The maintainer's report: after a value in Scale's X, Tab only outlined Y, and typing needed a click.
+        kit_test::kit_test_frame frame;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        f32 first = 1.0f;
+        i32 second = 1;
+        std::string name = "Crate";
+        edit_log firstLog = {};
+        edit_log secondLog = {};
+        edit_log nameLog = {};
+        u32 firstId = 0;
+        u32 secondId = 0;
+        u32 nameId = 0;
+        const auto area = [](f32 left) {
+            return rect::at(math::vec2(left, 100.0f), math::vec2(100.0f, 22.0f));
+        };
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                firstId = field_id("first");
+                secondId = field_id("second");
+                nameId = field_id("name");
+                firstLog.add(number_field("first", first, {}, area(20.0f)));
+                secondLog.add(number_field("second", second, {}, area(140.0f)));
+                nameLog.add(text_field("name", name, {}, area(260.0f)));
+            });
+        };
+        const auto tab = [&draw] {
+            tap(ImGuiKey_Tab, draw);
+            draw();
+        };
+        draw();
+        draw();
+        enter_on(firstId);
+        draw();
+        draw();
+        kit_test::type_text("2.5");
+        draw();
+        tab();
+        CHECK(first == 2.5f);
+        CHECK(firstLog.committed == 1);
+        REQUIRE(active_id() == secondId);
+        CHECK(secondLog.started == 1);
+        // Typing replaces the number, since all of it is selected.
+        kit_test::type_text("7");
+        draw();
+        tab();
+        CHECK(second == 7);
+        CHECK(secondLog.committed == 1);
+        REQUIRE(active_id() == nameId);
+        kit_test::type_text("Barrel");
+        draw();
+        kit_test::key(ImGuiMod_Shift, true);
+        tab();
+        kit_test::key(ImGuiMod_Shift, false);
+        draw();
+        CHECK(name == "Barrel");
+        REQUIRE(active_id() == secondId);
+        // Passing through changes nothing.
+        tap(ImGuiKey_Escape, draw);
+        CHECK(second == 7);
+        CHECK(secondLog.committed == 1);
+    }
+
     TEST_CASE("number_field - an edit that ends with a text that is no number says so, no other end does") {
         kit_test::kit_test_frame frame;
         f64 value = 2.5;

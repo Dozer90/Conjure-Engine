@@ -2744,6 +2744,35 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("inspector_panel - Tab carries on typing in the next number of Scale") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Crate");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        ImGui::ActivateItemByID(number_in(TRANSFORM, "/scale", 0).id);
+        ImGui::GetCurrentContext()->NavNextActivateFlags = ImGuiActivateFlags_PreferInput;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        for (const char *text : {"2", "3", "4"}) {
+            kit_test::type_text(text);
+            draw(editor, panel, scope);
+            kit_test::key(ImGuiKey_Tab, true);
+            draw(editor, panel, scope);
+            kit_test::key(ImGuiKey_Tab, false);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+        }
+        const auto local = editor.scene().local_transform_of(editor.scene().find_guid(*core::uuid::parse(guid)));
+        REQUIRE(local.has_value());
+        CHECK(local->scale == math::vec3(2.0f, 3.0f, 4.0f));
+    }
+
     TEST_CASE("inspector_panel - the entity pin is an icon with its accessible name and no text") {
         // editor UX round 2, item 12: the pin alone, without the word "Entity"; named by what it does.
         editor_test::headless_editor editor = {};

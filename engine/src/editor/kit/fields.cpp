@@ -2236,7 +2236,9 @@ namespace conjure::editor::kit {
         look.display = props.display;
         look.role = props.role;
         look.marks = props.marks;
-        const widget_options options = detail::field_options(widget_kind::TEXT_FIELD);
+        // It shows a name and is typed as an id, so Tab stops at it and leaves the name there.
+        widget_options options = detail::field_options(widget_kind::TEXT_FIELD);
+        options.typed = false;
         return detail::with_scope(label.view(), bounds, size, options, [&](widget_scope &scope) {
             return edit_text(scope, value, look, label.c_str());
         });
@@ -3013,7 +3015,8 @@ namespace conjure::editor::kit {
             }
             const detail::hidden_label label("name");
             const math::vec2 nameSize = measure(name, kit.metrics(), tokens);
-            const widget_options nameOptions = detail::field_options(widget_kind::TEXT_FIELD);
+            widget_options nameOptions = detail::field_options(widget_kind::TEXT_FIELD);
+            nameOptions.typed = false;      // as a reference field: Tab leaves the name there, Enter types the guid
             const edit_result typed = detail::with_scope(
               label.view(),
               field,
