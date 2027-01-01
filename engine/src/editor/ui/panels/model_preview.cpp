@@ -4,6 +4,7 @@
 
 #include "editor/core/overlay_shapes.h"
 #include "editor/ui/scene_overlays.h"
+#include "engine/subsystems/renderer_components.h"
 
 #include "conjure/editor/editor_context.h"
 

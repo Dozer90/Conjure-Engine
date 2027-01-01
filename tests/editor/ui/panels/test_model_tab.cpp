@@ -11,6 +11,7 @@
 #include "editor/ui/panels/model_preview.h"
 #include "editor/ui/prefab_screen.h"
 #include "editor/ui/scene_overlays.h"
+#include "engine/subsystems/renderer_components.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
