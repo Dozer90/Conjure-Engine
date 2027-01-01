@@ -804,6 +804,8 @@ void renderer_subsystem::shutdown(engine_context &context) {
     mAmbiguousLatch = {};
     mOrphanPostProcessLatch = false;
     mPresentCameras = false;
+    // A preview submitted in the last frame, and never drawn, still holds meshes of this renderer.
+    mServices->previewWorld.reset();
     mServices->debugDraw.reset();
     if (mOffscreenTarget.is_valid() && mServices->renderer != nullptr) {
         mServices->renderer->destroy_render_target(mOffscreenTarget);
