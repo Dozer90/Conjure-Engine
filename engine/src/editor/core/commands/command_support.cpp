@@ -133,11 +133,12 @@ namespace conjure::editor::support {
         if (database->is_shadowed(id)) {
             return source_presence::TAKEN;
         }
-        const std::optional<std::string> path = database->asset_path_of(id);
+        // A read-only mount can have its own file system without a matching scheme in the project's mount table.
+        const std::optional<std::string> path = database->file_path_of(id);
         if (!path.has_value()) {
             return source_presence::THERE;
         }
-        const core::result<core::vfs::file_stat> stat = context.filesystem().stat(*path);
+        const core::result<core::vfs::file_stat> stat = source_files(*database, id).stat(*path);
         const bool gone = !stat.has_value() && stat.get_error().generic_code() == core::error_code::NOT_FOUND;
         return gone ? source_presence::GONE : source_presence::THERE;
     }
@@ -1025,7 +1026,7 @@ namespace conjure::editor::support {
         return core::result<void>::success();
     }
 
-    core::vfs::file_system &source_files(assets::asset_database &database, const assets::asset_id &id) {
+    core::vfs::file_system &source_files(const assets::asset_database &database, const assets::asset_id &id) {
         const std::optional<assets::asset_record> record = database.find(id);
         const std::span<const assets::asset_mount> mounts = database.mounts();
         const bool known = record.has_value() && record->mountIndex < mounts.size() &&

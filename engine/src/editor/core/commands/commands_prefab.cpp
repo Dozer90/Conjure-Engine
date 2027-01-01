@@ -1370,7 +1370,7 @@ namespace conjure::editor::support {
                         made.why = "it has no file";
                         return made;
                     }
-                    core::result<std::vector<std::byte>> bytes = mDatabase->vfs().read_file(*path);
+                    core::result<std::vector<std::byte>> bytes = source_files(*mDatabase, file).read_file(*path);
                     if (!bytes.has_value()) {
                         made.why = std::string(bytes.get_error().message());
                         return made;
@@ -3772,7 +3772,7 @@ namespace conjure::editor::support {
               protocol_error_code::STALE_STATE, "The prefab is missing or has been replaced."
             );
         }
-        const auto bytes = database.vfs().read_file(*file);
+        const auto bytes = source_files(database, id).read_file(*file);
         if (!bytes.has_value()) {
             return read_failure(*file, bytes.get_error());
         }

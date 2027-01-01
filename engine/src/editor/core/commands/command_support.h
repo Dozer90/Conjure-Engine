@@ -906,7 +906,9 @@ namespace conjure::editor::support {
     /// The file system that holds the source of a record: its mount's (the engine's content lies in a file system of
     /// its own), the database's when the record is unknown.
     /// </summary>
-    [[nodiscard]] core::vfs::file_system &source_files(assets::asset_database &database, const assets::asset_id &id);
+    [[nodiscard]] core::vfs::file_system &source_files(
+      const assets::asset_database &database, const assets::asset_id &id
+    );
 
     /// <summary>
     /// The code of a command refused because its write set names a path in a mount no command writes to.
