@@ -305,10 +305,25 @@ From the top:
 3. **One section per component**, such as Transform, a mesh renderer, a camera, or a light. Click a section's header to
    collapse or expand it. The checkbox in the header, where there is one, switches the component or the script off
    without taking it away.
-4. **Add Component**, at the bottom. It opens a list of the components the entity does not have yet, in groups that
-   open and close, with a **Search components** field that takes your typing at once. Click one to add it, or press
-   Enter for the highlighted one. The list never offers the guid, the parent link, or the prefab links, which the editor
-   sets itself.
+4. **Add Component**, at the bottom. Open a group or start typing in **Search components**. Click a component
+   or press Enter to add the highlighted one. The list leaves out components you already have and the guid,
+   parent link, and prefab links the editor sets for you.
+
+**Attaching a Script**
+
+Select one object and choose **Add Component > Scripts**, or search for the class by name. Each object can have a
+script class only once. If **Spin** is greyed out, rest the pointer on it to see which object already has it.
+Switching a script off keeps it attached.
+
+You can also drag a `.cs` file from **Assets** onto an object in the **Hierarchy** or **Scene** view, or onto the
+**Inspector** for the current selection. A drop on a selected object uses the whole selection. A drop on an
+unselected object affects that object alone. Dropping the file on empty space leaves the scene unchanged.
+
+If the file contains one script, it attaches straight away. If it contains several, choose one in **Attach Script**
+and click **Attach**, or press Esc to cancel. If there are no scripts to attach, the editor tells you. If the
+build failed, check **Script Errors** before trying again.
+
+Both methods work while editing a scene or an open prefab. Stop Play before using them.
 
 **Sprite and Animated**
 
@@ -457,10 +472,9 @@ prefab buttons. During Play, so are the pins.
 
 Scripts work the same way, wherever a script stands among the others on its entity:
 
-- **One copy per class.** Each object can have several different scripts. The Inspector groups
-  matching classes even if you attached them in a different order. Calling `AddScript<Mover>()`
-  on an object that already has a Mover throws `InvalidOperationException`. Use `GetScript<Mover>()`
-  to reach the existing one. See [Attach the script](first-csharp-script.md#attach-the-script).
+- **Attach to several objects.** Drop the file on the Inspector or choose **Entity > Attach Script...**.
+  If only some objects have the script, the others get it and the Console tells you how many already had it.
+  One **Undo** removes just the attachments you made. If all the objects have it, nothing changes.
 - **Fields you never set** keep following your code until you change them. **Reset to default** makes a field follow the
   code again.
 - **Lists that differ** show one dash and no items. Right-click the list's name and choose **Paste value** or **Reset to
@@ -632,9 +646,10 @@ content, such as the engine font, is not listed: you name it by its `engine://` 
 - The wide field takes a file to import. Type its path, or press **...** at its end to choose the file in your
   system's file dialog. Choosing a file only fills the field: press **Import** to copy it into the open folder, or Enter
   while you are typing in the field.
-- Double-click a file, or select it and press Enter. A scene replaces the current one. A prefab opens for
-  [editing](#editing-a-prefab), a picture opens in [its own tab](#picture-tabs), and a script opens in the program
-  your system uses for `.cs` files. For a file's settings, right-click it and choose **Properties**.
+- Double-click a file, or select it and press Enter, to open it. A scene opens in place of the current one, a prefab is
+  added to the scene, and a script opens in the program your system uses for `.cs` files. Any other file opens in
+  [Properties](#properties), and so does a prefab while no scene is open.
+- To attach a script, drag its `.cs` file onto an object or the [Inspector](#inspector).
 - To give the tree more room, drag the line beside it; a double click on that line gives the tree its width back. To
   resize **Type** or **Status** in the list, drag the line just before its name. In a narrow panel the tree is hidden.
 
@@ -1644,12 +1659,12 @@ Pin a script field to keep that value, or pin the script's header to keep its fi
 switch. On an entity created during Play, any pin keeps the whole entity. On a component added during
 Play, any pin keeps the whole component. The menu there says **Pin component**.
 
-Suppose an object has a steering script followed by a movement script. During Play, change
-**Speed** on the movement script, pin it, then remove the steering script. The pin follows
-the movement script when it moves up. At Stop, the steering script returns and the movement
-script keeps the pinned speed.
+Suppose an object has **Spin** followed by **Flight**. During Play, change **Speed** on **Flight**, pin the
+value, and remove **Spin**. **Flight** moves up, and its pin, original value, and **Changed by** entry follow it.
+If the game changes the speed again after your Inspector edit, **Changed by** shows **game**. At Stop, both
+scripts return to their starting places and **Flight** keeps the new speed.
 
-If you remove the pinned script itself, Stop skips its pins and explains why. Adding another copy
+If you remove the pinned script itself, Stop skips its pins and explains why. Reattaching the script
 doesn't transfer the pins. If you attach an extra script to an entity that already had scripts at
 the start of Play, a pin on the extra script's field has no original to return to and is skipped too.
 
@@ -1718,15 +1733,16 @@ the checks when you choose **Continue Without Undo**.
 | **File** | **New project...**, **Open project...**, **Recent projects**, **Show Start Screen** (closes the project); **New scene**, **Open scene...**, **Save scene** (Ctrl+S), **Save scene as...**, **Save project** (writes the project's `.cnjr` file); **Export...**; **Quit** |
 | **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y), **Create Entity**, **Delete Selection** (Del), and [**Preferences...**](make-it-yours.md) |
 | **Assets** | **Create** with **Folder...**, **Material...**, **Script...** (see [Your first C# script](first-csharp-script.md)), **UI...** (a new screen, see [Add a Screen](ui-registry.md#add-a-screen)), and **Audio** with **Music...** and **Sound...** ([Music and sounds](#music-and-sounds)); **Import...** (a file and the folder to copy it into, which starts as the one open in the Assets panel); **Compile scripts** |
-| **Entity** | **Create Empty** (a root entity), **Create Child** (under the selected entity), and **Shape**, **Light**, **Camera**, **Sprite**, and **Sound**, as in the [Hierarchy](#hierarchy), **Duplicate** (Ctrl+D), **Delete** (Del), **Attach Script...** for selected objects that need the class, **Create Prefab...** for the active object, and **Focus** (F) |
+| **Entity** | **Create Empty** (a root entity), **Create Child** (under the selected entity), and **Shape**, **Light**, **Camera**, **Sprite**, and **Sound**, as in the [Hierarchy](#hierarchy). **Duplicate** (Ctrl+D), **Delete** (Del), and **Attach Script...** act on the selection. **Create Prefab...** and **Focus** (F) |
 | **Play** | **Play** (F5), **Pause** (F5), **Resume**, **Step**, **Stop** (Shift+F5), and **Release Mouse** (Shift+F1) |
 | **Window** | every panel, with a check mark beside the open ones: click one to open or close it; then **Reset layout** |
 | **Help** | **About Conjure...** (the version, build, GPU, and AI port), then a line that names the port AI agents use, or says the AI protocol is off |
 
 **Create Prefab...** saves the selected entity and its children as a prefab, suggesting the entity's name and the folder
-`prefabs`, and makes the entity the prefab's first instance. It works only while editing. **Create Child**, **Attach
-Script...**, and **Create Prefab...** act on the entity you selected last; **Duplicate** and **Delete** act on all you
-selected.
+`prefabs`, and makes the entity the prefab's first instance. It works only while editing.
+
+**Create Child** and **Create Prefab...** act on the entity you selected last. **Attach Script...**,
+**Duplicate**, and **Delete** act on the whole selection.
 
 ## Undo, saving and unsaved changes
 
