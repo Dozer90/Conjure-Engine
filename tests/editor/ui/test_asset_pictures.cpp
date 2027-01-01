@@ -25,6 +25,7 @@
     #include "conjure/engine/engine_context.h"
     #include "conjure/renderer/imgui_renderer.h"
     #include "conjure/renderer/renderer.h"
+    #include "editor/ui/panels/picture_tab.h"
 #endif
 
 #include <imgui.h>
@@ -34,6 +35,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <semaphore>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -105,6 +107,41 @@ namespace {
             }
     };
 
+    // A 536 px canvas with 512 px left after the Fit margins. Only the tab schedules on the test pool.
+    struct picture_window {
+        picture_project project = {};
+        imgui_frame_scope scope{math::vec2(900, 600)};
+        editor_test::ui_kit uiKit;
+        picture_tab tab = {};
+        picture_uploads budget = {};
+        core::jobs::job_system jobs = {};
+
+        explicit picture_window() {
+            CONJURE_REQUIRE_OK(jobs.start({.workerCount = 1, .maxQueuedJobs = 1}));
+        }
+
+        ~picture_window() {
+            tab.clear(project.context());
+        }
+
+        void frame(const assets::asset_record &file) {
+            auto &context = project.context();
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(context);
+                ImGui::SetNextWindowPos(ImVec2(0, 0));
+                ImGui::SetNextWindowSize(ImVec2(900, 600));
+                ImGui::Begin("Picture", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+                auto *workers = std::exchange(context.engine_context().jobs, &jobs);
+                (void) tab.draw(context, {{12, 12}, {838, 580}}, file, 1, budget);
+                context.engine_context().jobs = workers;
+                ImGui::End();
+            }
+            scope.end_frame();
+            project.editor().end_frame();
+        }
+    };
+
     /// <summary>
     /// One frame of tiles for 'shown', pictures of 'side' pixels: what each shows.
     /// </summary>
@@ -146,6 +183,53 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/asset_pictures") {
+
+    TEST_CASE("picture_tab - a full queue defers the read to a worker on a later frame") {
+        picture_window window;
+        window.project.import("map.png", 128, core::rgba8{10, 20, 30, 255});
+        const auto file = window.project.record("map.png");
+        auto &backend = *window.project.renderer().imgui();
+        const u32 before = backend.texture_count();
+        std::binary_semaphore entered(0);
+        std::binary_semaphore release(0);
+        auto &jobs = window.jobs;
+        (void) jobs.schedule([&] {
+            entered.release();
+            release.acquire();
+        });
+        entered.acquire();
+        (void) jobs.schedule([] {});
+        window.frame(file);
+        release.release();
+        jobs.wait_idle();
+        CHECK(jobs.stats().queueFullFallbacks == 1);
+        CHECK(jobs.stats().scheduled == 3);
+        CHECK(backend.texture_count() == before);
+        REQUIRE(editor_test::step_until([&] { window.frame(file); }, [&] {
+            return backend.texture_count() > before;
+        }));
+        // The worker had to read both the header and the pixels after the fallback.
+        CHECK(jobs.stats().scheduled == 5);
+        CHECK(jobs.stats().inlineExecutions == 1);
+    }
+
+    TEST_CASE("picture_tab - a real read failure stays visible without repeating the read") {
+        picture_window window;
+        window.project.import("map.png", 128, core::rgba8{10, 20, 30, 255});
+        auto stale = window.project.record("map.png");
+        stale.payloadHash = stale.payloadHash == 1 ? 2 : 1;
+        const auto failed = [] {
+            const auto &record = kit::require_kit().record();
+            const auto *item = record.find("picture_canvas");
+            return item && record.text_of(*item) == "Could not read the imported picture.";
+        };
+        REQUIRE(editor_test::step_until([&] { window.frame(stale); }, failed));
+        for (int frame = 0; frame < 3; ++frame) {
+            window.frame(stale);
+            CHECK(failed());
+        }
+        CHECK(window.jobs.stats().scheduled == 1);
+    }
 
     TEST_CASE("asset_pictures - #487 a slot and its grid share one read independent of Assets and Properties") {
         picture_project project = {};

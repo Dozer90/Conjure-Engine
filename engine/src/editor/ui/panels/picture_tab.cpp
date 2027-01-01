@@ -74,11 +74,13 @@ namespace conjure::editor::ui {
         std::optional<block> key = {};
         std::optional<renderer::texture_asset::picture_info> info = {};
         std::optional<renderer::texture_asset> pixels = {};
+        bool deferred = false;
         std::atomic<bool> ready = false;
 
         void load(const cooked_place &place, assets::asset_id id, u64 hash) {
             // A full queue can execute even LOW jobs inline. Never do file IO on the UI thread.
             if (core::jobs::is_main_thread()) {
+                deferred = true;
                 return;
             }
             auto opened = open_cooked_file(place, id, hash);
@@ -146,6 +148,10 @@ namespace conjure::editor::ui {
             return;
         }
         const auto answerRead = std::move(mRead);
+        if (answerRead->deferred) {
+            // This frame can now ask for the header or the tile the view still needs.
+            return;
+        }
         if (!answerRead->info && !answerRead->pixels) {
             mReason = "Could not read the imported picture.";
             return;
