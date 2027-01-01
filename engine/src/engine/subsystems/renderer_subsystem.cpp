@@ -781,6 +781,7 @@ void renderer_subsystem::shutdown(engine_context &context) {
     mSkies.clear();
     mWarnedSkies.clear();
     mExtraSun = {};
+    mPreviewExtraSun = {};
     mVolumes.clear();
     mVolumeOrder.clear();
     mPlaybacks.entries.clear();
@@ -1180,8 +1181,11 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
           ++mStats.lights;
       });
 
-    if (extraSun != mExtraSun) {
-        mExtraSun = extraSun;
+    // A model can take every other frame. Its light must not rearm the
+    // level's warning, even when the two worlds reuse entity handles.
+    auto &warnedSun = preview ? mPreviewExtraSun : mExtraSun;
+    if (extraSun != warnedSun) {
+        warnedSun = extraSun;
         if (!extraSun.is_null()) {
             const auto *name = world.get<const scene::name>(extraSun);
             CONJURE_LOG_WARN(
