@@ -306,6 +306,15 @@ From the top:
    Enter for the highlighted one. The list never offers the guid, the parent link, or the prefab links, which the editor
    sets itself.
 
+**Sprite and Animated**
+
+Choose a sprite sheet as the picture. In **Sprite**, choose **Frame** for a still pose.
+To play a clip, tick **Animated**, choose **Clip**, then set **Speed** and **Loop**.
+If the box is grey, choose a sheet with clips. When you edit several sprites together,
+the lists offer names they share. See [Sprite Sheets And Clips](sprite-sheets.md).
+
+Removing **Sprite** also removes its animation. One **Undo** brings both back.
+
 **Copying a Component's Values**
 
 Select one object, right-click a component's header, and choose **Copy Component Values**. Select the objects
@@ -317,9 +326,12 @@ you want to change, even in another scene or editor.
   beside the name or from any component's header menu. It skips objects that already have that component or
   script class, even if switched off. Every object already has a Transform.
 
-One **Undo** reverses the whole paste. An animated Sprite brings its animation with it. Pasting a still Sprite
+An animated Sprite brings its animation with it. Pasting a still Sprite
 clears **Clip** and keeps **Speed** and **Loop**. Check the Console for fields that no longer exist and for
 missing objects and assets. Reassign missing links before saving.
+
+If every selected object already has the component or script class, **Paste Component Values
+as New** is greyed out. One **Undo** reverses the whole paste.
 
 Right-click a component's header for **Remove** (every component except Transform) and **Copy as JSON**, which copies
 the component's values as text. A script's menu also has **Open Script**, which opens its file in the program your
@@ -441,8 +453,10 @@ prefab buttons. During Play, so are the pins.
 
 Scripts work the same way, wherever a script stands among the others on its entity:
 
-- **The same script twice.** When every selected entity has a script twice, you see two sections. The first changes the
-  first one on each entity, and the second changes the second.
+- **One copy per class.** Each object can have several different scripts. The Inspector groups
+  matching classes even if you attached them in a different order. Calling `AddScript<Mover>()`
+  on an object that already has a Mover throws `InvalidOperationException`. Use `GetScript<Mover>()`
+  to reach the existing one. See [Attach the script](first-csharp-script.md#attach-the-script).
 - **Fields you never set** keep following your code until you change them. **Reset to default** makes a field follow the
   code again.
 - **Lists that differ** show one dash and no items. Right-click the list's name and choose **Paste value** or **Reset to
@@ -1573,10 +1587,10 @@ Pin a script field to keep that value, or pin the script's header to keep its fi
 switch. On an entity created during Play, any pin keeps the whole entity. On a component added during
 Play, any pin keeps the whole component. The menu there says **Pin component**.
 
-Suppose an entity has two copies of a script. During Play, change **Speed** on the second copy, pin it,
-and remove the first copy. The second moves up, and its pin, original value, and **Changed by** entry
-follow it. If the game changes the speed again after your Inspector edit, **Changed by** shows **game**.
-At Stop, both copies return to their starting places and only the second keeps the new speed.
+Suppose an object has a steering script followed by a movement script. During Play, change
+**Speed** on the movement script, pin it, then remove the steering script. The pin follows
+the movement script when it moves up. At Stop, the steering script returns and the movement
+script keeps the pinned speed.
 
 If you remove the pinned script itself, Stop skips its pins and explains why. Adding another copy
 doesn't transfer the pins. If you attach an extra script to an entity that already had scripts at

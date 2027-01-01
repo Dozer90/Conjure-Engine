@@ -1162,6 +1162,11 @@ The shell after editor UX round 2 (2026-12-09):
   kept for each object too (`inspector_memory`). An object turned exactly as the last selected one counts with the
   angles on screen, so equal rotations stay equal. Switches, Layer and Remove use the dispatcher's grouped steps. Copy
   and prefab actions require a single object.
+  Component menus read the clipboard once. Paste replaces values of the matching type or
+  script class, including its enabled state. Paste as New skips existing owners. The selection
+  edit groups the eligible changes into one Undo step and reports missing links on paste.
+  Sprite groups picture and animation values for copy, removal, and header pins. The Animated
+  row edits the clip. User settings remember it per project, scene, object, and texture.
   A Post Process Volume draws the rows of the table in `volume_rows.cpp`, each with a tick and a value. Both go into the
   frame's one command. Its paired rows share `prepare_edit` and `collect_edit` with the ordinary ones (`property_edit.h`).
   A partly set tick turns on for everyone, and the value takes edits once every object has the tick. `shown_by_all`

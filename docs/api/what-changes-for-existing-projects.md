@@ -51,6 +51,10 @@ yourself first. Update tools that refer to `project.json` by name. An exported g
 
 ### Scripts and Input
 
+- **One script of each class per object.** When an older file has duplicates, Conjure loads
+  the first and warns in the Console. Check its values before saving. In a script, use
+  [`GetScript<T>()`](first-csharp-script.md#attach-the-script) to find an existing instance.
+  Calling `AddScript<T>()` again throws `InvalidOperationException`.
 - **Loading time.** Before `OnCreate`, Conjure can now wait for assets in script fields, including lists
   and assets reached through prefabs. Scene references wait for a scene load request. To defer a large
   asset, [leave the field empty](first-csharp-script.md#when-an-asset-loads), assign it when you need it,
@@ -89,6 +93,9 @@ alone does not rewrite its numbers.
 
 ### Models and Pictures
 
+- **Sprite controls.** Look for **Animated** in **Sprite** to change a clip. An older object
+  with animation alone still shows a separate section. Adding **Sprite** brings the controls
+  together. See [Sprite Sheets And Clips](sprite-sheets.md).
 - **Reimport after Apply.** When you export a model again, its prefab can now pick up new parts
   and changes alongside edits you made with **Apply**. If an older edited prefab has no record
   of the original parts, Conjure leaves it alone. Check the Console after

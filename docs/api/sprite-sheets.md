@@ -42,16 +42,22 @@ Now put the sheet into a scene.
 
 1. Drag the imported texture from **Assets** into the **Scene** view. To make the new object a child of
    another one, drop it on that object's row in the **Hierarchy** instead.
-2. The editor selects the new object. It has **Sprite** and **Sprite animation**, and starts on the
-   first frame. At 32 pixels per unit each 32 × 32 cell makes a sprite one metre wide and one metre tall.
-3. In the Inspector, set **Frame** to `Stand`. Leave **Clip** empty for a still pose, or enter `Run`
-   and press **Play** to watch the cycle. Four frames at eight frames per second take half a second.
+2. The editor selects the new object. Its **Sprite** starts on the first frame. At 32 pixels per
+   unit, each 32 × 32 cell makes a sprite one metre wide and one metre tall.
+3. In **Sprite**, choose `Stand` under **Frame**. For a still pose, leave **Animated** off.
+   To watch the cycle, tick **Animated**, choose `Run` under **Clip**, and press **Play**.
+   Four frames at eight frames per second take half a second.
 
 A plain texture drops as a single **Sprite** sized from the whole image. **Pixels per Unit** defaults
 to 100 and accepts 1 to 16,384. To change it, right-click the texture in **Assets**, choose **Properties**,
 and press **Apply** after your edit. Changing the import settings leaves existing sprite sizes alone.
-To use a sheet on an existing Sprite, assign its texture and use **Add Component** to add
-**Sprite animation**.
+
+To use a sheet on an existing Sprite, assign its texture. When the sheet has clips, you can
+tick **Animated**. The first time, Conjure picks the first clip. Untick **Animated** to show
+the still frame again. This clears **Clip** and keeps **Speed** and **Loop**.
+
+Conjure remembers the clip on this computer for that object and picture. Tick **Animated**
+again to use it. If the clip is gone, the Inspector asks you to choose one.
 
 For artwork with transparent edges, choose **sRGB** and turn on **Mipmaps** in the texture's
 [import settings](editor-tour.md#import-settings). When the sprite looks small on screen, the smaller
@@ -81,7 +87,7 @@ Turn it off to hold the last frame when the clip finishes.
 
 ## Play A Clip From C#
 
-Attach this [script](first-csharp-script.md) to the sprite from the example. Leave **Clip** empty.
+Attach this [script](first-csharp-script.md) to the sprite from the example. Leave **Animated** off.
 The script plays `Run` once at twice its usual speed.
 
 ```csharp
@@ -157,7 +163,7 @@ Read every update to catch a short clip before another clip replaces it.
 | What you read | `Name` | `Index` within the clip | `Position` in seconds |
 |---|---|---|---|
 | Before the first picture, while loading, disabled, or missing a sheet, frame, or clip | Empty | 0 | 0 |
-| Still pose or after `Stop` | Chosen frame, or the first cell if **Frame** is blank | 0 | 0 |
+| Still pose or after `Stop` | Chosen frame, or the first cell for **First Frame** | 0 | 0 |
 | Starting or restarting a clip | First pose | 1 | 0 |
 | Running | Current pose | Counts from 1, even if the clip starts partway across the sheet | Time in this lap, including part of a pose |
 | Speed or time scale set to zero | Held pose | Held index | Held time |
