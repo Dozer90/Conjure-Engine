@@ -150,8 +150,10 @@ public readonly partial struct Entity : IEquatable<Entity>
     /// when the scope closes (a later Destroy, or a removal of its scripts, drops it). Inside a ComponentQuery scope
     /// the first script of a live entity is recorded too and added when the scope closes, like the other structural
     /// requests; until then GetScript does not see it. Throws EntityNotAliveException for a dead entity and
-    /// InvalidOperationException when the entity cannot take another script: it already carries the maximum (8,
-    /// also counting the scripts recorded on a reserved entity), or no script runtime is running.
+    /// InvalidOperationException if the entity already has this exact class, has eight scripts, or the script
+    /// runtime is unavailable. A queued, missing or switched-off script counts. Use GetScript&lt;T&gt;() to
+    /// change the existing instance once created. If a prefab created inside a query already supplies T,
+    /// Conjure keeps the prefab's script and reports the duplicate when the query closes.
     /// </summary>
     public unsafe void AddScript<T>() where T : ScriptBehaviour
     {
@@ -161,6 +163,13 @@ public readonly partial struct Entity : IEquatable<Entity>
         if (status >= 0)
         {
             return;
+        }
+        if (status == ScriptStatus.ScriptAlreadyAttached)
+        {
+            string name = Name;
+            throw new InvalidOperationException(
+                $"'{(name.Length == 0 ? ToString() : name)}' already has the script '{fullName}'. " +
+                $"Use GetScript<{fullName}>() to change it.");
         }
         throw ScriptAddFailure(
             status,

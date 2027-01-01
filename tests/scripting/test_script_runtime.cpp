@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <initializer_list>
 #include <memory>
 #include <span>
 #include <string>
@@ -67,8 +68,15 @@ namespace {
     /// A fixture with both classes loaded; mode chosen by the test.
     /// </summary>
     struct loaded_fixture : scripting_fixture {
-        loaded_fixture() {
-            load_fake_classes({player_class(), enemy_class()});
+        loaded_fixture(std::initializer_list<std::string_view> others = {}) {
+            std::vector<script_class_info> types = {player_class(), enemy_class()};
+            for (const auto name : others) {
+                auto type = enemy_class();
+                type.fullName = name;
+                type.hash = hash_of(name);
+                types.push_back(std::move(type));
+            }
+            load_fake_classes(std::move(types));
         }
 
         [[nodiscard]] i32 slot_of(script_entry_id id) const {
@@ -1377,12 +1385,12 @@ TEST_SUITE("scripting/script_runtime") {
 
     TEST_CASE("regression - #473 adding, removing or moving a script leaves the others running") {
         lifecycle_tally tally = {};
-        loaded_fixture fixture = {};
+        loaded_fixture fixture({"Game.Guard", "Game.Archer"});
         fixture.runtime.set_mode(script_mode::PLAY);
         tally.install(fixture.null_host());
         const ecs::entity entity = fixture.create_entity();
         static_cast<void>(fixture.runtime.add_script(entity, hash_of(ENEMY), json(R"({"hp": 1})").root()));
-        static_cast<void>(fixture.runtime.add_script(entity, hash_of(ENEMY), json(R"({"hp": 2})").root()));
+        static_cast<void>(fixture.runtime.add_script(entity, hash_of("Game.Guard"), json(R"({"hp": 2})").root()));
         static_cast<void>(fixture.runtime.add_script(entity, hash_of(PLAYER), {}));
         fixture.runtime.flush_pending();
         const std::vector<script_entry_id> before = fixture.runtime.scripts_of(entity);
@@ -1403,7 +1411,7 @@ TEST_SUITE("scripting/script_runtime") {
         fixture.null_host().reset_recorder();
         const auto &recorder = fixture.null_host().recorder();
 
-        SUBCASE("removing the first of two scripts of a class keeps the second") {
+        SUBCASE("removing the first script keeps the second") {
             replace_with(core::json::array({scripts[1], scripts[2]}));
             REQUIRE(recorder.destroys().size() == 1);
             CHECK(recorder.destroys()[0].slot == slots[0]);
@@ -1433,7 +1441,7 @@ TEST_SUITE("scripting/script_runtime") {
             }
         }
         SUBCASE("an added script is created and the others stay") {
-            const core::json::document added = json(R"({"class":"Game.Enemy","fields":{"hp":9}})");
+            const core::json::document added = json(R"({"class":"Game.Archer","fields":{"hp":9}})");
             replace_with(core::json::array({added, scripts[0], scripts[1], scripts[2]}));
             CHECK(recorder.destroys().empty());
             REQUIRE(recorder.creates().size() == 1);
@@ -2037,7 +2045,7 @@ TEST_SUITE("scripting/script_runtime") {
         const ecs::entity full = fixture.create_entity();
         for (u32 index = 0; index < MAX_SCRIPTS_PER_ENTITY; ++index) {
             CAPTURE(index);
-            CHECK(fixture.runtime.add_script(full, hash_of(PLAYER), {}).is_valid());
+            CHECK(fixture.runtime.add_script(full, std::format("Game.Type{}", index), {}).is_valid());
         }
         {
             log_capture logs = {};
@@ -2177,7 +2185,7 @@ TEST_SUITE("scripting/script_runtime") {
     }
 
     TEST_CASE("script_runtime - destroy_entities destroys the listed entities' instances and leaves the others") {
-        loaded_fixture fixture = {};
+        loaded_fixture fixture({"Game.Guard"});
         fixture.runtime.set_mode(script_mode::PLAY);
         const ecs::entity doomed = fixture.create_entity();
         const ecs::entity survivor = fixture.create_entity();
@@ -2230,7 +2238,7 @@ TEST_SUITE("scripting/script_runtime") {
             CHECK(fixture.null_host().is_slot_live(keptSlot));
         }
         SUBCASE("a pending create of a listed entity is dropped, another entity's is kept") {
-            const script_entry_id queuedDoomed = fixture.runtime.add_script(doomed, hash_of(PLAYER), {});
+            const script_entry_id queuedDoomed = fixture.runtime.add_script(doomed, hash_of("Game.Guard"), {});
             const script_entry_id queuedKept = fixture.runtime.add_script(survivor, hash_of(ENEMY), {});
             REQUIRE(fixture.runtime.stats().pendingCreates == 2);
             const std::array<ecs::entity, 1> listed = {doomed};
@@ -3011,7 +3019,7 @@ TEST_SUITE("scripting/script_runtime") {
     }
 
     TEST_CASE("script_runtime - add_script on a reserved id stages the scripts the flush creates") {
-        loaded_fixture fixture = {};
+        loaded_fixture fixture({"A", "B", "C", "D", "E", "F"});
         fixture.runtime.set_mode(script_mode::PLAY);
         const ecs::component_id scriptId = fixture.runtime.script_component_id();
         const usize setsBefore = fixture.runtime.store().size();
@@ -3072,9 +3080,10 @@ TEST_SUITE("scripting/script_runtime") {
         SUBCASE("the script limit holds for a reserved id") {
             for (u32 index = 2; index < MAX_SCRIPTS_PER_ENTITY; ++index) {
                 CAPTURE(index);
-                CHECK(fixture.runtime.add_script(reserved, hash_of(PLAYER), {}).is_valid());
+                const std::string_view names[] = {"A", "B", "C", "D", "E", "F"};
+                CHECK(fixture.runtime.add_script(reserved, names[index - 2], {}).is_valid());
             }
-            CHECK_FALSE(fixture.runtime.add_script(reserved, hash_of(PLAYER), {}).is_valid());
+            CHECK_FALSE(fixture.runtime.add_script(reserved, "Game.Ninth", {}).is_valid());
             lock.release();
             fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
             CHECK(fixture.runtime.scripts_of(reserved).size() == MAX_SCRIPTS_PER_ENTITY);
@@ -3132,6 +3141,36 @@ TEST_SUITE("scripting/script_runtime") {
         CHECK(fixture.runtime.store().size() == setsBefore);             // the staged set went with the root
         CHECK(fixture.null_host().recorder().creates().empty());
         CONJURE_CHECK_OK(fixture.world.validate());
+    }
+
+    TEST_CASE("script_runtime - a staged duplicate yields to the prefab root and logs one error") {
+        loaded_fixture fixture = {};
+        fixture.runtime.set_mode(script_mode::PLAY);
+        const auto source = fixture.create_entity();
+        const auto fields = json(R"({"speed":7})");
+        REQUIRE(fixture.runtime.add_script(source, hash_of(PLAYER), fields.root()).is_valid());
+        const std::array sources = {source};
+        auto copy = ecs::entity_archive::capture(fixture.world, sources);
+        CONJURE_REQUIRE_OK(copy);
+        const auto archive = std::make_shared<const ecs::entity_archive>(std::move(copy).value());
+        fixture.runtime.flush_pending();
+        auto lock = fixture.world.lock_iteration();
+        const auto instance = fixture.runtime.deferred_commands().instantiate(archive);
+        CONJURE_REQUIRE_OK(instance);
+        const auto root = instance.value();
+        fixture.runtime.note_deferred_instance(root);
+        REQUIRE(fixture.runtime.add_script(root, hash_of(PLAYER), {}).is_valid());
+        REQUIRE(fixture.runtime.add_script(root, hash_of(ENEMY), {}).is_valid());
+        log_capture logs = {};
+        logs.allow_errors();
+        lock.release();
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(logs.contains(core::log_level::ERR, "already has the script 'Game.Player'"));
+        const auto ids = fixture.runtime.scripts_of(root);
+        REQUIRE(ids.size() == 2);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.runtime.entry(ids[0])).fields.root()["speed"].as_i64() == 7);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.runtime.entry(ids[1])).classHash == hash_of(ENEMY));
     }
 
     TEST_CASE("script_runtime - an instantiation root appends staged scripts to the set its archive brings") {

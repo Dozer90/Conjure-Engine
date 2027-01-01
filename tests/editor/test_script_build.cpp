@@ -401,7 +401,7 @@ TEST_SUITE("editor/script_build") {
                 const std::string guid = session.editor.create_entity(std::string(name));
                 for (int entry = 0; entry < 2; ++entry) {
                     (void) session.editor.ok("script.attach", core::json::object({
-                      {"entity", guid}, {"className", "Game.Swing"},
+                      {"entity", guid}, {"className", entry == 0 ? "Game.Swing" : "Game.Other"},
                     }));
                 }
             }

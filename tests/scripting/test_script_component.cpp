@@ -152,6 +152,45 @@ TEST_SUITE("scripting/script_component") {
         CHECK(store.find_entry({}) == nullptr);
     }
 
+    TEST_CASE("script_store - an exact class already in the set takes no second slot") {
+        script_store store = {};
+        const u32 handle = store.create_set({});
+        REQUIRE(store.add_entry(handle, make_entry(17)).is_valid());
+        CHECK_FALSE(store.add_entry(handle, make_entry(17)).is_valid());
+        CHECK(store.add_entry(handle, make_entry(29)).entryIndex == 1);
+        CHECK(store.find(handle)->entries.size() == 2);
+    }
+
+    TEST_CASE("script_component - old files load the first missing or disabled copy with one named warning") {
+        scripting_fixture fixture = {};
+        const std::string text =
+          R"({"entities":[{"components":{"conjure.scene.name":{"value":"Cart"},)"
+          R"("conjure.scripting.script_component":{"scripts":[)"
+          R"({"class":"Game.Motor","enabled":false,"fields":{"speed":7}},)"
+          R"({"class":"Game.Motor","fields":{"speed":8}},)"
+          R"({"class":"Game.Motor","fields":{"speed":9}},{"class":"Game.Horn"}]}}}]})";
+        auto source = ecs::archive_source::PERSISTED;
+        SUBCASE("on the worker") {}
+        SUBCASE("on the main thread") {
+            source = ecs::archive_source::SESSION;
+        }
+        log_capture logs = {};
+        const auto copies = loaded(fixture, text, source);
+        REQUIRE(copies.size() == 1);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "'Cart' has the script 'Game.Motor' more than once"));
+        const auto ids = fixture.runtime.scripts_of(copies[0]);
+        REQUIRE(ids.size() == 2);
+        const auto &first = CONJURE_REQUIRE_NOT_NULL(fixture.runtime.entry(ids.front()));
+        CHECK(first.fields.root()["speed"].as_i64() == 7);
+        CHECK(first.has_flag(script_entry_flags::SWITCHED_OFF));
+        CHECK_FALSE(fixture.runtime.add_script(copies[0], "Game.Motor", {}).is_valid());
+        const auto saved = captured(fixture, copies);
+        CHECK(saved.find("Game.Horn") != std::string::npos);
+        CHECK(saved.find("Game.Motor") != std::string::npos);
+        CHECK(saved.find("Game.Motor") == saved.rfind("Game.Motor"));
+    }
+
     TEST_CASE("script_store - eight scripts per entity at most") {
         log_capture logs = {};
         script_store store = {};

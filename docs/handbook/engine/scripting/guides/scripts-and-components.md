@@ -86,6 +86,17 @@ after three consecutive faults, or every callback because `OnCreate` threw; logg
 `CLASS_MISSING` (no class for the hash in the active registry; the JSON is preserved), `CREATED` (`OnCreate` returned,
 so a reload runs `OnReload`), `INACTIVE` (the instance sleeps), and `SWITCHED_OFF` (the script's own saved switch).
 
+Each object can have one entry per exact script class. The set checks the full class name's hash before
+the eight-entry limit, even for missing, disabled and queued scripts. A derived class has its own hash.
+`script_runtime::has_script` includes additions waiting for a query to close and honours earlier removals.
+A duplicate returns an invalid entry ID. The native `script_add` call reports `SCRIPT_ALREADY_ATTACHED`
+(−18), which `Entity.AddScript<T>()` turns into an `InvalidOperationException`.
+
+A prefab root reserved during a query can already have scripts that become known only at the flush.
+Its own entry wins and the runtime logs one error for the staged duplicate. Loading an older file keeps
+the first entry and warns once per repeated class on that object. Loading leaves the file untouched.
+When a connected prefab gains a class already added on a copy, the copy's values become overrides.
+
 A scene or prefab that loads on a worker does not touch that store. Its sets go into a separate table of immutable sets,
 which the parsed archive owns until it is destroyed, and spawning copies one into a new set of the store on the main
 thread. One bit of the handle says which table it names. Each table holds up to `script_store::MAX_SETS` (524,288) sets;

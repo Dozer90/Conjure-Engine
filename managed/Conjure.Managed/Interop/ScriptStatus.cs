@@ -32,4 +32,9 @@ internal static class ScriptStatus
     /// maximum of scripts, or refused the script component).
     /// </summary>
     public const int NotSupported = -17;
+
+    /// <summary>
+    /// -scripting_error::SCRIPT_ALREADY_ATTACHED: this class is already on the entity or queued for it.
+    /// </summary>
+    public const int ScriptAlreadyAttached = -18;
 }

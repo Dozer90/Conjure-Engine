@@ -3810,11 +3810,15 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("inspector_panel - a Mover changing slots marks Speed against its own starting value") {
         editor_test::headless_editor editor = {};
-        register_script_class(editor, "Game.Mover", {"speed"});
+        load_script_classes(editor, {
+          declared_class("Game.Runner", {{"speed", scripting::script_field_kind::INT32, "0"}}),
+          declared_class("Game.Mover", {{"speed", scripting::script_field_kind::INT32, "0"}}),
+        });
         const auto guid = editor.create_entity("Drone");
         for (const int speed : {1, 9}) {
             (void) editor.ok("script.attach", core::json::object({
-              {"entity", guid}, {"className", "Game.Mover"}, {"fields", core::json::object({{"speed", speed}})},
+              {"entity", guid}, {"className", speed == 1 ? "Game.Runner" : "Game.Mover"},
+              {"fields", core::json::object({{"speed", speed}})},
             }));
         }
         select(editor, guid);
@@ -3998,13 +4002,15 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
-    TEST_CASE("inspector_panel - a script menu closes when its slot changes class or turn") {
+    TEST_CASE("inspector_panel - a script menu closes when its slot changes class on either row") {
         editor_test::headless_editor editor = {};
-        load_script_classes(editor, {declared_class("Game.A", {}), declared_class("Game.B", {})});
+        load_script_classes(editor, {
+          declared_class("Game.A", {}), declared_class("Game.C", {}), declared_class("Game.B", {}),
+        });
         const auto first = editor.create_entity("First");
         const auto last = editor.create_entity("Last");
         for (const auto &target : {first, last}) {
-            for (const auto *name : {"Game.A", "Game.A", "Game.B"}) {
+            for (const auto *name : {"Game.A", "Game.C", "Game.B"}) {
                 (void) editor.ok("script.attach", core::json::object({{"entity", target}, {"className", name}}));
             }
         }
@@ -4018,7 +4024,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         constexpr std::string_view SECOND = "conjure.scripting.script_component[1]";
         auto section = SCRIPT_SECTION;
         SUBCASE("another class in the first slot") {}
-        SUBCASE("same class but now its first turn") {
+        SUBCASE("another class in the second slot") {
             section = SECOND;
         }
         REQUIRE(section_of(section) != nullptr);
@@ -4038,16 +4044,19 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(record().find(inspector_panel::REMOVE_ITEM) == nullptr);
     }
 
-    TEST_CASE("inspector_panel - the menu on a script twin follows edits only while its class count holds") {
+    TEST_CASE("inspector_panel - a script menu follows edits only while the class stays in place") {
         editor_test::headless_editor editor = {};
         load_script_classes(editor, {
           declared_class("Game.A", {{"Speed", scripting::script_field_kind::INT32, "0"}}),
+          declared_class("Game.C", {{"Speed", scripting::script_field_kind::INT32, "0"}}),
           declared_class("Game.B", {}),
+          declared_class("Game.D", {}),
         });
         const auto guid = editor.create_entity("Twins");
         for (const int speed : {1, 2}) {
             (void) editor.ok("script.attach", core::json::object({
-              {"entity", guid}, {"className", "Game.A"}, {"fields", core::json::object({{"Speed", speed}})},
+              {"entity", guid}, {"className", speed == 1 ? "Game.A" : "Game.C"},
+              {"fields", core::json::object({{"Speed", speed}})},
             }));
         }
         (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.B"}}));
@@ -4070,14 +4079,14 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         REQUIRE(entries.size() == 3);
         auto replacement = core::json::document::array();
         bool sameCount = false;
-        SUBCASE("remove the first twin") {
+        SUBCASE("remove the first script") {
             replacement.push_back(entries[1]);
         }
-        SUBCASE("replace the first twin and keep the total length") {
+        SUBCASE("replace the first script and keep the total length") {
             replacement.push_back(entries[1]);
-            replacement.push_back(entries[2]);
+            replacement.push_back(core::json::object({{"class", "Game.D"}}));
         }
-        SUBCASE("edit the first twin and add another B") {
+        SUBCASE("edit the first script and add a D") {
             auto changed = core::json::document::from_value(entries[0]);
             changed.set("fields", core::json::object({{"Speed", 3}}));
             sameCount = true;
@@ -4085,7 +4094,11 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             replacement.push_back(entries[1]);
             replacement.push_back(entries[2]);
         }
-        replacement.push_back(entries[2]);
+        if (sameCount) {
+            replacement.push_back(core::json::object({{"class", "Game.D"}}));
+        } else {
+            replacement.push_back(entries[2]);
+        }
         (void) editor.ok("component.set", core::json::object({
           {"entity", guid}, {"path", "script.scripts"}, {"value", replacement},
         }));
@@ -4702,12 +4715,13 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
     }
 
-    TEST_CASE("inspector_panel - #424 Remove takes just the middle of three identical missing classes") {
+    TEST_CASE("inspector_panel - #424 Remove takes just the middle of three different missing classes") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Scripted");
         for (const i32 speed : {1, 2, 3}) {
             (void) editor.ok("script.attach", core::json::object({
-              {"entity", guid}, {"className", "Game.Swing"}, {"fields", core::json::object({{"speed", speed}})},
+              {"entity", guid}, {"className", std::format("Game.Swing{}", speed)},
+              {"fields", core::json::object({{"speed", speed}})},
             }));
         }
         select(editor, guid);
@@ -6909,11 +6923,16 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) rig.editor.ok("play.stop");
     }
 
-    TEST_CASE("inspector_panel - held item Paste does not move to an identical twin at the same script slot") {
+    TEST_CASE("inspector_panel - held item Paste does not move to an identical list at the same script slot") {
         script_list_rig rig = {};
         rig.numbers();
         auto &editor = rig.editor;
-        (void) editor.ok("script.attach", core::json::object({{"entity", rig.guid}, {"className", "Game.Squad"}}));
+        using kind = scripting::script_field_kind;
+        load_script_classes(editor, {
+          declared_class("Game.Squad", {{"Items", kind::LIST, "[2,5,8]"}}),
+          declared_class("Game.Team", {{"Items", kind::LIST, "[2,5,8]"}}),
+        });
+        (void) editor.ok("script.attach", core::json::object({{"entity", rig.guid}, {"className", "Game.Team"}}));
         (void) editor.ok("play.start");
         editor.pump(2);
         rig.refresh();
@@ -7603,9 +7622,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    TEST_CASE("inspector_panel - Remove in Play destroys only the chosen twin on each object") {
+    TEST_CASE("inspector_panel - Remove in Play destroys only the chosen script on each object") {
         editor_test::headless_editor editor = {};
-        load_script_classes(editor, {declared_class("Game.Twin", {})});
+        load_script_classes(editor, {declared_class("Game.Twin", {}), declared_class("Game.Other", {})});
         const auto [a, b] = create_pair(editor);
         bool multi = true;
         usize turn = 0;
@@ -7618,7 +7637,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
         for (const auto &guid : {a, b}) {
             for (int i = 0; i < 2; ++i) {
-                (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Twin"}}));
+                (void) editor.ok("script.attach", core::json::object({
+                  {"entity", guid}, {"className", i == 0 ? "Game.Twin" : "Game.Other"},
+                }));
             }
         }
         (void) editor.ok("play.start");
@@ -7681,13 +7702,15 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
-    TEST_CASE("inspector_panel - Remove rolls back when a neighbour loses the chosen Mover but keeps its twin") {
+    TEST_CASE("inspector_panel - Remove rolls back when a neighbour loses the chosen Mover but keeps another script") {
         editor_test::headless_editor editor = {};
-        load_script_classes(editor, {declared_class("Game.Mover", {})});
+        load_script_classes(editor, {declared_class("Game.Mover", {}), declared_class("Game.Runner", {})});
         const auto [a, b] = create_pair(editor);
         for (const auto &guid : {a, b}) {
             for (int copy = 0; copy < 2; ++copy) {
-                (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Mover"}}));
+                (void) editor.ok("script.attach", core::json::object({
+                  {"entity", guid}, {"className", copy == 0 ? "Game.Mover" : "Game.Runner"},
+                }));
             }
         }
         const auto before = editor.context().undo().cursor();
@@ -7737,7 +7760,8 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     TEST_CASE("inspector_panel - each Play removal sees what the preceding OnDestroy left") {
         editor_test::headless_editor editor = {};
         using kind = scripting::script_field_kind;
-        load_script_classes(editor, {declared_class("Game.Mover", {}), declared_class("Game.Points", {
+        load_script_classes(editor, {
+          declared_class("Game.Runner", {}), declared_class("Game.Mover", {}), declared_class("Game.Points", {
           {"Score", kind::INT32, "0"},
         })});
         const auto [a, b] = create_pair(editor);
@@ -7746,8 +7770,8 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
                 (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", name}}));
             }
         }
-        // A second, identical Mover must also keep its own instance if the group rolls back.
-        (void) editor.ok("script.attach", core::json::object({{"entity", a}, {"className", "Game.Mover"}}));
+        // Another script must also keep its own instance if the group rolls back.
+        (void) editor.ok("script.attach", core::json::object({{"entity", a}, {"className", "Game.Runner"}}));
         const auto before = editor.context().undo().cursor();
         (void) editor.ok("play.start");
         editor.pump(2);
@@ -7760,8 +7784,8 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         REQUIRE(from.size() == 3);
         REQUIRE(to.size() == 2);
         const auto removing = CONJURE_REQUIRE_NOT_NULL(runtime.entry(from[0])).managedSlot;
-        const auto twin = CONJURE_REQUIRE_NOT_NULL(runtime.entry(from[2])).managedSlot;
-        REQUIRE(twin != removing);
+        const auto runner = CONJURE_REQUIRE_NOT_NULL(runtime.entry(from[2])).managedSlot;
+        REQUIRE(runner != removing);
         bool lost = false;
         SUBCASE("the other object gained points") {}
         SUBCASE("the other object lost the target so the first step rolls back") {
@@ -7792,7 +7816,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(editor.context().undo().cursor() == before);
         const auto left = runtime.scripts_of(first);
         REQUIRE(left.size() == (lost ? 3u : 2u));
-        CHECK(CONJURE_REQUIRE_NOT_NULL(runtime.entry(left.back())).managedSlot == twin);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(runtime.entry(left.back())).managedSlot == runner);
         CHECK(CONJURE_REQUIRE_NOT_NULL(runtime.entry(left.back())).playIndex == 2);
         if (lost) {
             CHECK(CONJURE_REQUIRE_NOT_NULL(runtime.entry(left[0])).playIndex == 0);

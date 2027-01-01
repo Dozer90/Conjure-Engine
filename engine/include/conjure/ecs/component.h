@@ -115,7 +115,7 @@ namespace conjure::ecs {
 
     /// <summary>
     /// Names a list inside a component's JSON whose entries are told apart by a key and not by their place, as the
-    /// scripts of an entity are by their class. A file that holds a prefab inside another one then says "the second
+    /// scripts of an entity are by their class. A file that holds a prefab inside another one then says "the
     /// script of this class has another speed" and does not repeat the list. A type without one keeps a list as one
     /// value. Every member name is a member of the JSON the type's writeJson produces.
     /// </summary>
@@ -131,6 +131,8 @@ namespace conjure::ecs {
         // references. Return false for an unknown class, leaving 'out' untouched. The written entry then
         // supplies both the values and the names of its entity fields.
         bool (*fillDefaults)(const core::json::value &entry, core::json::document &out) = nullptr;
+        // When keys must be unique, a new inherited key absorbs local additions as overrides. Zero is no key.
+        u64 (*uniqueKey)(const core::json::value &entry) = nullptr;
     };
 
     /// <summary>

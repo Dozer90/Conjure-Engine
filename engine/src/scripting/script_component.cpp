@@ -87,6 +87,9 @@ u32 script_store::clone_set(u32 handle, ecs::entity owner) {
     script_set copy = {};
     copy.owner = owner;
     for (const script_entry &entryValue : source->entries) {
+        if (script_set::contains_class(copy.entries, entryValue.classHash)) {
+            continue;
+        }
         script_entry cloned = {};
         cloned.classHash = entryValue.classHash;
         cloned.className = entryValue.className;
@@ -138,9 +141,17 @@ const script_set *script_store::find(u32 handle) const noexcept {
     return slot == nullptr ? nullptr : &slot->set;
 }
 
+u64 conjure::scripting::stored_script_hash(const core::json::value &item) {
+    const auto name = item["class"].as_string();
+    return item["hash"].is_number() ? item["hash"].as_u64() : (name.empty() ? 0 : script_name_hash(name));
+}
+
 script_entry_id script_store::add_entry(u32 handle, script_entry entry) {
     script_set *set = find(handle);
     if (set == nullptr) {
+        return {};
+    }
+    if (script_set::contains_class(set->entries, entry.classHash)) {
         return {};
     }
     if (set->entries.size() >= MAX_SCRIPTS_PER_ENTITY) {
@@ -437,7 +448,7 @@ namespace {
     }
 
     constexpr ecs::keyed_list_hook SCRIPT_LIST = {
-      "scripts", "hash", "fields", "enabled", "entityFields", &fill_script_defaults
+      "scripts", "hash", "fields", "enabled", "entityFields", &fill_script_defaults, &stored_script_hash
     };
 
     void remap_script_component_entities(void *component, const ecs::entity_remap &map) {

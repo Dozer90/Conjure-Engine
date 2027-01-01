@@ -208,7 +208,7 @@ TEST_SUITE("scripting/script_collisions") {
         const ecs::entity b = fixture.create_entity();
         const ecs::entity bystander = fixture.create_entity();
         const script_entry_id first = fixture.add_script(a, COLLIDER);
-        const script_entry_id second = fixture.add_script(a, COLLIDER);     // two scripts on a
+        const script_entry_id second = fixture.add_script(a, ENTER_ONLY);
         const script_entry_id other = fixture.add_script(b, COLLIDER);
         const script_entry_id uninvolved = fixture.add_script(bystander, COLLIDER);
 

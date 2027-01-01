@@ -44,21 +44,21 @@ namespace {
             disabledTag = registry.id_of<test_position>();
             inactiveTag = registry.id_of<test_velocity>();
             use_test_activity_tags(registry, runtime);
-            load_fake_classes({make_class(
-              SLEEPER,
-              {script_callback::UPDATE,
-               script_callback::COLLISION_ENTER,
-               script_callback::ENABLE,
-               script_callback::DISABLE,
-               script_callback::DESTROY}
-            )});
+            const auto callbacks = {
+              script_callback::UPDATE,
+              script_callback::COLLISION_ENTER,
+              script_callback::ENABLE,
+              script_callback::DISABLE,
+              script_callback::DESTROY,
+            };
+            load_fake_classes({make_class(SLEEPER, callbacks), make_class("Game.Sibling", callbacks)});
         }
 
         /// <summary>
         /// Adds a Sleeper to the entity and flushes, so in PLAY mode its instance exists.
         /// </summary>
-        [[nodiscard]] script_entry_id add_sleeper(ecs::entity entity) {
-            const script_entry_id id = runtime.add_script(entity, hash_of(SLEEPER), {});
+        [[nodiscard]] script_entry_id add_sleeper(ecs::entity entity, std::string_view name = SLEEPER) {
+            const script_entry_id id = runtime.add_script(entity, hash_of(name), {});
             REQUIRE(id.is_valid());
             runtime.flush_pending();
             return id;
@@ -119,7 +119,7 @@ TEST_SUITE("scripting/script_activity") {
         activity_fixture fixture = {};
         const ecs::entity entity = fixture.create_entity();
         const script_entry_id first = fixture.add_sleeper(entity);
-        const script_entry_id second = fixture.add_sleeper(entity);
+        const script_entry_id second = fixture.add_sleeper(entity, "Game.Sibling");
         auto &runtime = fixture.runtime;
         CHECK_FALSE(runtime.set_entry_enabled(entity, 256, false).has_value());
         CONJURE_REQUIRE_OK(runtime.set_entry_enabled(entity, 0, false));
@@ -196,11 +196,11 @@ TEST_SUITE("scripting/script_activity") {
         }
         if (reload) {
             const auto entries = json(R"({"scripts":[{"class":"Game.Sleeper","created":true},)"
-                                      R"({"class":"Game.Sleeper","created":true}]})");
+                                      R"({"class":"Game.Sibling","created":true}]})");
             CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(entity, entries.root()));
         } else {
             static_cast<void>(fixture.add_sleeper(entity));
-            static_cast<void>(fixture.add_sleeper(entity));
+            static_cast<void>(fixture.add_sleeper(entity, "Game.Sibling"));
         }
         runtime.set_mode(script_mode::PLAY);
         runtime.run_phase(script_phase::UPDATE, 0.016f);
@@ -839,8 +839,8 @@ TEST_SUITE("scripting/script_activity") {
             REQUIRE(fixture.recorder().destroys().size() == 1);
             CHECK(fixture.recorder().destroys()[0].callOnDestroy);
         }
-        SUBCASE("two live scripts of the class, one brought back") {
-            const i32 secondSlot = fixture.slot_of(fixture.add_sleeper(entity));
+        SUBCASE("two live scripts, one brought back") {
+            const i32 secondSlot = fixture.slot_of(fixture.add_sleeper(entity, "Game.Sibling"));
             fixture.null_host().reset_recorder();
             CONJURE_REQUIRE_OK(
               fixture.runtime.deserialize_entity_scripts(entity, json("{\"scripts\":[" + created + "]}").root())

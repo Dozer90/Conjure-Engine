@@ -1488,8 +1488,73 @@ public sealed class BindingAssetMismatchProbe : ScriptBehaviour
 /// <summary>
 /// A script with no callbacks: EntityFailureProbe fills an entity's script set with it.
 /// </summary>
-public sealed class BindingIdleScript : ScriptBehaviour
+public class BindingIdleScript : ScriptBehaviour
 {
+}
+
+public sealed class BindingIdleSecond : BindingIdleScript
+{
+}
+
+public sealed class BindingIdleThird : BindingIdleScript
+{
+}
+
+public sealed class BindingIdleFourth : BindingIdleScript
+{
+}
+
+public sealed class BindingIdleFifth : BindingIdleScript
+{
+}
+
+public sealed class BindingIdleSixth : BindingIdleScript
+{
+}
+
+public sealed class BindingIdleSeventh : BindingIdleScript
+{
+}
+
+public sealed class BindingIdleEighth : BindingIdleScript
+{
+}
+
+public sealed class BindingIdleNinth : BindingIdleScript
+{
+}
+
+
+public sealed class DuplicateScriptProbe : ScriptBehaviour
+{
+    public string Queued = "";
+    public string Message = "";
+    public string Derived = "";
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (Queued.Length != 0)
+        {
+            return;
+        }
+        Entity target = Conjure.Entity.Create("Cart");
+        target.AddScript<BindingIdleScript>();
+        try
+        {
+            target.AddScript<BindingIdleScript>();
+        }
+        catch (InvalidOperationException exception)
+        {
+            Message = exception.Message;
+        }
+        Derived = ProbeSupport.Catch(() => target.AddScript<BindingIdleSecond>());
+        Entity other = Conjure.Entity.Create("Another");
+        using (ComponentQuery query = ComponentQuery.Begin<LocalTransform>())
+        {
+            other.AddScript<BindingIdleScript>();
+            Queued = ProbeSupport.Catch(() => other.AddScript<BindingIdleScript>());
+        }
+    }
 }
 
 /// <summary>
@@ -1600,6 +1665,18 @@ public sealed class EntityFailureProbe : ScriptBehaviour
     public int ScopeSpawnedEnabled = -1;
     public int Ran;
 
+    private static void FillScripts(Entity target)
+    {
+        target.AddScript<BindingIdleScript>();
+        target.AddScript<BindingIdleSecond>();
+        target.AddScript<BindingIdleThird>();
+        target.AddScript<BindingIdleFourth>();
+        target.AddScript<BindingIdleFifth>();
+        target.AddScript<BindingIdleSixth>();
+        target.AddScript<BindingIdleSeventh>();
+        target.AddScript<BindingIdleEighth>();
+    }
+
     protected override void OnUpdate(float deltaTime)
     {
         if (Ran > 0)
@@ -1679,14 +1756,8 @@ public sealed class EntityFailureProbe : ScriptBehaviour
         RemoveMissing = target.RemoveComponent<Layer>() ? 1 : 0;
 
         Entity scripted = Conjure.Entity.Create("failure_scripted");
-        ScriptsUpToMax = ProbeSupport.Catch(() =>
-        {
-            for (int index = 0; index < 8; ++index)
-            {
-                scripted.AddScript<BindingIdleScript>();
-            }
-        });
-        ScriptPastMax = ProbeSupport.Catch(() => scripted.AddScript<BindingIdleScript>());
+        ScriptsUpToMax = ProbeSupport.Catch(() => FillScripts(scripted));
+        ScriptPastMax = ProbeSupport.Catch(() => scripted.AddScript<BindingIdleNinth>());
 
         Entity doomed = Conjure.Entity.Create("failure_doomed");
         DestroyAlive = doomed.Destroy() ? 1 : 0;
@@ -1710,15 +1781,9 @@ public sealed class EntityFailureProbe : ScriptBehaviour
             reserved = Conjure.Entity.Create("scope_reserved");
             Entity reservedCopy = reserved;
             ScopeAddReserved = ProbeSupport.Catch(() => reservedCopy.AddComponent(new Layer { Index = 7 }));
-            ScopeReservedScripts = ProbeSupport.Catch(() =>
-            {
-                for (int index = 0; index < 8; ++index)
-                {
-                    reservedCopy.AddScript<BindingIdleScript>();
-                }
-            });
+            ScopeReservedScripts = ProbeSupport.Catch(() => FillScripts(reservedCopy));
             // The status picks the exception, not IsAlive (false for a reserved entity): the entity refused.
-            ScopeReservedPastMax = ProbeSupport.Catch(() => reservedCopy.AddScript<BindingIdleScript>());
+            ScopeReservedPastMax = ProbeSupport.Catch(() => reservedCopy.AddScript<BindingIdleNinth>());
             // The Entity setters record on a reserved entity too, while its getters answer as for a dead one.
             spawned = Conjure.Entity.Create();
             Entity spawnedCopy = spawned;
@@ -1734,7 +1799,7 @@ public sealed class EntityFailureProbe : ScriptBehaviour
             // A first script needs the script component, a structural change the scope defers: the component is
             // added when the scope closes (code sweep F069). A further script only joins the set the entity has.
             ScopeAddScriptFresh = ProbeSupport.Catch(() => fresh.AddScript<BindingIdleScript>());
-            ScopeAddScriptHolder = ProbeSupport.Catch(() => holder.AddScript<BindingIdleScript>());
+            ScopeAddScriptHolder = ProbeSupport.Catch(() => holder.AddScript<BindingIdleSecond>());
         }
         ScopeLayerAfter = target.GetComponent<Layer>().Index;
         ScopeReservedAlive = reserved.IsAlive ? 1 : 0;

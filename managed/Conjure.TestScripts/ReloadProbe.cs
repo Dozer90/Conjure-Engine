@@ -7,7 +7,7 @@ namespace Conjure.TestScripts;
 /// Hot reload subject. Serialised fields survive a reload, private state resets, OnCreate and OnStart do not run
 /// again and OnReload runs instead. V2 adds a field; Vanishing exists in V1 and V3 only.
 /// </summary>
-public sealed class ReloadProbe : ScriptBehaviour
+public class ReloadProbe : ScriptBehaviour
 {
     public int Health = 10;
     public string Label = "v1";
@@ -147,4 +147,11 @@ public sealed class CoinProbe : ScriptBehaviour
             ++ChimesPlayed;
         }
     }
+}
+
+/// <summary>
+/// The same private state and callbacks on a second, distinct script of the same object.
+/// </summary>
+public sealed class ReloadNeighbour : ReloadProbe
+{
 }

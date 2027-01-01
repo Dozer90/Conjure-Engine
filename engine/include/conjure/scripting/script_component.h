@@ -111,11 +111,31 @@ namespace conjure::scripting {
         }
     };
 
+    /// <summary>
+    /// Identity of a stored entry, including when the class is missing. An explicit hash takes precedence.
+    /// </summary>
+    [[nodiscard]] CONJURE_API u64 stored_script_hash(const core::json::value &item);
+
+    /// <summary>
+    /// The ordered scripts of one object or archive copy, with at most one entry per class.
+    /// </summary>
     struct script_set {
         ecs::entity owner = {};
         core::small_vector<script_entry, 2> entries = {};
         // Only while rolling back a removal. The inverse inserts one entry at this known place.
         std::optional<u8> restoringEntry = {};
+
+        /// <summary>
+        /// Exact class identity within one object. Missing, switched-off and not-yet-created scripts count too.
+        /// </summary>
+        [[nodiscard]] static bool contains_class(std::span<const script_entry> scripts, u64 hash) noexcept {
+            for (const auto &script : scripts) {
+                if (script.classHash == hash) {
+                    return true;
+                }
+            }
+            return false;
+        }
     };
 
     /// <summary>
@@ -192,7 +212,7 @@ namespace conjure::scripting {
             }
 
             /// <summary>
-            /// Appends an entry; an invalid id when the set is unknown or holds MAX_SCRIPTS_PER_ENTITY.
+            /// Appends an entry. An unknown or full set or a class already in the set returns an invalid id.
             /// </summary>
             [[nodiscard]] script_entry_id add_entry(u32 handle, script_entry entry);
 

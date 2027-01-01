@@ -65,6 +65,7 @@ namespace {
     // calling thread, because the default serializer's hook has no parameter that could carry the mode
     // (component_serializer::readJson) and several threads read JSON at once.
     thread_local bool sLiveRead = false;
+    thread_local const core::json::value *sArchiveComponents = nullptr;
 
     /// <summary>
     /// Sets the calling thread's read mode for a scope and puts the earlier one back: the innermost of
@@ -73,14 +74,18 @@ namespace {
     /// </summary>
     struct read_mode_scope {
         bool previous = false;
+        const core::json::value *outer = nullptr;
 
         explicit read_mode_scope(bool live) noexcept :
-            previous(sLiveRead) {
+            previous(sLiveRead),
+            outer(sArchiveComponents) {
             sLiveRead = live;
+            sArchiveComponents = nullptr;
         }
 
         ~read_mode_scope() {
             sLiveRead = previous;
+            sArchiveComponents = outer;
         }
 
         read_mode_scope(const read_mode_scope &) = delete;
@@ -700,6 +705,10 @@ core::result<void> conjure::ecs::write_archive_json(const entity_archive &archiv
     return core::result<void>::success();
 }
 
+core::json::value conjure::ecs::reading_archive_components() noexcept {
+    return sArchiveComponents == nullptr ? core::json::value{} : *sArchiveComponents;
+}
+
 core::result<entity_archive> conjure::ecs::read_archive_json(
   const core::json::value &in,
   const component_registry &registry,
@@ -713,7 +722,6 @@ core::result<entity_archive> conjure::ecs::read_archive_json(
         return core::make_error(ecs_error::SERIALIZATION_FAILED, "archive needs an \"entities\" array");
     }
 
-    const read_mode_scope archiveRead(false);
     entity_archive archive(registry, source);
     const component_info &unresolvedInfo = registry.info(component_id{0});
     usize entityIndex = 0;
@@ -725,6 +733,8 @@ core::result<entity_archive> conjure::ecs::read_archive_json(
             );
         }
         const core::json::value components = entityValue["components"];
+        const read_mode_scope archiveRead(false);
+        sArchiveComponents = &components;
         if (components.is_valid() && !components.is_object()) {
             return core::make_error(
               ecs_error::SERIALIZATION_FAILED,

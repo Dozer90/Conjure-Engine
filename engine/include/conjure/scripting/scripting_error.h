@@ -30,6 +30,7 @@ namespace conjure::scripting {
         BUILD_FAILED,               // dotnet build reported errors
         NOT_INITIALISED,            // the host or runtime is not READY
         NOT_SUPPORTED,              // the entry or feature is not available in this configuration
+        SCRIPT_ALREADY_ATTACHED,    // this exact class already has an entry on the entity
         COUNT
     };
 

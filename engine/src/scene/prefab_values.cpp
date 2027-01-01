@@ -20,6 +20,7 @@
 #include <cstring>
 #include <format>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -117,6 +118,9 @@ namespace {
     }
 
     [[nodiscard]] std::string entry_key(const ecs::keyed_list_hook &hook, value entry) {
+        if (hook.uniqueKey != nullptr) {
+            return std::to_string(hook.uniqueKey(entry));
+        }
         const auto key = entry[hook.keyMember];
         if (key.is_integer() && key.as_i64() >= 0) {
             return std::to_string(key.as_u64());
@@ -132,6 +136,73 @@ namespace {
             }
         }
         return index;
+    }
+
+    // When an instance added a script first, the prefab gaining it later must not produce two scripts or
+    // silently discard either set of fields. Translate its explicit values to the same edits a person types.
+    [[nodiscard]] std::optional<document> inherited_additions(
+      const ecs::keyed_list_hook *hook, value inner, value edit
+    ) {
+        if (hook == nullptr || hook->uniqueKey == nullptr || !inner[hook->listMember].is_array()) {
+            return std::nullopt;
+        }
+        const auto whole = edit["add"][hook->listMember];
+        const auto rows = edit["list"];
+        if (!whole.is_array()) {
+            bool added = false;
+            for (const auto row : rows) {
+                if (row.contains("add")) {
+                    added = true;
+                    break;
+                }
+            }
+            if (!added) {
+                return std::nullopt;
+            }
+        }
+        std::set<u64> inherited = {};
+        for (const auto entry : inner[hook->listMember]) {
+            if (const u64 key = hook->uniqueKey(entry); key != 0) {
+                inherited.insert(key);
+            }
+        }
+        for (const auto row : rows) {
+            if (!row.contains("add") && row["nth"].as_u64() == 0) {
+                inherited.erase(hook->uniqueKey(row));
+            }
+        }
+        auto list = document::array();
+        bool changed = whole.is_array();
+        for (const auto row : whole.is_array() ? whole : rows) {
+            const auto added = whole.is_array() ? row : row["add"];
+            const u64 key = hook->uniqueKey(added);
+            if (inherited.erase(key) == 0) {
+                if (whole.is_array()) {
+                    list.push_back(json::object({{"add", added}}));
+                } else {
+                    list.push_back(row);
+                }
+                continue;
+            }
+            changed = true;
+            auto change = document::object();
+            change.set(hook->keyMember, key);
+            change.set("nth", 0);
+            if (added[hook->fieldsMember].is_object()) {
+                change.set("set", added[hook->fieldsMember]);
+            }
+            if (!hook->enabledMember.empty()) {
+                change.set(hook->enabledMember, added[hook->enabledMember].as_bool(true));
+            }
+            if (!hook->entityFieldsMember.empty() && added.contains(hook->entityFieldsMember)) {
+                change.set(hook->entityFieldsMember, added[hook->entityFieldsMember]);
+            }
+            list.push_back(change);
+        }
+        if (!changed) {
+            return std::nullopt;
+        }
+        return json::object({{"list", list}});
     }
 
     [[nodiscard]] document apply_list(
@@ -211,19 +282,20 @@ core::result<core::json::document> conjure::scene::apply_part(
         if (!switched(name).empty()) {
             continue;
         }
-        if (edit.contains("add")) {
+        const auto *info = component(registry, name);
+        const auto *hook = info == nullptr ? nullptr : info->serializer.keyedList;
+        if (const auto merged = inherited_additions(hook, inner[name], edit)) {
+            result.set(name, apply_list(*hook, name, inner[name], merged->root()["list"], unapplied));
+        } else if (edit.contains("add")) {
             result.set(name, edit["add"]);
         } else if (!inner.contains(name)) {
             missed(unapplied, name);
         } else if (edit.contains("removed")) {
             result.erase(name);
         } else if (edit.contains("set")) {
-            const auto *info = component(registry, name);
             const auto *type = info == nullptr ? nullptr : info->reflection;
             result.set(name, apply_set(inner[name], edit["set"], type, name, unapplied));
         } else {
-            const auto *info = component(registry, name);
-            const auto *hook = info == nullptr ? nullptr : info->serializer.keyedList;
             if (hook != nullptr && edit["list"].is_array()) {
                 result.set(name, apply_list(*hook, name, inner[name], edit["list"], unapplied));
             } else {
@@ -756,7 +828,7 @@ core::result<core::json::document> conjure::scene::diff_part(
     }
     auto changes = document::object();
     for (const auto name : names) {
-        const auto part = values.member(name);
+        auto part = values.member(name);
         const auto owner = switched(name);
         if (!owner.empty()) {
             if (!can_switch(now, owner, registry)) {
@@ -773,6 +845,10 @@ core::result<core::json::document> conjure::scene::diff_part(
         }
         const auto *info = component(registry, name);
         const auto *hook = info == nullptr ? nullptr : info->serializer.keyedList;
+        const auto merged = inherited_additions(hook, part.inner, part.old);
+        if (merged) {
+            part.old = merged->root();
+        }
         const bool keyed = hook != nullptr && part.now[hook->listMember].is_array();
         const bool fits = part.now == part.replay || (keyed && part.replay.is_valid()
           && same_list(*hook, part.now[hook->listMember], part.replay[hook->listMember], references));

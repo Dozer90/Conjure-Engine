@@ -88,8 +88,8 @@ namespace inspector_scripts_test {
         return type;
     }
 
-    [[nodiscard]] scripting::script_class_info mover() {
-        return declare("Game.Mover", {{"Speed", value_kind::INT32, "5"}, {"Turn", value_kind::INT32, "2"}});
+    [[nodiscard]] scripting::script_class_info mover(std::string_view name = "Game.Mover") {
+        return declare(name, {{"Speed", value_kind::INT32, "5"}, {"Turn", value_kind::INT32, "2"}});
     }
 
     [[nodiscard]] scripting::script_class_info door() {
@@ -522,33 +522,33 @@ TEST_SUITE("editor/ui/panels/inspector_scripts") {
         check(R"({"Speed":8})");
     }
 
-    TEST_CASE("inspector_scripts - a second copy one object lacks is hidden and counted while the first is shared") {
+    TEST_CASE("inspector_scripts - a second script one object lacks is hidden and counted while the first is shared") {
         rig view = {};
-        view.load({mover()});
-        const auto a = view.make("A", {{"Game.Mover", R"({"Speed":1})"}, {"Game.Mover", R"({"Speed":2})"}});
+        view.load({mover(), mover("Game.Runner")});
+        const auto a = view.make("A", {{"Game.Mover", R"({"Speed":1})"}, {"Game.Runner", R"({"Speed":2})"}});
         const auto b = view.make("B", {{"Game.Mover", R"({"Speed":3})"}});
         view.select({b, a});
         CHECK(view.titles() == names{"Mover"});
-        CHECK(view.hidden() == names{"Mover (second)"});
+        CHECK(view.hidden() == names{"Runner"});
         view.select({a, b});
         CHECK(view.titles() == names{"Mover"});
         CHECK(view.shows("1 component not on all objects"));
-        CHECK(view.hidden() == names{"Mover (second)"});
+        CHECK(view.hidden() == names{"Runner"});
         view.set("Speed", "8");
         CHECK(view.holds(a, 0, R"({"Speed":8})"));
         CHECK(view.holds(a, 1, R"({"Speed":2})"));
         CHECK(view.holds(b, 0, R"({"Speed":8})"));
     }
 
-    TEST_CASE("inspector_scripts - two copies on every object are two sections, the first with the first") {
+    TEST_CASE("inspector_scripts - two scripts on every object are two sections, the first with the first") {
         rig view = {};
-        view.load({mover(), door()});
+        view.load({mover(), mover("Game.Runner"), door()});
         const auto a = view.make("A", {
-          {"Game.Mover", R"({"Speed":1})"}, {"Game.Door"}, {"Game.Mover", R"({"Speed":2})"},
+          {"Game.Mover", R"({"Speed":1})"}, {"Game.Door"}, {"Game.Runner", R"({"Speed":2})"},
         });
-        const auto b = view.make("B", {{"Game.Mover", R"({"Speed":3})"}, {"Game.Mover", R"({"Speed":4})"}});
+        const auto b = view.make("B", {{"Game.Mover", R"({"Speed":3})"}, {"Game.Runner", R"({"Speed":4})"}});
         view.select({a, b});
-        CHECK(view.titles() == names{"Mover", "Mover"});
+        CHECK(view.titles() == names{"Mover", "Runner"});
         CHECK(view.hidden() == names{"Door"});
         view.set("Speed", "8", 0, 1);
         CHECK(view.holds(a, 0, R"({"Speed":1})"));
@@ -694,13 +694,13 @@ TEST_SUITE("editor/ui/panels/inspector_scripts") {
         }
     }
 
-    TEST_CASE("inspector_scripts - Remove takes the same copy off every object and leaves their other scripts") {
+    TEST_CASE("inspector_scripts - Remove takes the same class off every object and leaves their other scripts") {
         rig view = {};
-        view.load({mover(), lamp()});
+        view.load({mover(), mover("Game.Runner"), lamp()});
         const auto a = view.make("A", {
-          {"Game.Mover", R"({"Speed":1})"}, {"Game.Lamp"}, {"Game.Mover", R"({"Speed":2})"},
+          {"Game.Mover", R"({"Speed":1})"}, {"Game.Lamp"}, {"Game.Runner", R"({"Speed":2})"},
         });
-        const auto b = view.make("B", {{"Game.Mover", R"({"Speed":3})"}, {"Game.Mover", R"({"Speed":4})"}});
+        const auto b = view.make("B", {{"Game.Mover", R"({"Speed":3})"}, {"Game.Runner", R"({"Speed":4})"}});
         view.select({a, b});
         const usize steps = view.steps();
         REQUIRE(view.sections().size() == 2);
@@ -711,7 +711,7 @@ TEST_SUITE("editor/ui/panels/inspector_scripts") {
         CHECK(view.holds(b, 0, R"({"Speed":3})"));
         CHECK(view.steps() == steps + 1);
         view.undo();
-        CHECK(view.classes(a) == names{"Game.Mover", "Game.Lamp", "Game.Mover"});
+        CHECK(view.classes(a) == names{"Game.Mover", "Game.Lamp", "Game.Runner"});
         CHECK(view.holds(a, 2, R"({"Speed":2})"));
         CHECK(view.holds(b, 1, R"({"Speed":4})"));
     }
@@ -1043,14 +1043,14 @@ TEST_SUITE("editor/ui/panels/inspector_scripts") {
         CHECK(view.holds(b, 0, "{}"));
     }
 
-    TEST_CASE("inspector_scripts - unfinished Speed never moves to a twin on the other object") {
+    TEST_CASE("inspector_scripts - unfinished Speed never moves to a neighbour on the other object") {
         rig view = {};
-        view.load({mover()});
+        view.load({mover(), mover("Game.Runner")});
         const auto [a, b] = view.create_pair({
-          {"Game.Mover", R"({"Speed":1})"}, {"Game.Mover", R"({"Speed":9})"},
+          {"Game.Mover", R"({"Speed":1})"}, {"Game.Runner", R"({"Speed":9})"},
         });
         view.play({a, b});
-        REQUIRE(view.titles() == names{"Mover", "Mover"});
+        REQUIRE(view.titles() == names{"Mover", "Runner"});
         editor_ui_test::activate_text_field(view.number("Speed").id);
         view.refresh();
         kit_test::type_text("17");
@@ -1069,21 +1069,21 @@ TEST_SUITE("editor/ui/panels/inspector_scripts") {
         (void) view.editor.ok("play.stop");
     }
 
-    TEST_CASE("inspector_scripts - unfinished Speed stays off the other twin at every comparison phase") {
+    TEST_CASE("inspector_scripts - unfinished Speed stays off the other script at every comparison phase") {
         constexpr auto PERIOD = static_cast<u32>(inspector_panel::OVERRIDE_RECOUNT_FRAMES);
         const auto check = [](u32 phase, bool spare) {
             CAPTURE(phase);
             CAPTURE(spare);
             rig view = {};
-            view.load({mover()});
+            view.load({mover(), mover("Game.Runner"), mover("Game.Spare")});
             const auto [a, b] = view.create_pair({
-              {"Game.Mover", R"({"Speed":1})"}, {"Game.Mover", R"({"Speed":9})"},
+              {"Game.Mover", R"({"Speed":1})"}, {"Game.Runner", R"({"Speed":9})"},
             });
             if (spare) {
-                view.attach(a, {"Game.Mover", R"({"Speed":13})"});
+                view.attach(a, {"Game.Spare", R"({"Speed":13})"});
             }
             view.play({a, b});
-            REQUIRE(view.titles() == names{"Mover", "Mover"});
+            REQUIRE(view.titles() == names{"Mover", "Runner"});
             view.editor.pump(phase);
             const auto speed = view.number("Speed").id;
             editor_ui_test::activate_text_field(speed);
@@ -1106,8 +1106,7 @@ TEST_SUITE("editor/ui/panels/inspector_scripts") {
         for (u32 phase = 0; phase < PERIOD; ++phase) {
             check(phase, false);
         }
-        // With another twin only on A, both common rows remain. Losing a common row cannot
-        // incidentally retire the text on the frame when the replacement is first compared.
+        // Keep a spare editable Speed on A when the first script goes away.
         check(PERIOD - 1, true);
     }
 

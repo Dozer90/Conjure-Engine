@@ -362,6 +362,10 @@ the requested ids is `INVALID_ARGUMENT` (`NOT_SUPPORTED` through the table).
   `begin_query_scope` reuses that state.
 - `mQueryScopes` and `mFreeQueryScopes` are reserved once in the constructor (`QUERY_SCOPE_RESERVE` = 4, the
   nesting depth scripts realistically reach); `erase` never releases capacity.
+- An object has one entry per exact script class hash. Missing, disabled and queued entries count.
+  Checking the set precedes checking capacity. A duplicate gives ScriptAdd status -18. If only the
+  prefab archive reveals the collision at flush, its entry wins and one error names the dropped script.
+  Older files keep the first entry with one warning for each repeated class per object.
 - A first `add_script` on a live entity while the world is locked (`AddScript` inside a scope, code sweep F069)
   makes the script set at once and records `script_component{set}` in `deferred_commands()` with the typed
   `add`, so the flush moves the handle into the column without the component's copy op (which would clone the

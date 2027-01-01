@@ -329,7 +329,7 @@ TEST_SUITE("scripting/script_activity_managed") {
         dotnet_fixture fixture = {};
         const ecs::entity entity = fixture.create_entity();
         const script_entry_id probe = fixture.add_script(entity, "Conjure.TestScripts.ReloadProbe");
-        const script_entry_id neighbour = fixture.add_script(entity, "Conjure.TestScripts.ReloadProbe");
+        const script_entry_id neighbour = fixture.add_script(entity, "Conjure.TestScripts.ReloadNeighbour");
         fixture.run_frame();
         // OnStart sets a private field to 99, which OnUpdate shows; a new instance would start at 42 again.
         REQUIRE(fixture.field_i64(probe, "SecretView") == 99);

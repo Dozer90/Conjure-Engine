@@ -38,6 +38,8 @@ std::string_view conjure::scripting::scripting_error_name(scripting_error code) 
             return "NOT_INITIALISED";
         case scripting_error::NOT_SUPPORTED:
             return "NOT_SUPPORTED";
+        case scripting_error::SCRIPT_ALREADY_ATTACHED:
+            return "SCRIPT_ALREADY_ATTACHED";
         case scripting_error::COUNT:
             break;
     }

@@ -15,6 +15,7 @@
 #include "conjure/ecs/chunk_view.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/query.h"
+#include "conjure/ecs/serialization.h"
 
 #include <algorithm>
 #include <array>
@@ -993,6 +994,22 @@ script_entry_id script_runtime::add_script(
     return add_entry(entity, make_entry(script_name_hash(className), className, fields, entityFields));
 }
 
+bool script_runtime::has_script(ecs::entity entity, u64 classHash) const noexcept {
+    if (mWorld == nullptr) {
+        return false;
+    }
+    u32 handle = INVALID_SET_HANDLE;
+    if (const auto reserved = mDeferredReserved.find(entity); reserved != mDeferredReserved.end()) {
+        handle = reserved->second.scriptSet;
+    } else if (const auto waiting = mPendingLockedSets.find(entity); waiting != mPendingLockedSets.end()) {
+        handle = waiting->second;
+    } else if (const auto *component = std::as_const(*mWorld).get<script_component>(entity)) {
+        handle = component->setHandle;
+    }
+    const script_set *set = mStore.find(handle);
+    return set != nullptr && script_set::contains_class(set->entries, classHash);
+}
+
 script_entry_id script_runtime::add_entry(ecs::entity entity, script_entry entryValue) {
     if (mWorld == nullptr) {
         return {};
@@ -1004,7 +1021,8 @@ script_entry_id script_runtime::add_entry(ecs::entity entity, script_entry entry
     if (!mWorld->is_alive(entity)) {
         return {};
     }
-    script_component *component = mWorld->get<script_component>(entity);
+    const bool waitingForFlush = mWorld->is_locked() && mPendingLockedSets.contains(entity);
+    script_component *component = waitingForFlush ? nullptr : mWorld->get<script_component>(entity);
     if (component == nullptr) {
         if (mWorld->is_locked()) {
             // A first script needs the script_component, a structural change the iteration lock (a managed
@@ -1038,8 +1056,11 @@ script_entry_id script_runtime::add_entry(ecs::entity entity, script_entry entry
     }
 
     const script_entry_id id = mStore.add_entry(component->setHandle, std::move(entryValue));
+    if (!id.is_valid()) {
+        return {};
+    }
     ++mAssetRevision;
-    if (id.is_valid() && mMode == script_mode::PLAY) {
+    if (mMode == script_mode::PLAY) {
         queue_create(id);
     }
     return id;
@@ -1670,6 +1691,19 @@ void script_runtime::record_locked_add(ecs::entity entity, ecs::component_id id,
     if (mWorld->registry().info(id).is_switchable() && !mWorld->has_raw(entity, id)) {
         mLockedAdds[entity].set(id);
     }
+}
+
+bool script_runtime::record_locked_script_remove(ecs::entity entity) {
+    const auto waiting = mPendingLockedSets.find(entity);
+    const bool held = waiting != mPendingLockedSets.end() ? waiting->second != INVALID_SET_HANDLE :
+        mWorld->has_raw(entity, mScriptComponentId);
+    if (!held) {
+        return false;
+    }
+    // The command buffer owns any earlier add's payload until the flush.
+    deferred_commands().remove_raw(entity, mScriptComponentId);
+    mPendingLockedSets.insert_or_assign(entity, INVALID_SET_HANDLE);
+    return true;
 }
 
 bool script_runtime::set_component_enabled(ecs::entity entity, ecs::component_id id, bool enabled) {
@@ -2692,8 +2726,20 @@ void script_runtime::settle_deferred_reservations() {
         if (component != nullptr && stagedSet != nullptr && mStore.contains(component->setHandle)) {
             core::small_vector<script_entry, 2> entries = std::move(stagedSet->entries);
             for (script_entry &entryValue : entries) {
+                const auto *existing = mStore.find(component->setHandle);
+                if (script_set::contains_class(existing->entries, entryValue.classHash)) {
+                    const auto *type = mClasses.find(entryValue.classHash);
+                    const auto name = entity_name(entity);
+                    const auto script = type != nullptr ? type->fullName : entryValue.className;
+                    CONJURE_LOG_ERROR(
+                      LOG_SCRIPTING,
+                      "'{}' already has the script '{}'. The staged script was dropped.",
+                      name.empty() ? std::format("{}", entity) : std::string(name),
+                      script.empty() ? std::format("{:#018x}", entryValue.classHash) : script
+                    );
+                    continue;
+                }
                 const script_entry_id id = mStore.add_entry(component->setHandle, std::move(entryValue));
-                ++mAssetRevision;
                 if (!id.is_valid()) {
                     CONJURE_LOG_WARN(
                       LOG_SCRIPTING,
@@ -2703,6 +2749,7 @@ void script_runtime::settle_deferred_reservations() {
                     );
                     continue;
                 }
+                ++mAssetRevision;
                 if (mMode == script_mode::PLAY) {
                     queue_create(id);
                 }
@@ -2927,18 +2974,35 @@ namespace {
         }
 
         const core::json::value scripts = in["scripts"];
+        std::array<u64, MAX_SCRIPTS_PER_ENTITY> warned = {};
+        usize warningCount = 0;
         for (const core::json::value item : scripts) {
             if (!item.is_object()) {
                 return core::error(core::error_code::INVALID_ARGUMENT, "every script entry must be an object");
             }
             const std::string_view className = item["class"].as_string();
             const u64 nameHash = className.empty() ? 0 : script_name_hash(className);
-            const u64 classHash = item["hash"].is_number() ? item["hash"].as_u64() : nameHash;
+            const u64 classHash = stored_script_hash(item);
             if (classHash == 0) {
                 return core::error(
                   core::error_code::INVALID_ARGUMENT,
                   "a script entry needs a \"class\" or a \"hash\""
                 );
+            }
+            if (script_set::contains_class(parsed, classHash)) {
+                if (std::ranges::find(warned, classHash) == warned.end()) {
+                    warned[warningCount++] = classHash;
+                    const auto owner = ecs::reading_archive_components()["conjure.scene.name"]["value"].as_string();
+                    const auto &first = *std::ranges::find(parsed, classHash, &script_entry::classHash);
+                    const auto name = nameHash == classHash ? className : std::string_view(first.className);
+                    CONJURE_LOG_WARN(
+                      LOG_SCRIPTING,
+                      "'{}' has the script '{}' more than once. Only the first copy was loaded.",
+                      owner.empty() ? "<unnamed>" : owner,
+                      name.empty() ? std::format("{:#018x}", classHash) : std::string(name)
+                    );
+                }
+                continue;
             }
             if (parsed.size() >= MAX_SCRIPTS_PER_ENTITY) {
                 CONJURE_LOG_WARN(

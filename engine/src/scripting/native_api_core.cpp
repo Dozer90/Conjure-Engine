@@ -248,6 +248,9 @@ namespace {
         if (!runtime->world()->is_alive(target) && !runtime->is_deferred_reserved(target)) {
             return status_of(scripting_error::INSTANCE_NOT_FOUND);
         }
+        if (runtime->has_script(target, classHash)) {
+            return status_of(scripting_error::SCRIPT_ALREADY_ATTACHED);
+        }
         return status_of(scripting_error::NOT_SUPPORTED);
     }
 
@@ -595,6 +598,9 @@ namespace {
         const ecs::entity target = ecs::entity::from_u64(entity);
         if (runtime->is_deferred_reserved(target)) {
             return runtime->record_reserved_remove(target, id) ? 1 : 0;
+        }
+        if (world.is_locked() && id == runtime->script_component_id()) {
+            return runtime->record_locked_script_remove(target) ? 1 : 0;
         }
         if (!world.has_raw(target, id)) {
             return 0;

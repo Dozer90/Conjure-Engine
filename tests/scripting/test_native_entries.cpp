@@ -55,7 +55,10 @@ namespace {
 
     struct entries_fixture : scripting_fixture {
         entries_fixture() {
-            load_fake_classes({make_class(PLAYER, {script_callback::UPDATE})});
+            load_fake_classes({
+              make_class(PLAYER, {script_callback::UPDATE}),
+              make_class("Game.Friend", {script_callback::UPDATE}),
+            });
             runtime.set_mode(script_mode::PLAY);
         }
 
@@ -149,12 +152,60 @@ TEST_SUITE("scripting/native_entries") {
         CHECK(api.entity_find_by_name(name.data(), static_cast<int32_t>(name.size())) == 0);
     }
 
+    TEST_CASE("native entries - script_add refuses an existing class before and after creation") {
+        entries_fixture fixture = {};
+        const auto &api = fixture.api();
+        const auto owner = fixture.create_entity();
+        const u64 raw = owner.to_u64();
+        REQUIRE(api.script_add(raw, hash_of(PLAYER)) == 0);
+        const u64 revision = fixture.runtime.asset_revision();
+        const auto duplicate = status_of(scripting_error::SCRIPT_ALREADY_ATTACHED);
+        CHECK(duplicate == -18);
+        CHECK(api.script_add(raw, hash_of(PLAYER)) == duplicate);
+        CHECK(fixture.runtime.asset_revision() == revision);
+        fixture.runtime.flush_pending();
+        CONJURE_REQUIRE_OK(fixture.runtime.set_entry_enabled(owner, 0, false));
+        CHECK(api.script_add(raw, hash_of(PLAYER)) == duplicate);
+        CHECK(fixture.runtime.scripts_of(owner).size() == 1);
+        CHECK(fixture.runtime.stats().liveInstances == 1);
+    }
+
+    TEST_CASE("native entries - script_add follows removals in query order on held and reserved entities") {
+        entries_fixture fixture = {};
+        const auto &api = fixture.api();
+        const auto owner = fixture.create_entity();
+        u64 raw = owner.to_u64();
+        SUBCASE("the first add waits on the lock") {}
+        SUBCASE("the object has a live script") {
+            REQUIRE(api.script_add(raw, hash_of(PLAYER)) == 0);
+            fixture.runtime.flush_pending();
+        }
+        SUBCASE("the query reserves a new object") {
+            raw = 0;
+        }
+        run_in_scope(fixture, [&]() {
+            if (raw == 0) {
+                raw = api.entity_create("Staged", 6);
+            }
+            if (!fixture.runtime.has_script(ecs::entity::from_u64(raw), hash_of(PLAYER))) {
+                CHECK(api.script_add(raw, hash_of(PLAYER)) == 0);
+            }
+            const auto duplicate = status_of(scripting_error::SCRIPT_ALREADY_ATTACHED);
+            CHECK(api.script_add(raw, hash_of(PLAYER)) == duplicate);
+            CHECK(api.component_remove(raw, fixture.runtime.script_component_id().value) == 1);
+            CHECK(api.script_add(raw, hash_of(PLAYER)) == 0);
+            CHECK(api.script_add(raw, hash_of(PLAYER)) == duplicate);
+        });
+        CHECK(fixture.runtime.scripts_of(ecs::entity::from_u64(raw)).size() == 1);
+        CHECK(fixture.runtime.stats().liveInstances == 1);
+    }
+
     TEST_CASE("native entries - script_add queues a script and script_get_slots lists the live ones") {
         entries_fixture fixture = {};
         const conjure_native_api &api = fixture.api();
         const ecs::entity entity = fixture.create_entity();
         CHECK(api.script_add(entity.to_u64(), hash_of(PLAYER)) == 0);   // the entry index
-        CHECK(api.script_add(entity.to_u64(), hash_of(PLAYER)) == 1);
+        CHECK(api.script_add(entity.to_u64(), hash_of("Game.Friend")) == 1);
         CHECK(api.script_add(999, hash_of(PLAYER)) == status_of(scripting_error::INSTANCE_NOT_FOUND));
         std::array<int32_t, 8> slots = {};
         CHECK(api.script_get_slots(entity.to_u64(), slots.data(), 8) == 0);     // nothing live before the flush
@@ -173,7 +224,7 @@ TEST_SUITE("scripting/native_entries") {
         const conjure_native_api &api = fixture.api();
         const ecs::entity entity = fixture.create_entity();
         REQUIRE(api.script_add(entity.to_u64(), hash_of(PLAYER)) == 0);
-        REQUIRE(api.script_add(entity.to_u64(), hash_of(PLAYER)) == 1);
+        REQUIRE(api.script_add(entity.to_u64(), hash_of("Game.Friend")) == 1);
         fixture.runtime.flush_pending();
 
         // Every managed GetScript<T>() lands here: the set is read in place.
@@ -515,7 +566,7 @@ TEST_SUITE("scripting/native_entries") {
             run_in_scope(fixture, [&]() {
                 reserved = api.entity_create(nullptr, 0);
                 CHECK(api.script_add(reserved, hash_of(PLAYER)) == 0);
-                CHECK(api.script_add(reserved, hash_of(PLAYER)) == 1);
+                CHECK(api.script_add(reserved, hash_of("Game.Friend")) == 1);
                 CHECK(api.script_get_slots(reserved, slots.data(), 8) == 0);
                 CHECK(api.component_add(reserved, positionType, &first) == 1);
             });
@@ -551,7 +602,7 @@ TEST_SUITE("scripting/native_entries") {
                 reserved = api.entity_create(nullptr, 0);
                 for (u32 index = 0; index < MAX_SCRIPTS_PER_ENTITY; ++index) {
                     CAPTURE(index);
-                    CHECK(api.script_add(reserved, hash_of(PLAYER)) == static_cast<int32_t>(index));
+                    CHECK(api.script_add(reserved, index + 1) == static_cast<int32_t>(index));
                 }
                 CHECK(api.script_add(reserved, hash_of(PLAYER)) == status_of(scripting_error::NOT_SUPPORTED));
                 CHECK(api.script_add(live.to_u64(), hash_of(PLAYER)) == 0);   // deferred to the scope's end (F069)
@@ -576,7 +627,7 @@ TEST_SUITE("scripting/native_entries") {
         const auto &api = fixture.api();
         const auto entity = fixture.create_entity();
         REQUIRE(api.script_add(entity.to_u64(), hash_of(PLAYER)) == 0);
-        REQUIRE(api.script_add(entity.to_u64(), hash_of(PLAYER)) == 1);
+        REQUIRE(api.script_add(entity.to_u64(), hash_of("Game.Friend")) == 1);
         fixture.runtime.flush_pending();
         std::array<i32, 2> slots = {};
         REQUIRE(api.script_get_slots(entity.to_u64(), slots.data(), 2) == 2);

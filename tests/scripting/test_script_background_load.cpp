@@ -50,6 +50,7 @@ using namespace scripting_test;
 
 namespace {
 
+    constexpr std::string_view SECOND_CLASS = "Game.Companion";
     constexpr std::string_view LOADED_CLASS = "Game.Loaded";
     constexpr u32 PREFAB_ENTITIES = 48;         // scripted entities of the prefab
     constexpr u32 LOAD_JOBS = 6;                // loads that run at once, on LOAD_WORKERS threads
@@ -76,7 +77,7 @@ namespace {
             } else {
                 text += std::format(
                   "{{\"class\":\"{}\",\"fields\":{{\"hp\":{}}}}}",
-                  LOADED_CLASS,
+                  SECOND_CLASS,
                   static_cast<i64>(index) + SECOND_SCRIPT_HP
                 );
             }
@@ -186,9 +187,12 @@ TEST_SUITE("scripting/script_background_load") {
         log_capture logs = {};
         scripting_fixture fixture = {};
         fixture.null_host().set_recording(false);
-        fixture.load_fake_classes({make_class(LOADED_CLASS, {script_callback::UPDATE}, {
-          make_field("hp", script_field_kind::INT32, "1"),
-        })});
+        const auto callbacks = {script_callback::UPDATE};
+        const auto hp = make_field("hp", script_field_kind::INT32, "1");
+        fixture.load_fake_classes({
+          make_class(LOADED_CLASS, callbacks, {hp}),
+          make_class(SECOND_CLASS, callbacks, {hp}),
+        });
         fixture.runtime.set_mode(script_mode::PLAY);
 
         const std::string goodText = background_prefab_text(false);
@@ -272,7 +276,7 @@ TEST_SUITE("scripting/script_background_load") {
             const script_entry *first = fixture.runtime.entry(scripts[0]);
             const script_entry *second = fixture.runtime.entry(scripts[1]);
             const bool right = first != nullptr && second != nullptr && first->is_live() && second->is_live()
-              && first->classHash == hash_of(LOADED_CLASS) && second->classHash == hash_of(LOADED_CLASS)
+              && first->classHash == hash_of(LOADED_CLASS) && second->classHash == hash_of(SECOND_CLASS)
               && first->fields.root()["hp"].as_i64(-1) == static_cast<i64>(index)
               && second->fields.root()["hp"].as_i64(-1) == static_cast<i64>(index) + SECOND_SCRIPT_HP;
             wrongScripts += right ? 0u : 1u;
@@ -303,9 +307,12 @@ TEST_SUITE("scripting/script_background_load") {
     TEST_CASE("regression - #362 a prefab load leaves activity callbacks on the main thread [parallel]") {
         scripting_fixture fixture = {};
         use_test_activity_tags(fixture.registry, fixture.runtime);
-        fixture.load_fake_classes({make_class(LOADED_CLASS, {script_callback::ENABLE, script_callback::DISABLE}, {
-          make_field("hp", script_field_kind::INT32, "1"),
-        })});
+        const auto callbacks = {script_callback::ENABLE, script_callback::DISABLE};
+        const auto hp = make_field("hp", script_field_kind::INT32, "1");
+        fixture.load_fake_classes({
+          make_class(LOADED_CLASS, callbacks, {hp}),
+          make_class(SECOND_CLASS, callbacks, {hp}),
+        });
         fixture.runtime.set_mode(script_mode::PLAY);
         const ecs::entity entity = fixture.create_entity();
         const script_entry_id script = fixture.runtime.add_script(entity, hash_of(LOADED_CLASS), {});
@@ -496,7 +503,10 @@ TEST_SUITE("scripting/script_background_load") {
     TEST_CASE("regression - #362 a main-thread wait can parse a prefab without dispatching activity [parallel]") {
         scripting_fixture fixture = {};
         use_test_activity_tags(fixture.registry, fixture.runtime);
-        fixture.load_fake_classes({make_class(LOADED_CLASS, {script_callback::DISABLE})});
+        fixture.load_fake_classes({
+          make_class(LOADED_CLASS, {script_callback::DISABLE}),
+          make_class(SECOND_CLASS, {script_callback::DISABLE}),
+        });
         fixture.runtime.set_mode(script_mode::PLAY);
         const ecs::entity entity = fixture.create_entity();
         const auto script = fixture.runtime.add_script(entity, hash_of(LOADED_CLASS), {});

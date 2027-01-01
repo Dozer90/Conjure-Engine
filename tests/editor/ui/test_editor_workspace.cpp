@@ -13340,7 +13340,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
         (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
         // Every script slot of the entity taken: script.attach refuses one more.
         for (u32 slot = 0; slot < scripting::MAX_SCRIPTS_PER_ENTITY; ++slot) {
-            (void) editor.ok("script.attach", core::json::object({{"entity", target}, {"className", "Game.Other"}}));
+            (void) editor.ok("script.attach", core::json::object({
+              {"entity", target}, {"className", std::format("Game.Other{}", slot)},
+            }));
         }
         select_only(editor, target);
         editor_workspace workspace = {};

@@ -293,7 +293,7 @@ namespace conjure::scripting {
             core::flat_map<query_cache_key, ecs::query> mQueryCache = {};      // includes the switch filter
             // Ids reserved in mDeferredCommands, kept until the flush; clear() keeps the table's capacity.
             core::flat_hash_map<ecs::entity, deferred_reservation> mDeferredReserved = {};
-            // add_script's locked first scripts: entity -> its waiting set, until the flush (code sweep F069).
+            // Locked script edits: the waiting set, or INVALID_SET_HANDLE after a removal, until flush (F069).
             core::flat_hash_map<ecs::entity, u32> mPendingLockedSets = {};
             // Live entities gaining switchable components in this scope. Reads still see the world until flush.
             core::flat_hash_map<ecs::entity, ecs::component_mask> mLockedAdds = {};
@@ -612,7 +612,7 @@ namespace conjure::scripting {
             /// <summary>
             /// Adds a script_component when missing, appends an entry with the given JSON fields (an object;
             /// invalid = defaults) and, in PLAY mode, queues its creation for the next flush. An invalid id
-            /// when the entity is dead, the world detached or the entity already carries
+            /// when the entity is dead, the world detached or the entity already carries this class or
             /// MAX_SCRIPTS_PER_ENTITY scripts. A first script on a live entity while the world is locked is
             /// deferred: the set is made now and the script_component is recorded in deferred_commands(), so the
             /// flush adds it and queues the creation; the returned id stays valid (code sweep F069).
@@ -623,9 +623,9 @@ namespace conjure::scripting {
             /// the component). The returned id names the entry in that set; when the entity already holds a
             /// script_component at the flush (a deferred instantiation root whose archive carries scripts), the
             /// staged entries are appended to its set instead and the id goes stale; entries that would take that
-            /// set past MAX_SCRIPTS_PER_ENTITY are dropped at the flush with a WARN. On a reserved id the result
-            /// is invalid only when the staged set already holds MAX_SCRIPTS_PER_ENTITY scripts or the registry
-            /// has no script_component type. 'entityFields' names the top-level fields that hold entity references
+            /// set past MAX_SCRIPTS_PER_ENTITY are dropped at the flush with a WARN. A class already on the root
+            /// wins over the staged script, with an ERROR. Known duplicates fail immediately, even in a query.
+            /// 'entityFields' names the top-level fields that hold entity references
             /// (script_entry::entityFields; stored sorted, without repeats and without empty names), so the entry's
             /// references survive save and load while the class's metadata is not loaded.
             /// </summary>
@@ -646,6 +646,12 @@ namespace conjure::scripting {
               const core::json::value &fields,
               std::span<const std::string> entityFields = {}
             );
+
+            /// <summary>
+            /// True if adding this exact class would duplicate a known script, including deferred requests.
+            /// A reserved prefab's own scripts become known at flush.
+            /// </summary>
+            [[nodiscard]] bool has_script(ecs::entity entity, u64 classHash) const noexcept;
 
             /// <summary>
             /// Destroys the entry's instance now (OnDisable when it is active, then OnDestroy, entity alive) and
@@ -932,6 +938,11 @@ namespace conjure::scripting {
             /// Records an add on a live entity in a locked world. A switch in this scope can target that addition.
             /// </summary>
             void record_locked_add(ecs::entity entity, ecs::component_id id, std::span<const std::byte> payload);
+
+            /// <summary>
+            /// Remove the script component during a query. A following add starts a new set.
+            /// </summary>
+            [[nodiscard]] bool record_locked_script_remove(ecs::entity entity);
 
             /// <summary>
             /// Sets a held component's own switch, recording the change during a query. False for a dead entity,

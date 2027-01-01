@@ -114,9 +114,9 @@ namespace {
     /// <summary>
     /// Game.Follower: Target is an entity, Others a list of entities.
     /// </summary>
-    [[nodiscard]] scripting::script_class_info follower_class() {
+    [[nodiscard]] scripting::script_class_info follower_class(std::string_view name = "Game.Follower") {
         scripting::script_class_info type = {};
-        type.fullName = "Game.Follower";
+        type.fullName = name;
         type.hash = scripting::script_name_hash(type.fullName);
         scripting::script_field_info target = {};
         target.name = "Target";
@@ -2069,7 +2069,7 @@ TEST_SUITE("editor/commands_script") {
             }));
         }
         (void) editor.ok("entity.set_enabled", core::json::object({{"entity", objects.back()}, {"enabled", false}}));
-        for (const std::string_view name : {"Game.Swinger", "Game.Swing"}) {
+        for (const std::string_view name : {"Game.Other", "Game.Idle"}) {
             (void) editor.ok("script.attach", core::json::object({{"entity", objects.front()}, {"className", name}}));
         }
         const auto before = editor_test::capture_snapshot(editor);
@@ -2078,7 +2078,7 @@ TEST_SUITE("editor/commands_script") {
           "script.relink",
           core::json::object({{"from", "Game.Swing"}, {"to", "Game.Swinger"}})
         );
-        CHECK(answer.root()["changed"].as_u64() == 5);
+        CHECK(answer.root()["changed"].as_u64() == 4);
         CHECK(answer.root()["entities"].as_u64() == 4);
         CHECK(answer.root()["message"].as_string() == "Game.Swing is now Game.Swinger on 4 objects.");
         CHECK(editor.context().undo().size() == steps + 1);
@@ -2089,9 +2089,12 @@ TEST_SUITE("editor/commands_script") {
             }));
             const core::json::value scripts = value.root()["value"]["scripts"];
             REQUIRE(scripts.size() == (index == 0 ? 3U : 1U));
+            const std::string_view expected[] = {"Game.Swinger", "Game.Other", "Game.Idle"};
+            usize slot = 0;
             for (const core::json::value entry : scripts) {
-                CHECK(entry["class"].as_string() == "Game.Swinger");
-                CHECK(entry["hash"].as_u64() == scripting::script_name_hash("Game.Swinger"));
+                CHECK(entry["class"].as_string() == expected[slot]);
+                CHECK(entry["hash"].as_u64() == scripting::script_name_hash(expected[slot]));
+                ++slot;
             }
             CHECK(scripts[0]["fields"]["Angle"].as_u64() == 11 + index);
             CHECK(scripts[0]["fields"]["Target"].as_u64() == target);
@@ -2127,6 +2130,56 @@ TEST_SUITE("editor/commands_script") {
         CHECK(editor.fail("script.relink", core::json::object({{"from", "Game.Swing"}, {"to", "Game.New"}})) ==
           protocol_error_code::WRONG_PLAY_STATE);
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("prefab.apply - a local script becomes overrides when the prefab gains its class") {
+        editor_test::headless_editor editor = {};
+        const auto source = editor.create_entity("Cart");
+        usize slot = 0;
+        SUBCASE("the copy added the whole script component") {}
+        SUBCASE("the copy added one class beside another") {
+            (void) editor.ok("script.attach", core::json::object({{"entity", source}, {"className", "Game.Horn"}}));
+            slot = 1;
+        }
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", source}, {"path", "cart"}}));
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", made.root()["uuid"]}}));
+        const std::string copy(placed.root()["guids"][0].as_string());
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", copy}, {"className", "Game.Motor"}, {"fields", core::json::object({{"Speed", 7}, {"Peer", 0}})},
+          {"entityRefs", core::json::array({core::json::object({{"pointer", "/Peer"}, {"guid", source}})})},
+        }));
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", copy}, {"type", "script"}, {"script", slot}, {"enabled", false},
+        }));
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", source}, {"className", "Game.Motor"},
+          {"fields", core::json::object({{"Speed", 3}, {"Range", 8}})},
+        }));
+        const auto check = [&](bool inherited) {
+            const auto got = editor.ok("component.get", core::json::object({{"entity", copy}, {"path", "script"}}));
+            const auto scripts = got.root()["value"]["scripts"];
+            REQUIRE(scripts.size() == slot + 1);
+            const auto motor = scripts[slot];
+            CHECK(motor["class"].as_string() == "Game.Motor");
+            CHECK_FALSE(motor["enabled"].as_bool(true));
+            CHECK(motor["fields"]["Speed"].as_i64() == 7);
+            const auto peer = editor.scene().find_guid(core::uuid::parse(source).value());
+            CHECK(motor["fields"]["Peer"].as_u64() == peer.to_u64());
+            CHECK(motor["entityFields"][0].as_string() == "Peer");
+            CHECK(motor["fields"]["Range"].as_i64(-1) == (inherited ? 8 : -1));
+        };
+        check(false);
+        const usize steps = editor.context().undo().size();
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", source}}));
+        CHECK(editor.context().undo().size() == steps + 1);
+        check(true);
+        (void) editor.ok("history.undo");
+        check(false);
+        (void) editor.ok("history.redo");
+        check(true);
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
+        check(true);
     }
 
     TEST_CASE("script.relink - a prefab instance changes only in this scene") {
@@ -3760,7 +3813,7 @@ TEST_SUITE("editor/commands_script") {
         const u64 old = entity_of(target).to_u64();
         const auto fields = core::json::object({{"Target", old}});
         REQUIRE(runtime.add_script(entity_of(holder), "Game.First", fields.root()).is_valid());
-        REQUIRE(runtime.add_script(entity_of(holder), "Game.Follower", fields.root()).is_valid());
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.Companion", fields.root()).is_valid());
         REQUIRE(runtime.add_script(entity_of(holder), "Game.Follower", fields.root()).is_valid());
         (void) editor.ok("scene.save");
         (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
@@ -3780,12 +3833,14 @@ TEST_SUITE("editor/commands_script") {
         CONJURE_REQUIRE_OK(runtime.deserialize_entity_scripts(entity_of(holder), changed.root()));
         auto &host = static_cast<scripting::null_script_host &>(runtime.host());
         host.add_fake_class(follower_class());
+        host.add_fake_class(follower_class("Game.Companion"));
         CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
         const auto after = runtime.serialize_entity_scripts(entity_of(holder));
         CONJURE_REQUIRE_OK(after);
         usize followers = 0;
         for (const auto entry : after->root()["scripts"]) {
-            const bool known = entry["class"].as_string() == "Game.Follower";
+            const auto name = entry["class"].as_string();
+            const bool known = name == "Game.Follower" || name == "Game.Companion";
             followers += known ? 1 : 0;
             CAPTURE(entry["class"].as_string());
             REQUIRE(entry["fields"]["Target"].is_integer());
@@ -3810,7 +3865,7 @@ TEST_SUITE("editor/commands_script") {
         REQUIRE(runtime.add_script(entity_of(holder), "Game.Old", fields.root()).is_valid());
         // Locate can give this entry the class of a neighbour that also has a pending check.
         const auto neighbour = core::json::object({{"Target", entity_of(holder).to_u64()}});
-        REQUIRE(runtime.add_script(entity_of(holder), "Game.Follower", neighbour.root()).is_valid());
+        REQUIRE(runtime.add_script(entity_of(holder), "Game.Companion", neighbour.root()).is_valid());
         (void) editor.ok("scene.save");
         (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
         const u64 edited = entity_of(target).to_u64();
@@ -3826,6 +3881,7 @@ TEST_SUITE("editor/commands_script") {
         };
         auto &host = static_cast<scripting::null_script_host &>(runtime.host());
         host.add_fake_class(follower_class());
+        host.add_fake_class(follower_class("Game.Companion"));
         SUBCASE("Locate finds the new class already loaded") {
             CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
             locate();

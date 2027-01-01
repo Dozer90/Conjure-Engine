@@ -165,6 +165,12 @@ namespace conjure::ecs {
     );
 
     /// <summary>
+    /// The source components of the entity being read on this thread, for diagnostics in a custom reader.
+    /// Invalid outside an archive read. Borrowed for the duration of the hook only.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::json::value reading_archive_components() noexcept;
+
+    /// <summary>
     /// Reads one component instance through the type's serializer. SERIALIZATION_FAILED with the
     /// failing field path when the JSON does not match the type.
     /// </summary>

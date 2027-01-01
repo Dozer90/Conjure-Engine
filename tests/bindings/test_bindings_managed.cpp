@@ -2965,6 +2965,17 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(mirror.find("query closes") != std::string::npos);
     }
 
+    TEST_CASE("Entity - AddScript rejects only the exact class and explains how to change it [dotnet]") {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        managed_fixture fixture = {};
+        const auto probe = fixture.attach(fixture.create("probe"), "Conjure.TestScripts.DuplicateScriptProbe");
+        CHECK(fixture.field_string(probe, "Message") ==
+              "'Cart' already has the script 'Conjure.TestScripts.BindingIdleScript'. "
+              "Use GetScript<Conjure.TestScripts.BindingIdleScript>() to change it.");
+        CHECK(fixture.field_string(probe, "Derived") == "none");
+        CHECK(fixture.field_string(probe, "Queued") == "InvalidOperationException");
+    }
+
     TEST_CASE(
       "regression - sweep-2026-11-12 F631: Entity component and script calls report failure by exception [dotnet]" *
       doctest::timeout(120)

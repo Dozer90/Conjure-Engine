@@ -1602,11 +1602,15 @@ TEST_SUITE("editor/persist_list") {
 
     TEST_CASE("persist_list - a replacement Mover cannot pin its speed onto the original") {
         editor_test::headless_editor editor = {};
-        register_script_class(editor, "Game.Mover", "speed", scripting::script_field_kind::INT32);
+        register_script_classes(editor, {
+          script_class("Game.Mover", {{"speed", scripting::script_field_kind::INT32}}),
+          script_class("Game.Runner", {{"speed", scripting::script_field_kind::INT32}}),
+        });
         const auto guid = editor.create_entity("Drone");
         for (const int speed : {1, 9}) {
             (void) editor.ok("script.attach", args({
-              {"entity", guid}, {"className", "Game.Mover"}, {"fields", args({{"speed", speed}})},
+              {"entity", guid}, {"className", speed == 1 ? "Game.Runner" : "Game.Mover"},
+              {"fields", args({{"speed", speed}})},
             }));
         }
         const auto original = value_of(editor, guid, "script");
@@ -1645,11 +1649,15 @@ TEST_SUITE("editor/persist_list") {
 
     TEST_CASE("persist_list - a Mover keeps its own change attribution when a neighbour disappears") {
         editor_test::headless_editor editor = {};
-        register_script_class(editor, "Game.Mover", "speed", scripting::script_field_kind::INT32);
+        register_script_classes(editor, {
+          script_class("Game.Mover", {{"speed", scripting::script_field_kind::INT32}}),
+          script_class("Game.Runner", {{"speed", scripting::script_field_kind::INT32}}),
+        });
         const auto guid = editor.create_entity("Drone");
         for (const int speed : {1, 9}) {
             (void) editor.ok("script.attach", args({
-              {"entity", guid}, {"className", "Game.Mover"}, {"fields", args({{"speed", speed}})},
+              {"entity", guid}, {"className", speed == 1 ? "Game.Runner" : "Game.Mover"},
+              {"fields", args({{"speed", speed}})},
             }));
         }
         (void) editor.ok("play.start");
@@ -1668,7 +1676,7 @@ TEST_SUITE("editor/persist_list") {
             (void) editor.ok("component.set", args({{"entity", guid}, {"path", path}, {"value", current}}));
             origin = "client";
         }
-        SUBCASE("only the removed Mover was edited") {
+        SUBCASE("only the removed Runner was edited") {
             (void) editor.ok("component.set", args({
               {"entity", guid}, {"path", "script.scripts[0].fields.speed"}, {"value", 9},
             }));
@@ -1694,12 +1702,14 @@ TEST_SUITE("editor/persist_list") {
         auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
         REQUIRE(runtime.backend() == scripting::script_backend::NULL_HOST);
         auto &host = static_cast<scripting::null_script_host &>(runtime.host());
+        host.add_fake_class(script_class("Game.Runner", {{"speed", scripting::script_field_kind::INT32}}));
         host.add_fake_class(script_class("Game.Mover", {{"speed", scripting::script_field_kind::INT32}}));
         CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
         const auto guid = editor.create_entity("Drone");
         for (const int speed : {1, 9}) {
             (void) editor.ok("script.attach", args({
-              {"entity", guid}, {"className", "Game.Mover"}, {"fields", args({{"speed", speed}})},
+              {"entity", guid}, {"className", speed == 1 ? "Game.Runner" : "Game.Mover"},
+              {"fields", args({{"speed", speed}})},
             }));
             if (speed == 1) {
                 (void) editor.ok("component.set_enabled", args({
@@ -1780,14 +1790,18 @@ TEST_SUITE("editor/persist_list") {
 
     TEST_CASE("persist_list - a moved script keeps the pinned entity reference through Stop and Redo") {
         editor_test::headless_editor editor = {};
-        register_script_class(editor, "Game.Follower", "target", scripting::script_field_kind::ENTITY);
+        register_script_classes(editor, {
+          script_class("Game.Leader", {{"target", scripting::script_field_kind::ENTITY}}),
+          script_class("Game.Follower", {{"target", scripting::script_field_kind::ENTITY}}),
+        });
         const auto guid = editor.create_entity("Follower");
         const auto anchor = editor.create_entity("Anchor");
         const auto original = editor.create_entity("Original");
         const auto oldId = entity_of(editor, original).to_u64();
         for (int i = 0; i < 2; ++i) {
             (void) editor.ok("script.attach", args({
-              {"entity", guid}, {"className", "Game.Follower"}, {"fields", args({{"target", oldId}})},
+              {"entity", guid}, {"className", i == 0 ? "Game.Leader" : "Game.Follower"},
+              {"fields", args({{"target", oldId}})},
             }));
         }
         const std::string first = "script.scripts[0].fields.target";
@@ -1813,14 +1827,18 @@ TEST_SUITE("editor/persist_list") {
         check(anchor);
     }
 
-    TEST_CASE("persist_list - removing a pinned instance skips its fields once by name without pinning its twin") {
+    TEST_CASE("persist_list - removing a pinned instance skips its fields once by name without pinning its neighbour") {
         editor_test::headless_editor editor = {};
         using kind = scripting::script_field_kind;
-        register_script_class(editor, "Game.Mover", {{"speed", kind::INT32}, {"turn", kind::INT32}});
+        register_script_classes(editor, {
+          script_class("Game.Mover", {{"speed", kind::INT32}, {"turn", kind::INT32}}),
+          script_class("Game.Runner", {{"speed", kind::INT32}, {"turn", kind::INT32}}),
+        });
         const auto guid = editor.create_entity("Crawler");
         for (const int speed : {3, 7}) {
             (void) editor.ok("script.attach", args({
-              {"entity", guid}, {"className", "Game.Mover"}, {"fields", args({{"speed", speed}, {"turn", speed}})},
+              {"entity", guid}, {"className", speed == 3 ? "Game.Mover" : "Game.Runner"},
+              {"fields", args({{"speed", speed}, {"turn", speed}})},
             }));
         }
         const auto depth = editor.context().undo().cursor();
@@ -1833,7 +1851,7 @@ TEST_SUITE("editor/persist_list") {
         const auto entity = entity_of(editor, guid);
         std::string_view reason = "PATH_NOT_FOUND";
         bool destroyed = false;
-        SUBCASE("the first script goes away and its twin moves up") {
+        SUBCASE("the first script goes away and its neighbour moves up") {
             runtime.remove_script(entity, runtime.scripts_of(entity).front());
         }
         SUBCASE("the entire component goes away") {
@@ -1872,11 +1890,16 @@ TEST_SUITE("editor/persist_list") {
 
     TEST_CASE("persist_list - a neighbour removed in OnDestroy shifts the dying script but keeps the last pin") {
         editor_test::headless_editor editor = {};
-        register_script_class(editor, "Game.Mover", "speed", scripting::script_field_kind::INT32);
+        register_script_classes(editor, {
+          script_class("Game.Mover", {{"speed", scripting::script_field_kind::INT32}}),
+          script_class("Game.Runner", {{"speed", scripting::script_field_kind::INT32}}),
+          script_class("Game.Walker", {{"speed", scripting::script_field_kind::INT32}}),
+        });
         const auto guid = editor.create_entity("Three");
         for (const int speed : {2, 4, 6}) {
             (void) editor.ok("script.attach", args({
-              {"entity", guid}, {"className", "Game.Mover"}, {"fields", args({{"speed", speed}})},
+              {"entity", guid}, {"className", speed == 2 ? "Game.Mover" : speed == 4 ? "Game.Runner" : "Game.Walker"},
+              {"fields", args({{"speed", speed}})},
             }));
         }
         (void) editor.ok("play.start");
@@ -3372,13 +3395,16 @@ TEST_SUITE("editor/persist_list") {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - a field pin inside a script added during play is skipped with PATH_NOT_FOUND") {
         editor_test::headless_editor editor = {};
-        register_script_class(editor, "Game.Mover", "speed", scripting::script_field_kind::INT32);
+        register_script_classes(editor, {
+          script_class("Game.Mover", {{"speed", scripting::script_field_kind::INT32}}),
+          script_class("Game.Runner", {{"speed", scripting::script_field_kind::INT32}}),
+        });
         const std::string guid = editor.create_entity("Scripted");
         (void) editor.ok("script.attach", args({{"entity", guid}, {"className", "Game.Mover"}}));
         const usize entries = editor.context().undo().entries().size();
         (void) editor.ok("play.start");
         // A second script on the same component: the snapshot's component has no second entry for the field.
-        (void) editor.ok("script.attach", args({{"entity", guid}, {"className", "Game.Mover"}}));
+        (void) editor.ok("script.attach", args({{"entity", guid}, {"className", "Game.Runner"}}));
         editor.pump(2);
         REQUIRE(value_of(editor, guid, "script").root()["scripts"].size() == 2);
         const std::string speed = "script.scripts[1].fields.speed";

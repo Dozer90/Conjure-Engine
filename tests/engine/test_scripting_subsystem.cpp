@@ -310,8 +310,12 @@ namespace {
         return writer.finish();
     }
 
-    [[nodiscard]] scripting::script_class_info script_asset_class(const core::uuid &id) {
+    [[nodiscard]] scripting::script_class_info script_asset_class(
+      const core::uuid &id, std::string_view name = SLEEPER
+    ) {
         auto info = sleeper_class();
+        info.fullName = name;
+        info.hash = scripting::script_name_hash(name);
         using kind = scripting::script_field_kind;
         const auto defaults = core::json::object({{"Link", id.to_string()}, {"Label", ""}});
         info.fields.push_back({
@@ -539,10 +543,13 @@ TEST_SUITE("engine/scripting_subsystem") {
         auto &active = app.context().scenes->active();
         const auto root = active.create_entity(core::string_id("holder"));
         CONJURE_REQUIRE_OK(root);
-        const auto first = add_fake_script(scripts, root.value(), SLEEPER);
+        const auto first = add_fake_script(scripts, root.value(), "Game.Ally");
         const auto second = add_fake_script(scripts, root.value(), SLEEPER);
         auto initial = script_asset_class(start);
         initial.fields.erase(initial.fields.begin() + 1);
+        host.add_fake_class(initial);
+        initial.fullName = "Game.Ally";
+        initial.hash = scripting::script_name_hash(initial.fullName);
         host.add_fake_class(initial);
         CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
         CONJURE_REQUIRE_OK(app.step_frame());
@@ -619,6 +626,8 @@ TEST_SUITE("engine/scripting_subsystem") {
         CONJURE_REQUIRE_OK(owner);
         auto &host = null_host_of(scripts);
         host.add_fake_class(script_asset_class(id));
+        host.add_fake_class(script_asset_class(id, "Game.Nested"));
+        host.add_fake_class(script_asset_class(id, "Game.Later"));
         CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
         {
             // Zero budget leaves even completed CPU work awaiting publication until the manager drains it.
@@ -645,12 +654,12 @@ TEST_SUITE("engine/scripting_subsystem") {
             host.set_create_hook([&](const auto &, i32) {
                 if (!added) {
                     added = true;
-                    (void) add_fake_script(scripts, owner.value(), SLEEPER);
+                    (void) add_fake_script(scripts, owner.value(), "Game.Nested");
                 }
             });
             (void) add_fake_script(scripts, owner.value(), SLEEPER);
             scripts.flush_pending();
-            (void) add_fake_script(scripts, owner.value(), SLEEPER);
+        (void) add_fake_script(scripts, owner.value(), "Game.Later");
             scripts.flush_pending();
             REQUIRE(firstBatch.size() == 3);
             CHECK(firstBatch[0]);
@@ -872,6 +881,7 @@ TEST_SUITE("engine/scripting_subsystem") {
         add_script_blob(*source, id);
         manager.add_source(std::move(source));
         null_host_of(scripts).add_fake_class(script_asset_class(id));
+        null_host_of(scripts).add_fake_class(script_asset_class(id, "Game.Later"));
         CONJURE_REQUIRE_OK(scripts.load_game_assembly({}));
         auto &active = app.context().scenes->active();
         const auto owner = active.create_entity(core::string_id("Holder"));
@@ -892,7 +902,7 @@ TEST_SUITE("engine/scripting_subsystem") {
         REQUIRE(taken.size() == 1);
         CHECK(taken.front() == id);
         manager.collect();
-        (void) add_fake_script(scripts, owner.value(), SLEEPER);
+        (void) add_fake_script(scripts, owner.value(), "Game.Later");
         scripts.flush_pending();
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(manager.state_of(id) == assets::asset_state::UNLOADED);
