@@ -7,12 +7,15 @@
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/input.h"
+#include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/widget.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/undo_stack.h"
 
+#include "conjure/core/hash.h"
 #include "conjure/core/log.h"
+#include "conjure/platform/key.h"
 #include "conjure/scene/hierarchy.h"
 
 #include <algorithm>
@@ -245,7 +248,55 @@ namespace conjure::editor::ui {
             return true;
         }
 
-        bool paste(editor_context &context, objects::placement where, bool keepDepth) {
+        u64 menu_clipboard(editor_context &context) {
+            if (!available(context)) {
+                return 0;
+            }
+            const auto text = kit::clipboard_text();
+            auto &held = context.object_transfer();
+            if (held && !held->text.empty() && held->text != text) {
+                held.reset();
+            }
+            // A damaged or newer object document still gets its explanation when the person chooses Paste.
+            const auto start = text.find_first_not_of(" \t\r\n");
+            if (start == std::string::npos || text[start] != '{' || text.find("\"format\"") == std::string::npos ||
+              text.find(objects::MARKER) == std::string::npos) {
+                return 0;
+            }
+            return core::hash::fnv1a64(text);
+        }
+
+        bool draw_menu(editor_context &context, u64 clipboard, uuid target) {
+            const bool edit = available(context);
+            if (!target.is_null()) {
+                if (kit::menu_item("copy", {.label = "Copy", .shortcut = "Ctrl+C", .enabled = edit})) {
+                    (void) copy(context, target, false);
+                }
+                if (kit::menu_item("cut", {.label = "Cut", .shortcut = "Ctrl+X", .enabled = edit})) {
+                    (void) copy(context, target, true);
+                }
+            }
+            return kit::menu_item("paste", {.label = "Paste", .shortcut = "Ctrl+V", .enabled = edit && clipboard != 0});
+        }
+
+        bool shortcuts(editor_context &context, bool focused) {
+            if (!focused || !available(context) || kit::any_popup_open() || kit::text_input_active() ||
+              kit::application_focus_lost() || kit::mouse_down(kit::mouse_button::LEFT) ||
+              kit::mouse_down(kit::mouse_button::RIGHT) || kit::mouse_down(kit::mouse_button::MIDDLE)) {
+                return false;
+            }
+            constexpr auto CONTROL = platform::key_modifier_flags::CONTROL;
+            const bool copying = kit::shortcut(platform::key::C, CONTROL);
+            const bool cutting = kit::shortcut(platform::key::X, CONTROL);
+            const bool pasting = kit::shortcut(platform::key::V, CONTROL);
+            if ((copying || cutting) && !context.selection().empty()) {
+                (void) copy(context, {}, cutting);
+                return false;
+            }
+            return pasting;
+        }
+
+        bool paste(editor_context &context, objects::placement where, bool keepDepth, u64 expected) {
             if (!available(context)) {
                 return false;
             }
@@ -253,6 +304,9 @@ namespace conjure::editor::ui {
             auto &held = context.object_transfer();
             if (held && (held->text != text || !current(context, *held))) {
                 held.reset();
+            }
+            if (expected != 0 && core::hash::fnv1a64(text) != expected) {
+                return refused(context, "The clipboard changed. Paste again.");
             }
             const auto packet = objects::parse(text, context.components());
             if (!packet.has_value()) {

@@ -4154,6 +4154,9 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(recorded("delete").text == kit::colours_of(kit::tone::ERR).text);
         CHECK_FALSE(has_recorded("enabled"));
         REQUIRE(has_recorded("duplicate"));
+        CHECK(has_recorded("copy"));
+        CHECK(has_recorded("cut"));
+        CHECK(has_recorded("paste"));
         CHECK(panel.pick_count() == 2);
         if (multiple) {
             REQUIRE(selection.size() == 2);
@@ -4594,6 +4597,103 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - Scene pastes a pivot on the original surface without a lift") {
+        editor_test::headless_editor editor = {};
+        const auto sprite = add_centred_sprite(editor);
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", sprite}, {"position", core::json::array({0, 0, 2})},
+        }));
+        editor.pump(2);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        editor_ui_test::use_panel_clipboard("");
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        editor_ui_test::right_click_row(centre, draw);
+        REQUIRE(has_recorded("copy"));
+        click(editor, panel, scope, "copy");
+        const auto before = editor.context().undo().size();
+        editor_ui_test::right_click_row(centre, draw);
+        REQUIRE(has_recorded("paste"));
+        click(editor, panel, scope, "paste");
+        REQUIRE(editor.scene().roots().size() == 2);
+        const auto added = editor.scene().roots().back().entity;
+        CHECK(editor.context().selection().contains(added));
+        const auto pose = editor.scene().local_transform_of(added);
+        REQUIRE(pose.has_value());
+        CHECK(glm::length(pose->position - math::vec3(0.0f, 0.0f, 2.0f)) < 0.02f);
+        CHECK(editor.context().undo().size() == before + 1);
+    }
+
+    TEST_CASE("viewport_panel - Scene keyboard paste snaps the first pivot and keeps each depth in 2D") {
+        editor_test::headless_editor editor = {};
+        const auto first = editor.create_entity("House");
+        const auto second = editor.create_entity("Tree");
+        const auto position = [&](const std::string &guid, i32 x, i32 z) {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid}, {"position", core::json::array({x, 0, z})},
+            }));
+        };
+        position(first, 4, 3);
+        position(second, 7, 6);
+        (void) editor.ok("view.set_mode", core::json::object({{"mode", "2d"}}));
+        (void) editor.ok("selection.set", core::json::object({
+          {"entities", core::json::array({second, first})}
+        }));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        editor_ui_test::use_panel_clipboard("keep");
+        const auto draw = [&] { draw_pinned(editor, panel, scope); };
+        draw();
+        const auto centre = picture_of(panel).centre();
+        auto &io = ImGui::GetIO();
+        const auto chord = [&](ImGuiKey key) {
+            const auto control = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+            io.AddKeyEvent(control, true);
+            draw();
+            io.AddKeyEvent(key, true);
+            draw();
+            io.AddKeyEvent(key, false);
+            io.AddKeyEvent(control, false);
+            draw();
+        };
+        scope.set_mouse(centre, false);
+        ImGui::SetWindowFocus(nullptr);
+        draw();
+        chord(ImGuiKey_C);
+        CHECK(kit::clipboard_text() == "keep");
+        ImGui::SetWindowFocus(std::string(panel.window_name()).c_str());
+        draw();
+        chord(ImGuiKey_C);
+        REQUIRE(kit::clipboard_text().find("conjure.objects") != std::string::npos);
+        auto target = editor.context().camera().target();
+        SUBCASE("pointer inside the view") {
+            const auto step = editor.context().camera().world_units_per_pixel(panel.rect_size().y);
+            scope.set_mouse(glm::round(centre + math::vec2(1.2f, -1.6f) / step), false);
+            target.x = 2.0f;
+            target.y = 2.0f;
+        }
+        SUBCASE("pointer outside the view uses its centre") {
+            scope.set_mouse(math::vec2(-10.0f), false);
+            target.x = std::round(target.x / 2.0f) * 2.0f;
+            target.y = std::round(target.y / 2.0f) * 2.0f;
+        }
+        panel.gizmo().set_snap(true, 2.0f, 15.0f, 0.1f);
+        chord(ImGuiKey_V);
+        const auto roots = editor.scene().roots();
+        REQUIRE(roots.size() == 4);
+        const auto a = editor.scene().local_transform_of(roots[2].entity);
+        const auto b = editor.scene().local_transform_of(roots[3].entity);
+        REQUIRE(a.has_value());
+        REQUIRE(b.has_value());
+        CHECK(a->position == math::vec3(target.x, target.y, 3.0f));
+        CHECK(b->position == math::vec3(target.x + 3.0f, target.y, 6.0f));
+        CHECK(editor.context().selection().primary().to_string() != first);
+    }
+
     TEST_CASE("viewport_panel - Create keeps the snapped point in 2D and above the horizon") {
         editor_test::headless_editor editor = {};
         auto &camera = editor.context().camera();

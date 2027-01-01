@@ -113,6 +113,7 @@ namespace conjure::editor::ui {
             core::uuid mLastPrimary = {};               // the primary selection the last update saw
             core::uuid mScrollTarget = {};              // scroll this entity's row into view: asked each draw until
                                                         // the tree has drawn the row in REVEAL_FRAMES frames
+            u64 mMenuClipboard = 0;
             core::uuid mMenuGuid = {};                  // the entity the context menu acts on
             ecs::entity mMenuCamera = {};
             scene_moment mMenuMoment = {};

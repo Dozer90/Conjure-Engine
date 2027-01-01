@@ -4,6 +4,7 @@
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/component_access.h"
 #include "editor/core/view_placement.h"
+#include "editor/ui/object_clipboard.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/command_dispatcher.h"
@@ -542,6 +543,7 @@ namespace conjure::editor::ui::entity_menu {
       editor_context &context,
       core::uuid target,
       ecs::entity camera,
+      u64 clipboard,
       std::optional<math::vec3> position,
       bool lift
     ) {
@@ -566,6 +568,9 @@ namespace conjure::editor::ui::entity_menu {
                     result.created = true;
                 }
             }
+        }
+        if (entity == camera) {
+            result.paste = object_clipboard::draw_menu(context, clipboard, target);
         }
         if (kit::menu_item("duplicate", {.label = "Duplicate", .shortcut = "Ctrl+D"})) {
             result.created = duplicate(context);

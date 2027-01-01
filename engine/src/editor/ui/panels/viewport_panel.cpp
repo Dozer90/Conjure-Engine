@@ -13,6 +13,7 @@
 #include "editor/kit/widget_look.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/light_handles.h"
+#include "editor/ui/object_clipboard.h"
 #include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/prefab_screen.h"
@@ -107,6 +108,8 @@ namespace conjure::editor::ui {
         ecs::entity optionsCamera = {};
         play_placement::target optionsStart = {};
         ecs::entity menuCamera = {};
+        u64 menuClipboard = 0;
+        math::vec2 menuUv = math::vec2(0.0f);
         math::vec3 pivot = math::vec3(0.0f);
         math::vec2 press = math::vec2(0.0f);
         math::vec2 lockPosition = math::vec2(0.0f);
@@ -1366,6 +1369,13 @@ namespace conjure::editor::ui {
         // The workspace checks dialogs after every panel has drawn. A drag owns its release frame too.
         mSceneKeys = kit::window_focused() && !mNavigationKeys && !dragging && !mGizmo.is_dragging() &&
           !lightUsed && mBox == nullptr && !menuWasOpen && !kit::any_popup_open();
+
+        if (object_clipboard::shortcuts(context, mSceneKeys && !mGameKeys && !lightDrag && !cameraDragging)) {
+            const auto uv = mouse && picture.contains(*mouse) ? (*mouse - picture.min) / mRectSize : math::vec2(0.5f);
+            const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+            const auto location = placement_position(context, uv, twoD, mGizmo);
+            mRequestReveal = object_clipboard::paste(context, {.position = location.point}, twoD);
+        }
 
         if (const auto asset = dragged_asset(); !lightDrag && !lightUsed && !mNavigationKeys && asset &&
           mouse && picture.contains(*mouse)) {
@@ -2714,6 +2724,8 @@ namespace conjure::editor::ui {
             const auto hit = pick_target(context, uv);
             if (hit.has_value()) {
                 mMenuTarget = *hit;
+                mNavigation->menuUv = uv;
+                mNavigation->menuClipboard = object_clipboard::menu_clipboard(context);
                 const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
                 const auto location = placement_position(context, uv, twoD, mGizmo);
                 mMenuPosition = location.point;
@@ -2735,6 +2747,8 @@ namespace conjure::editor::ui {
         if (!mMenuOpen) {
             return;
         }
+        bool paste = false;
+        const auto clipboard = mNavigation->menuClipboard;
         if (!context.has_scene() || context.moment() != mMenuMoment || kit::application_focus_lost()) {
             kit::close_current_popup();
         } else if (mMenuTarget.is_null()) {
@@ -2744,11 +2758,20 @@ namespace conjure::editor::ui {
             if (entity_menu::draw_kinds(context, {}, mMenuPosition, mMenuSupported)) {
                 mRequestReveal = true;
             }
+            paste = object_clipboard::draw_menu(context, clipboard);
         } else {
-            const auto result =
-              entity_menu::draw(context, mMenuTarget, mNavigation->menuCamera, mMenuPosition, mMenuSupported);
+            const auto result = entity_menu::draw(
+              context, mMenuTarget, mNavigation->menuCamera, clipboard, mMenuPosition, mMenuSupported
+            );
             mRequestRename = result.rename;
             mRequestReveal = result.created;
+            paste = result.paste;
+        }
+        if (paste) {
+            // Recheck the surface under the original click. Unlike Create, Paste places the pivot on the hit.
+            const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+            const auto location = placement_position(context, mNavigation->menuUv, twoD, mGizmo);
+            mRequestReveal = object_clipboard::paste(context, {.position = location.point}, twoD, clipboard);
         }
     }
 

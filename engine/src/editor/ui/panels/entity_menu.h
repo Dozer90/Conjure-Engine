@@ -37,6 +37,7 @@ namespace conjure::editor::ui::entity_menu {
     struct menu_result {
         bool rename = false;
         bool created = false;
+        bool paste = false;
     };
 
     // Scene positions make roots. Lift only on a 3D surface or ground. Without a position,
@@ -51,6 +52,7 @@ namespace conjure::editor::ui::entity_menu {
       editor_context &context,
       core::uuid target,
       ecs::entity camera,
+      u64 clipboard,
       std::optional<math::vec3> position = std::nullopt,
       bool lift = true
     );

@@ -3,6 +3,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/kit/edit_session.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/object_clipboard.h"
 #include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/prefab_screen.h"
@@ -424,6 +425,13 @@ namespace conjure::editor::ui {
         // on while the tree has the keyboard: never while a rename's field takes them.
         const bool renamePressed = kit::shortcut(platform::key::F2);
         const bool deletePressed = kit::shortcut(platform::key::DEL);
+        const bool canUseKeys = keys && mRenaming.is_null() && mDragTree == 0 && !events.drop;
+        if (object_clipboard::shortcuts(context, canUseKeys)) {
+            if (object_clipboard::paste(context)) {
+                reveal_created(context);
+            }
+            return;
+        }
 
         // What the tree asked for, applied once its window has closed: the context menu opens where draw_menu draws
         // it, in the panel's window and id scope.
@@ -661,10 +669,16 @@ namespace conjure::editor::ui {
             if (entity_menu::draw_kinds(context)) {
                 reveal_created(context);
             }
+            if (object_clipboard::draw_menu(context, mMenuClipboard) &&
+              object_clipboard::paste(context, {.parent = core::uuid{}}, false, mMenuClipboard)) {
+                reveal_created(context);
+            }
             return;
         }
-        const auto result = entity_menu::draw(context, mMenuGuid, mMenuCamera);
-        if (result.created) {
+        const auto result = entity_menu::draw(context, mMenuGuid, mMenuCamera, mMenuClipboard);
+        if (result.created || (result.paste && object_clipboard::paste(
+          context, {.parent = mMenuGuid}, false, mMenuClipboard
+        ))) {
             reveal_created(context);
         } else if (result.rename) {
             begin_rename(context, context.scene().find_guid(mMenuGuid));
@@ -794,11 +808,12 @@ namespace conjure::editor::ui {
 
     void hierarchy_panel::open_menu(editor_context &context, usize row, const math::vec2 &at) {
         const std::span<const hierarchy_row> rows = mCache.rows();
-        if (row == kit::NO_VIEW_ROW || (row > 0 && row - 1 >= rows.size())) {
+        if (row != kit::NO_VIEW_ROW && row > 0 && row - 1 >= rows.size()) {
             return;
         }
         mMenuMoment = context.moment();
-        mMenuOnScene = row == 0;
+        mMenuClipboard = object_clipboard::menu_clipboard(context);
+        mMenuOnScene = row == 0 || row == kit::NO_VIEW_ROW;
         mMenuAnchor = kit::rect{at, at};
         if (!mMenuOnScene) {
             const ecs::entity entity = rows[row - 1].entity;

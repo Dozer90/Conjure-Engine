@@ -2621,8 +2621,8 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         const auto &remove = CONJURE_REQUIRE_NOT_NULL(record().find("delete"));
         CHECK(remove.text == kit::colours_of(kit::tone::ERR).text);
         CHECK(record().find("enabled") == nullptr);
-        const std::array<std::string_view, 5> labels = {
-            "Duplicate", "Rename", "Focus", "Move to root", "Delete",
+        const std::array<std::string_view, 8> labels = {
+            "Copy", "Cut", "Paste", "Duplicate", "Rename", "Focus", "Move to root", "Delete",
         };
         for (const std::string_view label : labels) {
             CAPTURE(label);
@@ -2670,7 +2670,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(entity_of(editor, other).is_null());
         CHECK(editor.log().count(core::log_level::WARN) == warnings);
 
-        // On the scene's row the menu offers Create empty alone, which makes a root.
+        // Create empty on the scene's row makes a root.
         const std::string sceneName("test");
         const usize rootsBefore = editor.scene().roots().size();
         right_click(editor, panel, scope, row_point(sceneName));
@@ -2678,6 +2678,132 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         choose(editor, panel, scope, "create_empty");
         CHECK(editor.scene().roots().size() == rootsBefore + 1);
         CHECK(editor.context().selection().contains(editor.scene().roots().back().entity));
+    }
+
+    TEST_CASE("hierarchy_panel - object Copy and Cut paste as children or at the scene root") {
+        editor_test::headless_editor editor = {};
+        const auto box = editor.create_entity("Box");
+        const auto book = editor.create_entity("Book");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor_ui_test::use_panel_clipboard("notes about the \"format\" of conjure.objects");
+        frames(editor, panel, scope, 2);
+        click(editor, panel, scope, row_point("Box"));
+        right_click(editor, panel, scope, row_point("Book"));
+        const auto &paste = CONJURE_REQUIRE_NOT_NULL(record().find("paste"));
+        CHECK(paste.has(kit::item_state_flags::DISABLED));
+        const auto before = editor.context().undo().size();
+        bool cut = false;
+        bool root = false;
+        bool blank = false;
+        SUBCASE("copy under an explicit parent") {}
+        SUBCASE("cut under an explicit parent") {
+            cut = true;
+        }
+        SUBCASE("paste at the scene row") {
+            root = true;
+        }
+        SUBCASE("paste below all the rows") {
+            root = true;
+            blank = true;
+        }
+        choose(editor, panel, scope, cut ? "cut" : "copy");
+        REQUIRE(editor.context().undo().size() == before);
+        REQUIRE(editor.scene().roots().size() == 2);
+        REQUIRE(kit::clipboard_text().find("conjure.objects") != std::string::npos);
+        auto target = row_point("Box");
+        if (root) {
+            target = blank ? row_point("Book") + math::vec2(0.0f, 100.0f) : row_point("test");
+        }
+        right_click(editor, panel, scope, target);
+        choose(editor, panel, scope, "paste");
+        const auto placed = editor.scene().find_guid(editor.context().selection().primary());
+        REQUIRE_FALSE(placed.is_null());
+        CHECK(editor.scene().name_of(placed).view() == "Book");
+        CHECK((placed == entity_of(editor, book)) == cut);
+        const auto parent = root ? ecs::NULL_ENTITY : entity_of(editor, box);
+        CHECK(editor.scene().tree().parent_of(placed) == parent);
+        CHECK(editor.context().undo().size() == before + 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().roots().size() == 2);
+        CHECK(editor.scene().tree().parent_of(entity_of(editor, book)).is_null());
+    }
+
+    TEST_CASE("hierarchy_panel - the tree owns object shortcuts and a rename keeps text shortcuts") {
+        editor_test::headless_editor editor = {};
+        const auto parent = editor.create_entity("Shelf");
+        const auto first = editor.create_entity("Book", parent);
+        select(editor, first);
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor_ui_test::use_panel_clipboard("");
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        frames(editor, panel, scope, 3);
+        click(editor, panel, scope, row_point("Book"));
+        const auto chord = [&](ImGuiKey key) {
+            ImGui::GetIO().AddKeyEvent(ctrl_modifier(), true);
+            draw(editor, panel, scope);
+            press(editor, panel, scope, key);
+            ImGui::GetIO().AddKeyEvent(ctrl_modifier(), false);
+            draw(editor, panel, scope);
+        };
+        SUBCASE("paste a sibling even with a different primary") {
+            chord(ImGuiKey_C);
+            REQUIRE(kit::clipboard_text().find("conjure.objects") != std::string::npos);
+            click(editor, panel, scope, row_point("Shelf"));
+            chord(ImGuiKey_V);
+            const auto siblings = editor.scene().tree().children_of(entity_of(editor, parent));
+            REQUIRE(siblings.size() == 2);
+            CHECK(siblings[0] == entity_of(editor, first));
+            CHECK(siblings[1] == editor.scene().find_guid(editor.context().selection().primary()));
+        }
+        SUBCASE("Cut then paste by menu") {
+            chord(ImGuiKey_X);
+            REQUIRE_FALSE(entity_of(editor, first).is_null());
+            right_click(editor, panel, scope, row_point("test"));
+            choose(editor, panel, scope, "paste");
+            CHECK(editor.scene().tree().parent_of(entity_of(editor, first)).is_null());
+            CHECK(editor.scene().roots().size() == 2);
+        }
+        SUBCASE("rename") {
+            panel.begin_rename(editor.context(), entity_of(editor, first));
+            frames(editor, panel, scope, 3);
+            chord(ImGuiKey_C);
+            CHECK(kit::clipboard_text().find("conjure.objects") == std::string::npos);
+            chord(ImGuiKey_X);
+            CHECK(kit::clipboard_text().find("conjure.objects") == std::string::npos);
+        }
+    }
+
+    TEST_CASE("hierarchy_panel - a menu paste checks its clipboard and its original target again") {
+        editor_test::headless_editor editor = {};
+        const auto tree = editor.create_entity("Tree");
+        const auto pot = editor.create_entity("Pot");
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        editor_ui_test::use_panel_clipboard("");
+        frames(editor, panel, scope, 2);
+        right_click(editor, panel, scope, row_point("Tree"));
+        choose(editor, panel, scope, "copy");
+        right_click(editor, panel, scope, row_point("Pot"));
+        REQUIRE(record().find("paste") != nullptr);
+        SUBCASE("changed clipboard") {
+            const auto copy = editor.ok("entity.copy", core::json::object({{"entities", core::json::array({pot})}}));
+            kit::set_clipboard_text(copy.to_string());
+            choose(editor, panel, scope, "paste");
+        }
+        SUBCASE("same guid on a replacement object") {
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", pot}}));
+            (void) editor.ok("entity.create", core::json::object({{"guid", pot}, {"name", "New"}}));
+            draw(editor, panel, scope);
+            CHECK(record().find("paste") == nullptr);
+        }
+        CHECK(editor.scene().tree().children_of(entity_of(editor, pot)).empty());
+        CHECK(editor.scene().tree().parent_of(entity_of(editor, tree)).is_null());
+        CHECK(editor.scene().roots().size() == 2);
     }
 
     TEST_CASE("hierarchy_panel - the keyboard moves the selection, Shift extends it, Delete destroys it") {
