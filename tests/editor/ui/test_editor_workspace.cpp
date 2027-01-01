@@ -1440,10 +1440,15 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const auto made = editor.ok("prefab.create", core::json::object({{"entity", wheel}, {"path", "Wheel"}}));
         scene::prefab_file car = {};
         car.name = "Car";
+        scene::file_entity root = {};
+        root.guid = core::uuid(1, 22);
+        root.components = core::json::object({{"conjure.scene.name", core::json::object({{"value", car.name}})}});
+        car.entities.push_back(root);
         scene::file_instance instance = {};
         instance.guid = core::uuid(1, 23);
         instance.prefab = core::uuid::parse(made.root()["uuid"].as_string()).value();
         instance.name = "Front wheel";
+        instance.place.parent.ids.push_back(root.guid);
         instance.place.order = scene::ORDER_STEP;
         car.instances.push_back(instance);
         const auto written = scene::write_prefab_file(car);
@@ -1494,16 +1499,20 @@ TEST_SUITE("editor/ui/editor_workspace") {
         click(viewport_panel::ORTHOGRAPHIC_KEY);
         CHECK(parent.flags.grid != grid);
         CHECK(parent.camera.is_orthographic() != orthographic);
+        kit::tree_row copy = {};
+        copy.depth = 1;
+        copy.hasChildren = true;
+        copy.openHint = "Open Prefab";
+        const auto wheelParts = [&] {
+            return kit::arrange_tree_row(copy, rowOf("Front wheel"), uiKit.kit().metrics(), uiKit.kit().tokens());
+        };
+        clickAt(wheelParts().chevron.centre());
+        frame();
         clickAt(rowOf("Hub").centre());
         frame();
         CHECK(parent.scene.name_of(parent.selected).view() == "Hub");
         CHECK(record.text_of(CONJURE_REQUIRE_NOT_NULL(record.find("##name"))) == "Hub");
-        kit::tree_row copy = {};
-        copy.openHint = "Open Prefab";
-        const auto parts = kit::arrange_tree_row(
-            copy, rowOf("Front wheel"), uiKit.kit().metrics(), uiKit.kit().tokens()
-        );
-        clickAt(parts.open.centre());
+        clickAt(wheelParts().open.centre());
         REQUIRE(context.prefab_depth() == 2);
         frame();
         frame();

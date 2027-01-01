@@ -76,6 +76,19 @@ namespace prefab_rows {
         return row;
     }
 
+    [[nodiscard]] scene::prefab_file containing_copy(std::string_view name, const core::uuid &asset) {
+        scene::prefab_file file = {};
+        file.name = name;
+        scene::file_entity root = {};
+        root.guid = id(4);
+        root.components = core::json::object({{"conjure.scene.name", core::json::object({{"value", name}})}});
+        auto nested = copy(1, asset);
+        nested.place.parent.ids.push_back(root.guid);
+        file.entities.push_back(std::move(root));
+        file.instances.push_back(std::move(nested));
+        return file;
+    }
+
     [[nodiscard]] scene::prefab_file read_level(const std::filesystem::path &path) {
         const auto parsed = core::json::document::parse_file(path);
         CONJURE_REQUIRE_OK(parsed);
@@ -107,9 +120,7 @@ TEST_SUITE("editor/prefab_rows") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();
         const auto wheel = import_parts(editor, "Wheel");
-        scene::prefab_file car = {};
-        car.name = "Car";
-        car.instances.push_back(copy(1, wheel));
+        const auto car = containing_copy("Car", wheel);
         const auto path = editor.project_directory() / "assets" / "Car.prefab.json";
         CONJURE_REQUIRE_OK(document_of(car).write_file(path));
         const auto imported = editor.ok("asset.import", core::json::object({{"source", "Car.prefab.json"}}));
@@ -125,8 +136,12 @@ TEST_SUITE("editor/prefab_rows") {
         CONJURE_REQUIRE_OK(context.open_prefab(vehicle));
         auto &parent = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
         CHECK(&parent.world != &context.world());
-        CHECK(parent.scene.name_of(parent.root).view() == "Copy");
-        const auto children = parent.scene.tree().children_of(parent.root);
+        CHECK(parent.scene.name_of(parent.root).view() == "Car");
+        CHECK(parent.world.entity_count() == 4);
+        const auto wheels = parent.scene.tree().children_of(parent.root);
+        REQUIRE(wheels.size() == 1);
+        CHECK(parent.scene.name_of(wheels.front()).view() == "Copy");
+        const auto children = parent.scene.tree().children_of(wheels.front());
         REQUIRE(children.size() == 2);
         parent.selected = children.back();
         parent.camera.orbit(0.5f, 0.2f);
@@ -197,9 +212,7 @@ TEST_SUITE("editor/prefab_rows") {
     TEST_CASE("Open Prefab - a circular source names the problem instead of showing a partial tree") {
         editor_test::headless_editor editor = {};
         const auto asset = import_parts(editor, "Loop");
-        scene::prefab_file loop = {};
-        loop.name = "Loop";
-        loop.instances.push_back(copy(1, asset));
+        const auto loop = containing_copy("Loop", asset);
         const auto path = editor.project_directory() / "assets/Loop.prefab.json";
         CONJURE_REQUIRE_OK(document_of(loop).write_file(path));
         const auto before = editor_test::read_text_file(path);
