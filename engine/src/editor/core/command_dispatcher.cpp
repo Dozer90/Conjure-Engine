@@ -556,6 +556,14 @@ namespace conjure::editor {
                   std::format("args.commands[{}]: expected {{cmd, args}}", index)
                 );
             }
+            if (child["document"].is_valid()) {
+                // One document per batch. Ignoring this would run the child in the wrong one.
+                outDetails.set("failedIndex", index);
+                return core::make_error(
+                  protocol_error_code::INVALID_ARGS,
+                  std::format("args.commands[{}]: pass \"document\" beside editor.batch, not in its commands", index)
+                );
+            }
             const command_descriptor *descriptor = mRegistry->find(name.as_string());
             if (descriptor == nullptr) {
                 outDetails.set("failedIndex", index);
