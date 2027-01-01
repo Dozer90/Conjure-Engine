@@ -823,8 +823,10 @@ the game holds itself outlasts both. Stop ends every voice, those that scripts s
 - The gain and the pause of each mix group, the master's among them, go back at Stop to what they were at `play.start`,
   as the scene does. This waits until the last voice has ended: given back at once, the volume of a game that had
   itself at 0 would let the end of its sounds be heard. A new `play.start` before that puts them back first.
-- The editor plays no sound of its own. A preview of a clip would need a way past the pause, which holds the whole
-  mixer.
+- While editing, each Sound tab can play a preview voice from the imported clip. Closing the tab or
+  reimporting ends that preview. Starting Play ends all previews before game scripts run. Pausing
+  the game keeps listening disabled. After Stop, `play_controller::can_listen()` stays false until
+  the mixer has restored the saved gains and pause states.
 
 **Interpolation follows the play state** (amended 2026-12-23, #363). An entity with a DYNAMIC or KINEMATIC `rigid_body`,
 or a `character_controller`, carries `interpolated_transform`, and with interpolation on the scene draws it and what
@@ -1546,8 +1548,12 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   - *Create Prefab*: the name is the entity's, unsafe characters made `_`, or `prefab`, and the folder `prefabs`. The
     request is never wrapped in `editor.batch`, which would finish it with a blocking load.
 
-  Both entity dialogs act on the entity that was primary when they opened, and say "The entity is gone: select
-  another one." when it was destroyed meanwhile. The answers of `script.compile` and `prefab.create` come frames
+  Create Prefab acts on the original primary object. Attach Script checks the original selection
+  and skips objects that already have the class, even if the script is disabled. Add Component
+  offers Scripts for one object in Edit. Dropping a script file onto a selected object or the
+  Inspector targets the selection. Dropping it on another object targets only that object.
+  One attachable class attaches directly. Several bring up a chooser for the file.
+  The answers of `script.compile` and `prefab.create` come frames
   later, through `support::tracked_command` (`ui/ui_common.h`: id `ui-<command>-<n>`, one request at a time, no
   logging of its own), taken once per frame before the dialogs draw. Compile scripts: a `COMPILE_FAILED` whose
   diagnostics hold at least one error opens Script Errors; any other failure, warnings alone, or no diagnostics

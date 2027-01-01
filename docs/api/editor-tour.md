@@ -306,24 +306,26 @@ From the top:
    collapse or expand it. The checkbox in the header, where there is one, switches the component or the script off
    without taking it away.
 4. **Add Component**, at the bottom. Open a group or start typing in **Search components**. Click a component
-   or press Enter to add the highlighted one. The list leaves out components you already have and the guid,
-   parent link, and prefab links the editor sets for you.
+   or press Enter to add the highlighted one. The list leaves out the guid, parent link, and prefab links.
+   Components you already have disappear from the list. Scripts you already have stay visible in grey.
 
 **Attaching a Script**
 
-Select one object and choose **Add Component > Scripts**, or search for the class by name. Each object can have a
-script class only once. If **Spin** is greyed out, rest the pointer on it to see which object already has it.
-Switching a script off keeps it attached.
+Stop Play and select an object in a scene or a prefab you can edit.
 
-You can also drag a `.cs` file from **Assets** onto an object in the **Hierarchy** or **Scene** view, or onto the
-**Inspector** for the current selection. A drop on a selected object uses the whole selection. A drop on an
-unselected object affects that object alone. Dropping the file on empty space leaves the scene unchanged.
+- **Choose a class.** In the Inspector, open **Add Component > Scripts** or search for the class by name.
+  Hover over a grey script to see who already has it. Switching the script off keeps it attached.
+- **Use a file.** Drag a `.cs` file from **Assets** onto an object in the **Hierarchy** or **Scene** view.
+  If the file has one script class, it attaches straight away. For several, choose one in **Attach Script**
+  and click **Attach**. Press Esc to cancel.
+- **Attach to several objects.** Drop the file on the **Inspector** or on any selected object.
+  Only objects missing the class get it. One **Undo** removes just those new attachments.
+  Drop on an unselected object to target it alone. Dropping on empty space does nothing.
 
-If the file contains one script, it attaches straight away. If it contains several, choose one in **Attach Script**
-and click **Attach**, or press Esc to cancel. If there are no scripts to attach, the editor tells you. If the
-build failed, check **Script Errors** before trying again.
+If the editor finds no script class, it tells you. If a build failed, check **Script Errors**.
+After changing the selection or the script during a drag, start the drag again.
 
-Both methods work while editing a scene or an open prefab. Stop Play before using them.
+<!-- screenshot: editor-tour/scripts-picker: Add Component with Scripts open and Spinner grey because it is already attached; feature_test project, scenes/feature_test.scene.json, select Helmet, editing, Midnight theme, 100 % scale -->
 
 **Sprite and Animated**
 
@@ -646,9 +648,10 @@ content, such as the engine font, is not listed: you name it by its `engine://` 
 - The wide field takes a file to import. Type its path, or press **...** at its end to choose the file in your
   system's file dialog. Choosing a file only fills the field: press **Import** to copy it into the open folder, or Enter
   while you are typing in the field.
-- Double-click a file, or select it and press Enter, to open it. A scene opens in place of the current one, a prefab is
-  added to the scene, and a script opens in the program your system uses for `.cs` files. Any other file opens in
-  [Properties](#properties), and so does a prefab while no scene is open.
+- Double-click a file, or select it and press Enter. A scene replaces the current one. A prefab opens for
+  [editing](#editing-a-prefab). [Pictures](#picture-tabs), [sounds](#sound-tabs), and [models](#model-tabs)
+  open in their own tabs. A script opens in the program your system uses for `.cs` files.
+  For a file's settings, right-click it and choose **Properties**.
 - To attach a script, drag its `.cs` file onto an object or the [Inspector](#inspector).
 - To give the tree more room, drag the line beside it; a double click on that line gives the tree its width back. To
   resize **Type** or **Status** in the list, drag the line just before its name. In a narrow panel the tree is hidden.
@@ -898,8 +901,8 @@ listener is enabled, the **Inspector** says so above the source's **Clip**, and 
 #### Sound Tabs
 
 Double-click a sound or music file in **Assets** to listen to it before adding it to your game.
-Opening the same file again brings its tab forward. A stereo file has one waveform for the
-left channel (**L**) and one for the right (**R**). A mono file has one waveform.
+Stop the game and wait for the waveform to appear. A stereo file shows the left channel
+(**L**) above the right (**R**). A mono file has one waveform.
 
 - Press **Play** in the tab to listen, and **Pause** to hold your place. Turn on **Loop**
   to repeat the whole clip.
@@ -909,7 +912,10 @@ left channel (**L**) and one for the right (**R**). A mono file has one waveform
 
 The [import settings](#import-settings) on the right are the same ones you see in
 [Properties](#properties). Press **Apply** to reimport the sound with your changes.
-Reimporting the file, closing its tab, or starting the game stops the preview.
+Switching tabs lets the sound keep playing. Reimporting the file, closing its tab, or starting
+the game stops the preview. After **Stop**, wait for the game's sounds to finish before listening again.
+
+<!-- screenshot: editor-tour/sound-tab: ambient.ogg with the waveform, time, Loop, listening volume, and import settings visible; feature_test project, scenes/feature_test.scene.json, double-click assets/audio/ambient.ogg, editing, Midnight theme, 100 % scale -->
 
 #### Model Tabs
 
@@ -917,17 +923,18 @@ Double-click a glTF model in **Assets** to inspect it before placing it in your 
 The tab shows the imported model standing still. Changes you make to a prefab created
 from it stay in the prefab.
 
-- Drag to turn the view, scroll to zoom, and drag with the middle mouse button to pan.
-  Press **Fit** or **F** to see the whole model again.
-- Use the three buttons on the right to show or hide the grid, collision outlines, and
-  wireframe. To see an outline, choose **Exact** or **Simplified** under **Collision**
-  and press **Apply**. On a detailed model, a message tells you if only some edges fit
-  in the preview.
+- Drag with the left mouse button to turn the view, scroll to zoom, and drag with the
+  middle mouse button to pan. Click **Fit** or press **F** with the tab focused to frame the model.
+- Use **Show grid**, **Show collision**, and **Show wireframe** to inspect the shape.
+  If **Show collision** is grey, choose **Exact** or **Simplified** under **Collision**
+  and press **Apply**. A message tells you if the preview can only draw some of the edges.
 - Read the size in metres along X, Y, and Z, the triangle count, and the number of
   materials at the bottom left. The triangle count includes each copy of a mesh in the model.
 
 The tab shares its [import settings](#import-settings) with [Properties](#properties).
 **View Material** opens the material in Properties and leaves the model in its tab.
+
+<!-- screenshot: editor-tour/model-tab: primitives.gltf with Fit, the wireframe over the model, measurements, and import settings visible; feature_test project, scenes/feature_test.scene.json, double-click assets/models/primitives.gltf and turn on Show wireframe, editing, Midnight theme, 100 % scale -->
 
 #### Dropping files into the project
 

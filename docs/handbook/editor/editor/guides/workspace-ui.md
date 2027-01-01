@@ -272,6 +272,12 @@ in the source or the running game. A class already on all the objects is disable
 the selection's original objects and the class declaration again, then sends `script.attach` only
 for objects missing that class. The Console reports how many it skipped in a mixed selection.
 
+In Edit, Add Component offers **Scripts** for a single object. A `.cs` file dropped on the Inspector
+uses the selection. A drop in the Hierarchy or Scene uses the selection if it contains the target,
+otherwise just that target. These shortcuts use project declarations. Dropping a file with several
+script classes opens the chooser for that file. A changed selection, document, or script during
+a drag invalidates the drop. A mixed selection gets one Undo step for the new attachments.
+
 Create Prefab remembers the primary object, suggests a name from it, and starts in `prefabs`.
 Create checks that the object still exists before sending `prefab.create`. The button stays
 disabled while the request runs. Success closes the dialog. A refusal leaves the reason in it.
@@ -455,8 +461,15 @@ In the project's Assets panel, double-click a row or tile, or select it and pres
 - A folder shows its contents. The workspace asks about unsaved changes before switching scenes.
 - A prefab opens in its own workspace. Choose **Instantiate** from the file's menu to place a copy
   in the scene instead.
-- With the renderer, a picture or environment opens a [picture tab](../../user-interface.md#picture-tabs).
+- With the renderer, a picture or environment opens a [picture tab](../../user-interface.md#picture-tabs),
+  and a glTF model opens a Model tab. With audio, a sound or music file opens a Sound tab.
 - A script opens through `script.open` with the file's path. Other files open in Properties.
+
+The workspace brings an existing tab for the file to the front. Each preview shares pending
+import settings and their local Undo with Properties. A Model tab frames its own view on **F**.
+A Sound tab plays the imported clip and can keep playing behind another tab. Starting Play stops
+all such previews. After Stop, `play_controller::can_listen()` waits for the game mixer settings
+to return before another preview can start.
 
 A file's menu starts with Properties. The move actions include Rename (F2), Cut, and Duplicate.
 A folder offers Paste after Cut. File actions depend on the type. Scripts have Open script, audio
