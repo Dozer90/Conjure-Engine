@@ -458,6 +458,33 @@ TEST_SUITE("editor/example_packs") {
         CHECK(result.get_error().message().find(disk.cancel ? "cancelled" : "free space") != std::string::npos);
     }
 
+    TEST_CASE("project.create - unknown templates name all choices including installed examples") {
+        editor_test::headless_editor editor = {};
+        testing::temp_directory temporary = {};
+        const auto root = temporary.path() / "Game";
+        for (const auto *id : {"arena", "", "pictures.star"}) {
+            auto args = create(root);
+            args.set("template", id);
+            const auto refused = editor.send("project.create", args);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(refused.errorMessage ==
+                  "args.template: expected simple, empty, game-2d, first-person, or an installed example");
+            CHECK_FALSE(std::filesystem::exists(root));
+        }
+    }
+
+    TEST_CASE("project.create - the legacy scene argument lists only the four built-in choices") {
+        editor_test::headless_editor editor = {};
+        testing::temp_directory temporary = {};
+        const auto root = temporary.path() / "Game";
+        const auto args = core::json::object({{"path", root.generic_string()}, {"name", "Game"}, {"scene", "arena"}});
+        const auto refused = editor.send("project.create", args);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorMessage ==
+              R"(args.scene: value "arena" is not one of ["simple","empty","game-2d","first-person"])");
+        CHECK_FALSE(std::filesystem::exists(root));
+    }
+
     TEST_CASE("examples - two editors share installs and an active project copy prevents uninstall") {
         fixture data = {};
         data.local();

@@ -569,9 +569,6 @@ namespace conjure::editor::support {
                     picked.emplace(id.as_string());
                 }
             }
-            if (choice.is_valid() && choice.as_string().empty()) {
-                return invalid_args("args.template: expected a template ID");
-            }
             const bool game = choice.is_valid() && !simple && choice.as_string() != "empty";
             std::vector<examples::lease> held = {};
             std::string mainScene(MAIN_SCENE);
@@ -584,13 +581,18 @@ namespace conjure::editor::support {
                 }
                 const auto id = game ? choice.as_string() : std::string_view();
                 CONJURE_TRY_ASSIGN(const auto available, examples::for_creation(invocation.context, id, picked, held));
+                const auto *entry = game ? available.find(id) : nullptr;
+                if (game && (!entry || !entry->pack.empty())) {
+                    return invalid_args(
+                      "args.template: expected simple, empty, game-2d, first-person, or an installed example"
+                    );
+                }
                 CONJURE_TRY_ASSIGN(files, starter::prepare(invocation.context, available, id, picked));
-                if (game) {
-                    const auto &entry = *available.find(id);
-                    if (!entry.mainScene.empty()) {
-                        mainScene = entry.mainScene;
+                if (entry) {
+                    if (!entry->mainScene.empty()) {
+                        mainScene = entry->mainScene;
                     }
-                    const auto projectFile = files.extract(entry.name + ".cnjr");
+                    const auto projectFile = files.extract(entry->name + ".cnjr");
                     if (projectFile.empty()) {
                         return io_error("Cannot find the starter project.");
                     }
