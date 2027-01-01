@@ -181,6 +181,15 @@ namespace {
             // The components of every entry in 'text'. An index into a JSON array walks it from its start.
             std::shared_ptr<const std::vector<value>> entryComponents = nullptr;
 
+            // A comparison of one handed-over instance stores just its entries. Archive rows and the
+            // targets of entity fields still use the original scene's numbering.
+            std::vector<u32> sourceRows = {};
+            std::span<const prefab_path> sceneTargets = {};
+
+            [[nodiscard]] u32 source_row(u32 entry) const {
+                return sourceRows.empty() ? entry : sourceRows[entry];
+            }
+
             [[nodiscard]] static core::result<view> make(
               const joined_tree &tree,
               const scene_component_ids &ids,
@@ -273,6 +282,9 @@ namespace {
             /// What an entity field that names 'entry' is written as, or an empty path for nothing.
             /// </summary>
             [[nodiscard]] const prefab_path &target(u32 entry) const noexcept {
+                if (!sceneTargets.empty()) {
+                    return sceneTargets[entry];
+                }
                 return ownTargets ? targets[entry] : names[entry];
             }
 
@@ -424,7 +436,8 @@ namespace {
             }
 
             [[nodiscard]] value components(u32 entry) const {
-                return entry < entryComponents->size() ? (*entryComponents)[entry] : value{};
+                const u32 row = source_row(entry);
+                return row < entryComponents->size() ? (*entryComponents)[row] : value{};
             }
     };
 
@@ -608,7 +621,8 @@ namespace {
             components.erase(fields.transform);
         }
         const detail::number_map byPath = [&](u32 target, std::string_view) -> std::optional<u32> {
-            if (target >= from.count() || from.target(target).empty()) {
+            const usize bound = from.sceneTargets.empty() ? from.count() : from.sceneTargets.size();
+            if (target >= bound || from.target(target).empty()) {
                 return std::nullopt;
             }
             return table.provisional(from.target(target));
@@ -827,7 +841,7 @@ namespace {
                 file_instance instance = {};
                 instance.guid = tree.path(entry).ids[0];
                 instance.prefab = tree.markers[entry];
-                const std::optional<name> given = detail::read_component<name>(*tree.tree->archive, entry, ids.name);
+                const auto given = detail::read_component<name>(*tree.tree->archive, tree.source_row(entry), ids.name);
                 if (given.has_value()) {
                     instance.name = given->value.to_string();
                 }
@@ -927,8 +941,9 @@ namespace {
             }
             // A copy that stands for a missing prefab came with what the text says about its parts when it was
             // taken out of the copy it was in: nothing shows those parts, so only the text can go on saying it.
+            const u32 row = work.shown.source_row(held->second);
             const bool cameAlong = was == before.end() && work.shown.tree != nullptr &&
-              held->second < work.shown.tree->table.size() && work.shown.tree->table[held->second].placeholder;
+              row < work.shown.tree->table.size() && work.shown.tree->table[row].placeholder;
             if (!cameAlong && (was == before.end() || work.shown.markers[held->second] != was->second)) {
                 continue;
             }
@@ -1039,19 +1054,14 @@ namespace {
     /// <summary>
     /// The comparison of a shown tree with the join of its bare file: every unit the new text says.
     /// </summary>
-    [[nodiscard]] core::result<comparison> compare_view(
-      view tree,
+    [[nodiscard]] core::result<comparison> compare_joined(
+      comparison work,
       const detail::shown_file &shown,
       const prefab_lookup &inner,
       const ecs::component_registry &registry,
       bool strict
     ) {
-        comparison work = {};
-        work.ids = scene_component_ids::resolve(registry);
         const own_fields fields(registry, work.ids);
-        work.shown = std::move(tree);
-        CONJURE_TRY_ASSIGN(work.names, bare_file(shown, work.shown, work.ids, fields, work.direct));
-        CONJURE_TRY(join_base(work, shown, inner, registry));
         const view &now = work.shown;
         const view &base = work.base;
 
@@ -1099,6 +1109,7 @@ namespace {
             document inner = {};
         };
         std::vector<pending> parts = {};
+        parts.reserve(now.count());
         for (u32 entry = 0; entry < now.count(); ++entry) {
             const prefab_path &name = now.path(entry);
             if (name.empty()) {
@@ -1132,6 +1143,24 @@ namespace {
         for (const file_entity &entity : work.oldLed.entities) {
             ownBefore.emplace(entity.guid, &entity);
         }
+        // Keep equal parts' switches in the order the scene gave them. A part leaving a copy uses
+        // the last change under its new name, even when that change no longer counts for comparison.
+        std::multimap<prefab_path, const kept_switch *> switches = {};
+        std::map<prefab_path, const file_change *> switched = {};
+        for (const kept_switch &waits : shown.switches) {
+            switches.emplace(waits.part, &waits);
+        }
+        if (!switches.empty()) {
+            for (const file_change &change : work.oldLed.changes) {
+                switched.insert_or_assign(change.part, &change);
+            }
+        }
+        std::set<assets::asset_id> barePrefabs = {};
+        for (const joined_version &version : shown.versions) {
+            if (version.bare) {
+                barePrefabs.insert(version.prefab);
+            }
+        }
         const std::vector<numbered_reference> rows = work.table.table(now);
         for (const pending &part : parts) {
             const prefab_path &name = now.path(part.entry);
@@ -1159,7 +1188,8 @@ namespace {
             }
             // A copy whose prefab is missing shows nothing of what the old text says about it, and nobody can have
             // changed that: the old text stays, below what the tree says about the copy now.
-            const bool hidden = !own && part.entry < now.tree->table.size() && now.tree->table[part.entry].placeholder;
+            const u32 row = now.source_row(part.entry);
+            const bool hidden = !own && row < now.tree->table.size() && now.tree->table[row].placeholder;
             const document nothing = document::object();
             CONJURE_TRY_ASSIGN(
               document entry,
@@ -1174,20 +1204,19 @@ namespace {
             } else {
                 // A switch that could not apply when the tree was made is not what the part shows, so the part
                 // showing its component on says nothing against it: the key stays until the tree is made again.
-                for (const kept_switch &waits : shown.switches) {
-                    if (waits.part != name || !waits.key.ends_with(ecs::OFF_TAG_SUFFIX)) {
+                const auto [first, last] = switches.equal_range(name);
+                for (auto at = first; at != last; ++at) {
+                    const kept_switch &waits = *at->second;
+                    if (!waits.key.ends_with(ecs::OFF_TAG_SUFFIX)) {
                         continue;
                     }
                     const std::string_view owner =
                       std::string_view(waits.key).substr(0, waits.key.size() - ecs::OFF_TAG_SUFFIX.size());
                     value said = before.root()[waits.key];
                     if (!said.is_valid()) {
-                        // A part that left the copy it was in has its old text under its new name, where that
-                        // text counts for nothing else: what the part shows is said anew.
-                        for (const file_change &change : work.oldLed.changes) {
-                            if (change.part == name) {
-                                said = change.components.root()[waits.key];
-                            }
+                        const auto change = switched.find(name);
+                        if (change != switched.end()) {
+                            said = change->second->components.root()[waits.key];
                         }
                     }
                     const value holds = part.now.root();
@@ -1203,9 +1232,7 @@ namespace {
                 prefab_path top = {};
                 top.ids.push_back(name.ids[0]);
                 const u32 root = now.resolve(top);
-                return root != NO_PART && std::ranges::any_of(shown.versions, [&](const joined_version &version) {
-                    return version.bare && version.prefab == now.markers[root];
-                });
+                return root != NO_PART && barePrefabs.contains(now.markers[root]);
             };
             if (!own && !shown.released.empty() && bare()) {
                 for (const std::string &component : shown.released) {
@@ -1265,6 +1292,38 @@ namespace {
             }
         }
         return work;
+    }
+
+    [[nodiscard]] core::result<comparison> compare_view(
+      view tree,
+      const detail::shown_file &shown,
+      const prefab_lookup &inner,
+      const ecs::component_registry &registry,
+      bool strict
+    ) {
+        comparison work = {};
+        work.ids = scene_component_ids::resolve(registry);
+        const own_fields fields(registry, work.ids);
+        work.shown = std::move(tree);
+        CONJURE_TRY_ASSIGN(work.names, bare_file(shown, work.shown, work.ids, fields, work.direct));
+        CONJURE_TRY(join_base(work, shown, inner, registry));
+        return compare_joined(std::move(work), shown, inner, registry, strict);
+    }
+
+    // Apply compares exactly the same scene twice. Reuse the bare join and its per-entry JSON index.
+    // Only the kinds came from join_base. Keep the two sets of changes and reference numbers separate.
+    [[nodiscard]] comparison take_join(comparison &pure) {
+        comparison next = {};
+        next.ids = pure.ids;
+        next.shown = std::move(pure.shown);
+        next.direct = std::move(pure.direct);
+        next.names = std::move(pure.names);
+        next.baseJoin = std::move(pure.baseJoin);
+        next.base = std::move(pure.base);
+        for (const file_change &change : next.names.changes) {
+            next.said[change.part].kind = change.prefab;
+        }
+        return next;
     }
 
     /// <summary>
@@ -1340,6 +1399,10 @@ namespace {
         for (file_instance &instance : file.instances) {
             const auto was = instancesBefore.find(instance.guid);
             if (was == instancesBefore.end()) {
+                continue;
+            }
+            if (instance.transform.root() == was->second->transform.root()) {
+                instance.transform = was->second->transform;
                 continue;
             }
             document shownNow = document::object();
@@ -1811,11 +1874,18 @@ namespace {
       const detail::plan_request &request,
       std::set<core::uuid> &used
     ) {
+        std::multimap<u32, core::uuid> lostIds = {};
+        for (const detail::lost_part &lost : request.lost) {
+            if (lost.copy == hand.copy) {
+                lostIds.emplace(lost.entry, lost.id);
+            }
+        }
         for (const u32 top : hand.got) {
             core::uuid id = {};
-            for (const detail::lost_part &lost : request.lost) {
-                if (lost.entry == top && lost.copy == hand.copy && !used.contains(lost.id)) {
-                    id = lost.id;
+            const auto [first, last] = lostIds.equal_range(top);
+            for (auto at = first; at != last; ++at) {
+                if (!used.contains(at->second)) {
+                    id = at->second;
                 }
             }
             for (u32 round = 0; id == core::uuid{} || used.contains(id); ++round) {
@@ -1841,17 +1911,30 @@ namespace {
     /// </summary>
     [[nodiscard]] std::vector<old_name> rows_after(std::span<const old_name> held, const handover &hand) {
         std::vector<old_name> rows(held.begin(), held.end());
+        std::set<prefab_path> sources = {};
+        std::multimap<prefab_path, usize> destinations = {};
+        for (usize index = 0; index < rows.size(); ++index) {
+            sources.insert(rows[index].was);
+            destinations.emplace(rows[index].now, index);
+        }
         for (const u32 top : hand.nearest_first()) {
             const prefab_path &was = hand.scene->path(top);
             const prefab_path now = hand.scene_name(top);
-            bool has = false;
-            for (old_name &row : rows) {
-                if (row.now.starts_with(was)) {
-                    row.now = joined(now, tail(row.now, was.size()));
-                }
-                has = has || row.was == was;
+            // A later handover can move the same row again. Take the whole matching run out
+            // before putting it back, even if the replacement still starts with 'was'.
+            std::vector<usize> moved = {};
+            auto at = destinations.lower_bound(was);
+            while (at != destinations.end() && at->first.starts_with(was)) {
+                moved.push_back(at->second);
+                at = destinations.erase(at);
             }
-            if (was.size() > 1 && !has) {
+            for (const usize index : moved) {
+                old_name &row = rows[index];
+                row.now = joined(now, tail(row.now, was.size()));
+                destinations.emplace(row.now, index);
+            }
+            if (was.size() > 1 && sources.insert(was).second) {
+                destinations.emplace(now, rows.size());
                 rows.push_back({was, now});
             }
         }
@@ -1872,18 +1955,19 @@ namespace {
                 after.rename(entry, hand.scene_name(entry));
             }
         }
-        const std::vector<u32> nearest = hand.nearest_first();
+        const row_map handed = hand.handed();
         for (auto &[entry, waits] : after.wants) {
-            for (const u32 top : nearest) {
-                const prefab_path &was = hand.scene->path(top);
-                if (waits.place.starts_with(was)) {
-                    const prefab_path now = hand.scene_name(top);
-                    waits.place = joined(now, tail(waits.place, was.size()));
-                    if (waits.frame >= was.size()) {
-                        waits.frame += static_cast<u32>(now.size()) - static_cast<u32>(was.size());
-                    }
-                    break;
+            for (usize length = waits.place.size(); length > 0; --length) {
+                const auto found = handed.find(path_start(waits.place, length));
+                if (found == handed.end()) {
+                    continue;
                 }
+                const prefab_path &now = found->second;
+                waits.place = joined(now, tail(waits.place, length));
+                if (waits.frame >= length) {
+                    waits.frame += static_cast<u32>(now.size()) - static_cast<u32>(length);
+                }
+                break;
             }
         }
         return after;
@@ -1906,13 +1990,100 @@ namespace {
         }
     }
 
+    struct previous_names {
+        std::set<prefab_path> given = {};
+        row_map back = {};
+
+        explicit previous_names(const joined_tree &tree) {
+            for (usize entry = 1; entry < tree.table.size(); ++entry) {
+                given.insert(tree.table[entry].path);
+            }
+            for (const old_name &row : tree.oldIds) {
+                const auto [found, first] = back.emplace(row.now, row.was);
+                if (!first && found->second < row.was) {
+                    found->second = row.was;
+                }
+            }
+        }
+    };
+
+    // Drop an old name if another old part already reaches its destination without this row.
+    // A competing row must give a prefix of the destination. Test just those preimages, using
+    // longest-prefix then first-row precedence. A removal can change the answer for earlier rows.
+    void prune_covered(std::vector<old_name> &rows, const view &known) {
+        if (rows.size() < 2) {
+            return;
+        }
+        std::map<prefab_path, std::set<usize>> sources = {};
+        std::map<prefab_path, std::set<usize>> destinations = {};
+        std::set<usize> kept = {};
+        for (usize index = 0; index < rows.size(); ++index) {
+            sources[rows[index].was].insert(index);
+            destinations[rows[index].now].insert(index);
+            kept.insert(index);
+        }
+        const auto covered = [&](const old_name &row) {
+            for (usize count = row.now.size(); count > 0; --count) {
+                const auto matching = destinations.find(path_start(row.now, count));
+                if (matching == destinations.end()) {
+                    continue;
+                }
+                for (const usize other : matching->second) {
+                    const prefab_path name = joined(rows[other].was, tail(row.now, count));
+                    const u32 entry = known.resolve(name);
+                    if (entry == NO_PART || entry == 0 || name == row.was) {
+                        continue;
+                    }
+                    for (usize length = name.size(); length > 0; --length) {
+                        const auto found = sources.find(path_start(name, length));
+                        if (found != sources.end() && !found->second.empty()) {
+                            const old_name &first = rows[*found->second.begin()];
+                            if (joined(first.now, tail(name, length)) == row.now) {
+                                return true;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            return false;
+        };
+        for (auto at = kept.begin(); at != kept.end();) {
+            const usize index = *at;
+            const old_name &row = rows[index];
+            sources.at(row.was).erase(index);
+            destinations.at(row.now).erase(index);
+            if (covered(row)) {
+                kept.erase(at);
+                at = kept.begin();
+            } else {
+                sources.at(row.was).insert(index);
+                destinations.at(row.now).insert(index);
+                ++at;
+            }
+        }
+        usize out = 0;
+        for (const usize index : kept) {
+            if (out != index) {
+                rows[out] = std::move(rows[index]);
+            }
+            ++out;
+        }
+        rows.resize(out);
+    }
+
     /// <summary>
     /// The first name of what 'name' names in 'tree': led backwards through the rows of the prefabs whose copies
     /// lie on its way, one step at a time. A row whose new name reaches the end of the name goes first, then the
     /// one that reaches furthest, and among equal ones the innermost prefab's. Today's name is led back only by
     /// a row whose new name the prefab gives a part today.
     /// </summary>
-    [[nodiscard]] prefab_path first_inside(const view &tree, const prefab_path &name, const prefab_lookup &inner) {
+    [[nodiscard]] prefab_path first_inside(
+      const view &tree,
+      const prefab_path &name,
+      const prefab_lookup &inner,
+      std::map<assets::asset_id, previous_names> &indexed
+    ) {
         prefab_path at = name;
         for (u32 round = 0; round < LEAD_ROUNDS; ++round) {
             std::optional<prefab_path> best = {};
@@ -1930,26 +2101,18 @@ namespace {
                 if (prefab == nullptr || prefab->oldIds.empty()) {
                     continue;
                 }
+                const auto &known = indexed.try_emplace(tree.markers[copy], *prefab).first->second;
                 const prefab_path rest = tail(at, count);
                 for (usize length = rest.size(); length > 0; --length) {
                     const prefab_path start = path_start(rest, length);
-                    bool gives = at != name;
-                    for (u32 entry = 1; entry < prefab->table.size() && !gives; ++entry) {
-                        gives = prefab->table[entry].path == start;
-                    }
-                    const old_name *row = nullptr;
-                    for (const old_name &candidate : prefab->oldIds) {
-                        if (gives && candidate.now == start && (row == nullptr || row->was < candidate.was)) {
-                            row = &candidate;
-                        }
-                    }
-                    if (row == nullptr) {
+                    const auto row = known.back.find(start);
+                    if (row == known.back.end() || (at == name && !known.given.contains(start))) {
                         continue;
                     }
                     const bool ends = length == rest.size();
                     const usize reach = count + length;
                     if (!best.has_value() || ends > bestEnds || (ends == bestEnds && reach >= bestReach)) {
-                        best = joined(path_start(at, count), joined(row->was, tail(rest, length)));
+                        best = joined(path_start(at, count), joined(row->second, tail(rest, length)));
                         bestEnds = ends;
                         bestReach = reach;
                     }
@@ -2002,6 +2165,68 @@ namespace {
         }
     };
 
+    // The wrapper may receive thousands of instances at once. Group the original entries and old changes
+    // once, preserving encounter order and including changes under more than one handed-over prefix.
+    struct incoming_instances {
+        std::map<u32, std::vector<u32>> members = {};
+        std::map<u32, std::vector<const file_change *>> edits = {};
+        std::vector<prefab_path> targets = {};
+        std::shared_ptr<const std::set<prefab_path>> known = {};
+        std::map<u32, const file_reference *> references = {};
+
+        incoming_instances(const wrapper_names &names, const prefab_file &kept) {
+            const handover &hand = *names.hand;
+            const view &scene = *hand.scene;
+            for (const u32 top : hand.got) {
+                if (scene.instance[top]) {
+                    members.try_emplace(top);
+                }
+            }
+            if (members.empty()) {
+                return;
+            }
+            targets.resize(scene.count());
+            std::set<prefab_path> all = {};
+            for (u32 entry = 0; entry < scene.count(); ++entry) {
+                if (hand.taken[entry]) {
+                    targets[entry] = names.name(entry);
+                    all.insert(targets[entry]);
+                }
+                const auto group = members.find(hand.gotOf[entry]);
+                if (group != members.end()) {
+                    group->second.push_back(entry);
+                }
+            }
+            known = std::make_shared<const std::set<prefab_path>>(std::move(all));
+            for (const file_change &change : kept.changes) {
+                for (usize count = 1; count <= change.part.size(); ++count) {
+                    const u32 top = scene.resolve(path_start(change.part, count));
+                    if (members.contains(top)) {
+                        edits[top].push_back(&change);
+                    }
+                }
+            }
+            for (const file_reference &row : kept.references) {
+                references.emplace(row.number, &row);
+            }
+        }
+    };
+
+    // Only the old changes can mention old numbers here. The two trees use provisional numbers.
+    // Collect every integer, including packed entity fields in scripts, even for unavailable types.
+    void possible_numbers(value item, std::set<u32> &numbersSeen) {
+        if (item.is_integer()) {
+            numbersSeen.insert(static_cast<u32>(item.as_u64()));
+        } else if (item.is_object()) {
+            for (const auto member : item.members()) {
+                possible_numbers(member.item, numbersSeen);
+            }
+        } else if (item.is_array()) {
+            for (const auto element : item) {
+                possible_numbers(element, numbersSeen);
+            }
+        }
+    }
     /// <summary>
     /// What the wrapper says about the parts of an instance that goes into the file: the instance as it is
     /// shown against its own prefab, old text first with what the scene said about it.
@@ -2009,7 +2234,7 @@ namespace {
     [[nodiscard]] core::result<void> instance_changes(
       u32 top,
       wrapper_names &names,
-      const prefab_file &kept,
+      const incoming_instances &incoming,
       std::string_view sceneName,
       const prefab_lookup &inner,
       const ecs::component_registry &registry,
@@ -2021,36 +2246,51 @@ namespace {
         prefab_path self = {};
         self.ids.push_back(hand.ids.at(top));
 
-        view piece = scene.subset(
-          [&](u32 entry) {
-              return hand.gotOf[entry] == top ? hand.below_got(entry) : prefab_path{};
-          },
-          NO_PART
-        );
-        piece.ownTargets = true;
-        piece.targets.resize(scene.count());
-        std::set<prefab_path> all = {};
-        for (u32 entry = 0; entry < scene.count(); ++entry) {
-            if (hand.taken[entry]) {
-                piece.targets[entry] = names.name(entry);
-                all.insert(piece.targets[entry]);
-            }
+        view piece = {};
+        piece.tree = scene.tree;
+        piece.text = scene.text;
+        piece.entryComponents = scene.entryComponents;
+        piece.sourceRows = incoming.members.at(top);
+        piece.sceneTargets = incoming.targets;
+        piece.known = incoming.known;
+        piece.parents.assign(piece.sourceRows.size(), NO_PART);
+        piece.children.resize(piece.sourceRows.size());
+        std::map<u32, u32> index = {};
+        for (u32 slot = 0; slot < piece.sourceRows.size(); ++slot) {
+            const u32 entry = piece.sourceRows[slot];
+            index.emplace(entry, slot);
+            piece.instance.push_back(scene.instance[entry]);
+            piece.markers.push_back(scene.markers[entry]);
+            piece.guids.push_back(scene.guids[entry]);
+            piece.names.push_back(hand.below_got(entry));
+            piece.byPath.emplace(piece.names.back(), slot);
         }
-        piece.known = std::make_shared<const std::set<prefab_path>>(std::move(all));
-        for (u32 entry = 0; entry < scene.count(); ++entry) {
-            // A part of the instance that hangs outside it says where, as long as that goes into the file too.
+        for (u32 slot = 0; slot < piece.sourceRows.size(); ++slot) {
+            const u32 entry = piece.sourceRows[slot];
             const u32 above = scene.parents[entry];
-            const bool loose = entry != top && piece.has(entry) && piece.parents[entry] == NO_PART;
-            if (loose && above != NO_PART && hand.taken[above]) {
-                piece.homes.emplace(entry, names.name(above));
+            const auto parentSlot = index.find(above);
+            if (parentSlot != index.end()) {
+                piece.parents[slot] = parentSlot->second;
+            } else {
+                piece.roots.push_back(slot);
+                if (entry != top && above != NO_PART && hand.taken[above]) {
+                    piece.homes.emplace(slot, names.name(above));
+                }
             }
-        }
-        for (const auto &[entry, waits] : scene.wants) {
-            if (piece.has(entry) && waits.frame >= start.size() && waits.place.starts_with(start)) {
-                waiting_part inside = waits;
-                inside.place = joined(self, tail(waits.place, start.size()));
-                inside.frame = waits.frame - static_cast<u32>(start.size() - 1);
-                piece.wants.emplace(entry, std::move(inside));
+            for (const u32 child : scene.children[entry]) {
+                const auto below = index.find(child);
+                if (below != index.end()) {
+                    piece.children[slot].push_back(below->second);
+                }
+            }
+            const auto wait = scene.wants.find(entry);
+            if (wait != scene.wants.end() && wait->second.frame >= start.size() &&
+                wait->second.place.starts_with(start)) {
+                waiting_part inside = wait->second;
+                inside.entry = slot;
+                inside.place = joined(self, tail(inside.place, start.size()));
+                inside.frame -= static_cast<u32>(start.size() - 1);
+                piece.wants.emplace(slot, std::move(inside));
             }
         }
 
@@ -2068,25 +2308,31 @@ namespace {
         was.guid = self.ids[0];
         was.prefab = scene.markers[top];
         before.instances.push_back(std::move(was));
-        for (const file_change &change : kept.changes) {
-            if (!change.part.starts_with(start)) {
-                continue;
-            }
-            file_change said = change;
-            said.part = joined(self, tail(change.part, start.size()));
-            if (said.place.has_value()) {
-                const std::optional<prefab_path> above = local(said.place->parent);
-                if (above.has_value() && !said.place->parent.empty()) {
-                    said.place->parent = *above;
-                    said.place->after = local(said.place->after).value_or(prefab_path{});
-                } else {
-                    said.place.reset();
+        std::set<u32> referenced = {};
+        const auto edits = incoming.edits.find(top);
+        if (edits != incoming.edits.end()) {
+            for (const file_change *change : edits->second) {
+                possible_numbers(change->components.root(), referenced);
+                file_change said = *change;
+                said.part = joined(self, tail(change->part, start.size()));
+                if (said.place.has_value()) {
+                    const std::optional<prefab_path> above = local(said.place->parent);
+                    if (above.has_value() && !said.place->parent.empty()) {
+                        said.place->parent = *above;
+                        said.place->after = local(said.place->after).value_or(prefab_path{});
+                    } else {
+                        said.place.reset();
+                    }
                 }
+                before.changes.push_back(std::move(said));
             }
-            before.changes.push_back(std::move(said));
         }
-        for (const file_reference &row : kept.references) {
-            before.references.push_back({row.number, local(row.part).value_or(row.part)});
+        for (const u32 number : referenced) {
+            const auto found = incoming.references.find(number);
+            if (found != incoming.references.end()) {
+                const prefab_path &path = found->second->part;
+                before.references.push_back({number, local(path).value_or(path)});
+            }
         }
 
         detail::shown_file shown = {};
@@ -2272,7 +2518,7 @@ core::result<detail::prefab_plan> detail::plan_apply(
     shown_file bare = scene;
     bare.old = nullptr;
     CONJURE_TRY_ASSIGN(comparison pure, compare_view(shown, bare, oldLookup, registry, true));
-    CONJURE_TRY_ASSIGN(comparison keptWork, compare_view(shown, scene, oldLookup, registry, true));
+    CONJURE_TRY_ASSIGN(comparison keptWork, compare_joined(take_join(pure), scene, oldLookup, registry, true));
     CONJURE_TRY_ASSIGN(prefab_file kept, write_file(keptWork, scene, registry));
 
     // The parts that go into the file besides the copy's own: those the scene put below it, not those a prefab
@@ -2308,10 +2554,11 @@ core::result<detail::prefab_plan> detail::plan_apply(
         }
     }
     std::sort(hand.got.begin(), hand.got.end());
+    // The same dependency reached from a different copy has already been checked against this target.
+    std::set<assets::asset_id> checked = {};
     for (u32 entry = 0; entry < shown.count(); ++entry) {
-        std::set<assets::asset_id> seen = {};
         if (entry != copy && hand.taken[entry] && shown.markers[entry] != assets::asset_id{} &&
-            reaches(before, shown.markers[entry], prefab, seen)) {
+            reaches(before, shown.markers[entry], prefab, checked)) {
             return core::make_error(
               scene_error::HIERARCHY_CYCLE,
               "'{}': a copy that would go into the prefab holds that prefab itself",
@@ -2403,6 +2650,7 @@ core::result<detail::prefab_plan> detail::plan_apply(
             wrapper.changes.push_back(std::move(change));
         }
     }
+        const incoming_instances incoming(names, kept);
     for (const u32 top : hand.got) {
         part_place place = {};
         place.parent = names.name(shown.parents[top]);
@@ -2413,7 +2661,7 @@ core::result<detail::prefab_plan> detail::plan_apply(
             root_fields(inner, shown, top, ids, fields);
             inner.place = std::move(place);
             wrapper.instances.push_back(std::move(inner));
-            CONJURE_TRY(instance_changes(top, names, kept, scene.name, oldLookup, registry, wrapper.changes));
+                CONJURE_TRY(instance_changes(top, names, incoming, scene.name, oldLookup, registry, wrapper.changes));
         } else {
             numbers local = {};
             const document text = part_text(shown, top, fields, false, local, registry);
@@ -2523,26 +2771,7 @@ core::result<detail::prefab_plan> detail::plan_apply(
             fileRows.push_back({was, now});
         }
     }
-    for (bool again = !fileRows.empty(); again;) {
-        // A name the file had may be led to the same part by another row already (a copy inside got a new name
-        // itself): of two old names of one part the older goes.
-        again = false;
-        for (usize index = 0; index < fileRows.size() && !again; ++index) {
-            row_map others = {};
-            for (usize other = 0; other < fileRows.size(); ++other) {
-                if (other != index) {
-                    others.emplace(fileRows[other].was, fileRows[other].now);
-                }
-            }
-            for (u32 entry = 1; entry < known.count() && !again; ++entry) {
-                const prefab_path &name = known.path(entry);
-                again = name != fileRows[index].was && through_rows(others, name) == fileRows[index].now;
-            }
-            if (again) {
-                fileRows.erase(fileRows.begin() + static_cast<isize>(index));
-            }
-        }
-    }
+    prune_covered(fileRows, known);
     prefab_file led = *oldFile;
     if (!fileRows.empty()) {
         row_map rows = {};
@@ -2558,8 +2787,9 @@ core::result<detail::prefab_plan> detail::plan_apply(
         for (const old_name &row : oldFile->oldIds) {
             written.emplace(row.was, row.now);
         }
+        std::map<assets::asset_id, previous_names> indexed = {};
         for (const old_name &row : fileRows) {
-            const prefab_path first = first_inside(next, row.now, oldLookup);
+            const prefab_path first = first_inside(next, row.now, oldLookup, indexed);
             if (first != row.was) {
                 written.emplace(row.was, first);
             }
