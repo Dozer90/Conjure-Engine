@@ -708,7 +708,9 @@ must make sense on its own.
   transform. A link outside the copy cannot be applied as a row.
 - **Revert** changes this copy. Revert All keeps the root name and transform but can discard
   unavailable overrides. A single position Revert can restore the inherited position.
-  The reply's `overrides` counts overrides before Revert, even for a single row.
+  In the `prefab.revert` reply, `overrides` counts only the overrides that Revert dropped.
+  It can be zero when you restore placement or when another field keeps the same component
+  overridden. Query `prefab.changes` again for the current banner count.
 
 In an open prefab, Revert belongs to the draft's history. Apply writes the inner source, rejoins
 the outer draft, and marks it dirty. Its Undo belongs to the project. Return to the scene before
