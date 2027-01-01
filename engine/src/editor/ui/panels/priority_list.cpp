@@ -398,7 +398,8 @@ namespace conjure::editor::ui::priorities {
         }
         controls(context);
         const auto now = context.moment();
-        if (now != mMoment || mNewGroup || !mEditing || !kit::require_kit().edits().holds_value()) {
+        const auto frame = kit::require_kit().frame();
+        if (now != mMoment || mNewGroup || !mEditing || mHoldThrough != frame) {
             if (mOrder.refresh(context, mGroup, mSetting) || mEditing) {
                 // A refused or clamped edit also reads back from the scene at the end of the gesture.
                 mFields.clear();
@@ -483,6 +484,9 @@ namespace conjure::editor::ui::priorities {
                 draw_row(context, table, i);
             }
         }
+        // A number reports its hold only once drawn. Carry it for one frame so a hidden panel
+        // cannot resume an old drag. Release or Escape lets the next refresh sort the rows again.
+        mHoldThrough = mEditing && kit::require_kit().edits().holds_value() ? frame + 1 : 0;
     }
 }
 

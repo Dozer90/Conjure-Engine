@@ -55,6 +55,7 @@ namespace conjure::editor::ui::priorities {
             core::uuid mFollow = {};
             kind mKind = {};
             u32 mReveal = 0;
+            u64 mHoldThrough = 0;
             bool mEditing = false;
             bool mNewGroup = true;
 

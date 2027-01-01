@@ -463,6 +463,55 @@ TEST_SUITE("editor/ui/panels/priority_list") {
         CHECK(view.get(cave, "post_process_volume.priority").root().as_i64() == 9);
     }
 
+    TEST_CASE("priority_list - a drag outside the list cannot leave the next edit unsorted") {
+        priority_test::view view = {};
+        (void) view.camera();
+        const auto cave = view.volume(9);
+        view.editor.pump(2);
+        view.settle();
+        const auto field = view.item(kit::widget_kind::NUMBER_FIELD, 2);
+        const auto point = field.bounds.centre();
+        const math::vec2 outside(editor_ui_test::PANEL_SIZE.x + 20.0f, point.y);
+        view.scope.set_mouse(point, false);
+        view.draw();
+        view.scope.set_mouse(point, true);
+        view.draw();
+        view.scope.set_mouse(outside, true);
+        view.draw();
+        REQUIRE(view.get(cave, "post_process_volume.priority").root().as_i64() > 10);
+        view.draw();
+        CHECK(view.item(kit::widget_kind::NUMBER_FIELD, 2).id == field.id);
+
+        SUBCASE("release outside") {
+            view.scope.set_mouse(outside, false);
+            view.settle();
+            CHECK(view.item(kit::widget_kind::NUMBER_FIELD).id == field.id);
+        }
+        SUBCASE("Escape while held") {
+            kit_test::key(ImGuiKey_Escape, true);
+            view.draw();
+            kit_test::key(ImGuiKey_Escape, false);
+            view.scope.set_mouse(outside, false);
+            view.draw();
+            CHECK(view.item(kit::widget_kind::NUMBER_FIELD, 2).id == field.id);
+        }
+        SUBCASE("close while held and release while hidden") {
+            view.panel.set_open(false);
+            view.scope.set_mouse(outside, false);
+            view.draw();
+            view.panel.set_open(true);
+            view.draw();
+            CHECK(view.item(kit::widget_kind::NUMBER_FIELD).id == field.id);
+        }
+
+        view.set(cave, "post_process_volume.priority", 1);
+        view.draw();
+        CHECK(view.item(kit::widget_kind::NUMBER_FIELD, 2).id == field.id);
+        view.set(cave, "post_process_volume.priority", 12);
+        view.draw();
+        CHECK(view.item(kit::widget_kind::NUMBER_FIELD).id == field.id);
+    }
+
     TEST_CASE("priority_list - the linked game camera follows removal down to an empty list") {
         priority_test::view view = {};
         REQUIRE(view.show(group::POST).empty());
