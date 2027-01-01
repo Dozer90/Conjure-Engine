@@ -271,12 +271,79 @@ namespace conjure::editor {
     /*---------------------------------------------------------------*/
     // Engine access
 
+    command_dispatcher &editor_context::dispatcher() noexcept {
+        return mEditingPrefab ? mEditingPrefab->commands : *mDispatcher;
+    }
+
+    undo_stack &editor_context::undo() noexcept {
+        return mEditingPrefab ? mEditingPrefab->history : mUndo;
+    }
+
+    selection_set &editor_context::selection() noexcept {
+        return mEditingPrefab ? mEditingPrefab->selection : mSelection;
+    }
+
+    event_broadcaster &editor_context::events() noexcept {
+        return mEditingPrefab ? mEditingPrefab->events : mEvents;
+    }
+
+    scene_assets &editor_context::assets_of_scene() noexcept {
+        return mEditingPrefab ? mEditingPrefab->assets : mSceneAssets;
+    }
+
+    editor_camera &editor_context::camera() noexcept {
+        return mEditingPrefab ? mEditingPrefab->camera : mCamera;
+    }
+
+    u64 editor_context::revision() const noexcept {
+        return mEditingPrefab ? mEditingPrefab->revision : mRevision;
+    }
+
+    bool editor_context::scene_dirty() const noexcept {
+        return mEditingPrefab ? mEditingPrefab->dirty : mSceneDirty;
+    }
+
+    const std::shared_ptr<const scene::scene_text> &editor_context::kept_scene_text() const noexcept {
+        return mEditingPrefab ? mEditingPrefab->text : mSceneText;
+    }
+
+    editor_context::view_mode editor_context::current_view_mode() const noexcept {
+        return mEditingPrefab ? mEditingPrefab->mode : mViewMode;
+    }
+
+    editor_context::debug_draw_flags &editor_context::debug_draw() noexcept {
+        return mEditingPrefab ? mEditingPrefab->flags : mDebugDraw;
+    }
+
+    bool editor_context::is_dragging() const noexcept {
+        const auto *front = viewed_prefab();
+        return mValueDrag || mUndo.has_transaction(0) || (front && front->history.has_transaction(0));
+    }
+
+    void editor_context::set_scene_dirty(bool dirty) noexcept {
+        if (mEditingPrefab) {
+            mEditingPrefab->dirty = dirty;
+            return;
+        }
+        mSceneDirty = dirty;
+        discard_edit_queries();
+        if (dirty) {
+            ++mSceneEdits;
+        }
+    }
+
     scene::scene &editor_context::scene() noexcept {
+        if (mEditingPrefab) {
+            return mEditingPrefab->scene;
+        }
         CONJURE_ASSERT(mEngine->context().scenes != nullptr, "editor_context::scene without a scene manager");
         return mEngine->context().scenes->active();
     }
 
     const scene::scene &editor_context::scene() const noexcept {
+        if (mEditingPrefab) {
+            return mEditingPrefab->scene;
+        }
         CONJURE_ASSERT(mEngine->context().scenes != nullptr, "editor_context::scene without a scene manager");
         return mEngine->context().scenes->active();
     }
@@ -287,6 +354,9 @@ namespace conjure::editor {
     }
 
     ecs::world &editor_context::world() noexcept {
+        if (mEditingPrefab) {
+            return mEditingPrefab->world;
+        }
         CONJURE_ASSERT(mEngine->context().world != nullptr, "editor_context::world without a world");
         return *mEngine->context().world;
     }
@@ -397,16 +467,16 @@ namespace conjure::editor {
     undo_push editor_context::push_undo_step(undo_entry entry) {
         const std::string label = entry.label;
         const usize commands = entry.undo.size();
-        const undo_push pushed = mUndo.push(std::move(entry));
+        const undo_push pushed = undo().push(std::move(entry));
         tell_undo_push(pushed, label, commands);
         return pushed;
     }
 
     core::result<void> editor_context::end_transaction(u32 clientId) {
-        const undo_entry *open = mUndo.transaction_of(clientId);
+        const undo_entry *open = undo().transaction_of(clientId);
         const std::string label = open != nullptr ? open->label : std::string();
         const usize commands = open != nullptr ? open->undo.size() : 0;
-        CONJURE_TRY_ASSIGN(const undo_push pushed, mUndo.end_transaction(clientId));
+        CONJURE_TRY_ASSIGN(const undo_push pushed, undo().end_transaction(clientId));
         tell_undo_push(pushed, label, commands);
         return core::result<void>::success();
     }
@@ -416,7 +486,7 @@ namespace conjure::editor {
             return;
         }
         // The step's first commands go after everything older, so the history holds the end of it.
-        const usize lost = commands - std::min(commands, mUndo.size());
+        const usize lost = commands - std::min(commands, undo().size());
         std::string message = "";
         if (lost == commands) {
             message = std::format("{}: too large for the undo history, so it cannot be undone.", label);
@@ -434,12 +504,12 @@ namespace conjure::editor {
             message += " The undo history starts again from there; the steps before it can no longer be undone.";
         }
         CONJURE_LOG_WARN(LOG_EDITOR, "{}", message);
-        mEvents.emit(
+        events().emit(
           editor_event::WARNING,
           core::json::object({{"code", "UNDO_STEP_SPLIT"}, {"message", std::string_view(message)}})
         );
         if (pushed == undo_push::TOO_LARGE) {
-            mEvents.emit(
+            events().emit(
               editor_event::WARNING,
               core::json::object({{"code", "UNDO_HISTORY_RESET"}, {"message", std::string_view(message)}})
             );
@@ -451,8 +521,10 @@ namespace conjure::editor {
       std::string_view label,
       std::string_view reason
     ) {
-        mUndo.start_new();
-        mPlay->drop_file_edits();
+        undo().start_new();
+        if (!mEditingPrefab) {
+            mPlay->drop_file_edits();
+        }
         const std::string message = std::format(
           "{}: not recorded for undo. {} The undo history starts again from empty.", label, reason
         );
@@ -533,15 +605,16 @@ namespace conjure::editor {
     }
 
     core::json::document editor_context::selection_payload() const {
+        const auto &selected = mEditingPrefab ? mEditingPrefab->selection : mSelection;
         core::json::document guids = core::json::document::array();
-        for (const core::uuid &guid : mSelection.guids()) {
+        for (const core::uuid &guid : selected.guids()) {
             guids.push_back(guid.to_string());
         }
         core::json::document payload = core::json::object({{"guids", std::move(guids)}});
-        if (mSelection.empty()) {
+        if (selected.empty()) {
             payload.set_null("primary");
         } else {
-            payload.set("primary", mSelection.primary().to_string());
+            payload.set("primary", selected.primary().to_string());
         }
         return payload;
     }
@@ -820,10 +893,18 @@ namespace conjure::editor {
     }
 
     void editor_context::keep_scene_text(std::shared_ptr<const scene::scene_text> kept) noexcept {
+        if (mEditingPrefab) {
+            mEditingPrefab->draft.kept = *kept;
+            mEditingPrefab->text = std::move(kept);
+            return;
+        }
         mSceneText = std::move(kept);
     }
 
     std::string_view editor_context::scene_title() const {
+        if (mEditingPrefab) {
+            return mEditingPrefab->name;
+        }
         if (scene_path().empty()) {
             return scene().name().empty() ? "Untitled" : scene().name();
         }
@@ -910,8 +991,7 @@ namespace conjure::editor {
     }
 
     u64 editor_context::bump_revision() {
-        ++mRevision;
-        return mRevision;
+        return mEditingPrefab ? ++mEditingPrefab->revision : ++mRevision;
     }
 
     void editor_context::set_dotnet_executable(std::string executable) {
@@ -1068,12 +1148,8 @@ namespace conjure::editor {
 
         // The copies in the open scene follow the prefabs that arrived since the last frame, before a request sees
         // them: all copies at once, after the last reload of a batch.
-        // Leave reloads queued while the level is parked. Its copies follow on the first tick back.
-        if (mPrefabViews.empty()) {
-            mPrefabFollow->tick(*this);
-        } else {
-            mPrefabViews.back()->assets.look_again();
-        }
+        mPrefabFollow->tick(*this);
+        follow_drafts();
 
         // 2. Completed asynchronous replies.
         mResponses.clear();

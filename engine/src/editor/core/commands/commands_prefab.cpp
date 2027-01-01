@@ -1232,22 +1232,6 @@ namespace conjure::editor::support {
                     mPublished(scene::published_prefabs(context.assets())),
                     mRegistry(&context.components()) {}
 
-                // Opening is a fresh read, even when the last good version is still published. A
-                // placeholder for a missing inner prefab would give a false picture of the source.
-                [[nodiscard]] core::result<std::shared_ptr<const ecs::entity_archive>> open(
-                  const assets::asset_id &id
-                ) {
-                    mPublished = {};
-                    const auto source = tree_of(id);
-                    if (!mHoldThemselves.empty()) {
-                        return invalid_args("This prefab contains itself. Remove the circular reference first.");
-                    }
-                    if (!source || !source->archive || !mProblem.empty()) {
-                        return invalid_args(mProblem.empty() ? "The prefab could not be read." : mProblem);
-                    }
-                    return source->archive;
-                }
-
                 // Start a fresh dependency walk at the proposed root. A back edge to the source must fail
                 // even if its last saved version or a published copy of it could still be read.
                 [[nodiscard]] core::result<scene::prefab_draft> draft(
@@ -3791,14 +3775,6 @@ namespace conjure::editor::support {
         );
         draft = std::move(next);
         return outcome;
-    }
-
-    core::result<std::shared_ptr<const ecs::entity_archive>> prefab_source(
-      editor_context &context,
-      const assets::asset_id &id
-    ) {
-        project_texts texts(context, *context.asset_database());
-        return texts.open(id);
     }
 
     bool prefab_can_be_unpacked(editor_context &context, const assets::asset_id &prefab, bool openScene) {

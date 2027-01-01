@@ -543,6 +543,7 @@ namespace conjure::editor {
             subtract_size(*mEntries.front());
             mEntries.front()->expire_files();
             mEntries.pop_front();
+            ++mFloor;
             --mCursor;
             ++mRevision;
         }
@@ -653,6 +654,7 @@ namespace conjure::editor {
             entry->expire_files();
         }
         mEntries.clear();
+        ++mFloor;
         for (auto &pair : mTransactions) {
             pair.second.expire_files();
             pair.second.undo.clear();
@@ -786,6 +788,7 @@ namespace conjure::editor {
             subtract_size(oldest);
             oldest.expire_files();
             mEntries.pop_front();
+            ++mFloor;
             --mCursor;
         } else {
             drop_last_redo(mCursor, true);

@@ -4,6 +4,7 @@
 
 #include "editor/core/commands/prefab_draft.h"
 #include "editor/core/prefab_follow.h"
+#include "editor/core/prefab_view.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
@@ -104,6 +105,29 @@ namespace prefab_draft_test {
         }
     };
 
+    [[nodiscard]] core::json::document local(
+      editor::editor_context &context,
+      std::string_view name,
+      core::json::document args = core::json::document::object(),
+      bool expected = true
+    ) {
+        auto &front = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        const editor::prefab_target target(context, front.address());
+        REQUIRE(static_cast<bool>(target));
+        editor::protocol_request request = {};
+        request.command = name;
+        request.args = std::move(args);
+        auto result = context.dispatcher().dispatch(request);
+        REQUIRE(result.has_value());
+        CAPTURE(name);
+        REQUIRE(result->ok == expected);
+        return std::move(result->result);
+    }
+
+    [[nodiscard]] core::json::document named(std::string_view id, std::string_view name) {
+        return core::json::object({{"entity", id}, {"name", name}});
+    }
+
     // Exercise the project dispatcher and its actual history commands before the workspace exposes Save.
     struct wheel_editor {
         editor_test::headless_editor host;
@@ -153,6 +177,149 @@ namespace prefab_draft_test {
 
 TEST_SUITE("editor/prefab_draft") {
     using namespace prefab_draft_test;
+
+    TEST_CASE("prefab edit - matching handles address the draft only inside its current local target") {
+        wheel_editor edit;
+        auto &context = edit.context;
+        const auto level = edit.host.create_entity("Level");
+        const auto entity = context.scene().find_guid(core::uuid::parse(level).value());
+        const auto before = context.revision();
+        const auto steps = context.undo().size();
+        const auto id = core::uuid(1, 10).to_string();
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        REQUIRE(entity == view.root);
+        const auto old = view.address();
+        (void) local(context, "entity.rename", named(id, "Only in here"));
+        CHECK(view.scene.name_of(view.root).view() == "Only in here");
+        CHECK(view.dirty);
+        CHECK(view.history.size() == 1);
+        CHECK(context.scene().name_of(entity).view() == "Level");
+        CHECK(context.revision() == before);
+        CHECK(context.undo().size() == steps);
+        CHECK(edit.host.fail("entity.rename", named(level, "Elsewhere")) == editor::protocol_error_code::BUSY);
+        const auto read = edit.host.ok("entity.get", core::json::object({{"entity", level}}));
+        CHECK(read.root()["name"].as_string() == "Level");
+        CHECK_FALSE(static_cast<bool>(editor::prefab_target(context, old)));
+        auto wrong = view.address();
+        wrong.id = core::uuid(5, 9);
+        CHECK_FALSE(static_cast<bool>(editor::prefab_target(context, wrong)));
+        wrong = view.address();
+        ++wrong.token;
+        CHECK_FALSE(static_cast<bool>(editor::prefab_target(context, wrong)));
+        (void) local(context, "play.start", {}, false);
+        (void) local(context, "scene.save", {}, false);
+        CHECK(editor_test::read_text_file(edit.path) == edit.before);
+    }
+
+    TEST_CASE("prefab edit - child creation and moves stay below the one protected root") {
+        wheel_editor edit(false);
+        auto &context = edit.context;
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        const auto root = core::uuid(1, 10).to_string();
+        const auto first = local(context, "entity.create", core::json::object({{"name", "Axle"}}));
+        const auto second = local(context, "entity.create", core::json::object({{"name", "Rim"}}));
+        const auto axle = first.root()["guid"].as_string();
+        const auto rim = second.root()["guid"].as_string();
+        REQUIRE(view.scene.roots().size() == 1);
+        REQUIRE(view.scene.tree().children_of(view.root).size() == 2);
+        (void) local(context, "entity.set_parent", core::json::object({{"entity", rim}, {"parent", axle}}));
+        CHECK(view.scene.tree().children_of(view.root).size() == 1);
+        const auto one = core::json::object({{"entity", root}});
+        (void) local(context, "entity.destroy", one, false);
+        (void) local(context, "entity.duplicate", one, false);
+        (void) local(context, "entity.set_parent", core::json::object({{"entity", root}, {"parent", rim}}), false);
+        (void) local(context, "entity.destroy_many",
+          core::json::object({{"entities", core::json::array({rim, root})}}), false);
+        CHECK(view.history.size() == 3);
+        (void) local(context, "history.undo");
+        CHECK(view.scene.tree().children_of(view.root).size() == 2);
+        (void) local(context, "history.redo");
+        CHECK(view.scene.tree().children_of(view.root).size() == 1);
+        CHECK_FALSE(context.has_scene());
+        CHECK_FALSE(context.scene_dirty());
+    }
+
+    TEST_CASE("prefab edit - local Undo crosses Save and distinguishes branches at the same cursor") {
+        wheel_editor edit(false);
+        auto &context = edit.context;
+        const auto id = core::uuid(1, 10).to_string();
+        const auto count = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        (void) local(context, "entity.rename", named(id, "Front"));
+        const auto before = view.address();
+        CONJURE_REQUIRE_OK(editor::support::save_view(context, before));
+        CHECK_FALSE(view.dirty);
+        CHECK_FALSE(editor::support::save_view(context, before).has_value());
+        const auto saved = editor_test::read_text_file(edit.path);
+        CHECK(saved != edit.before);
+        (void) local(context, "history.undo");
+        CHECK(view.dirty);
+        CHECK(view.scene.name_of(view.root).view() == "Wheel");
+        (void) local(context, "history.redo");
+        CHECK_FALSE(view.dirty);
+        CHECK(view.scene.name_of(view.root).view() == "Front");
+        (void) local(context, "history.undo");
+        (void) local(context, "entity.rename", named(id, "Rear"));
+        CHECK(view.dirty);
+        CHECK(view.history.cursor() == 1);
+        CHECK_FALSE(view.history.can_redo());
+        CHECK(context.undo().size() == count + 1);
+        CHECK(editor_test::read_text_file(edit.path) == saved);
+    }
+
+    TEST_CASE("prefab edit - a parked parent follows a child save and keeps its own undo") {
+        wheel_editor edit;
+        auto &context = edit.context;
+        const auto car = import_file(edit.host, containing("Car", 20, edit.id));
+        const auto loaded = context.assets()->load_blocking(edit.id, assets::blocking_load_warning::EXPECTED);
+        CONJURE_REQUIRE_OK(loaded);
+        CONJURE_REQUIRE_OK(context.open_prefab(car));
+        auto &parent = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        (void) local(context, "entity.rename", named(core::uuid(1, 20).to_string(), "Local"));
+        const auto address = parent.address();
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        CHECK_FALSE(static_cast<bool>(editor::prefab_target(context, address)));
+        (void) local(context, "entity.create", core::json::object({{"name", "Tread"}}));
+        CONJURE_REQUIRE_OK(editor::support::save_view(context, context.viewed_prefab()->address()));
+        REQUIRE(editor_test::pump_until(edit.host, [&] { return parent.world.entity_count() == 3; }));
+        context.leave_prefab();
+        REQUIRE(context.viewed_prefab() == &parent);
+        CHECK(parent.dirty);
+        CHECK(parent.history.size() == 1);
+        CHECK_FALSE(static_cast<bool>(editor::prefab_target(context, address)));
+        (void) local(context, "history.undo");
+        CHECK(parent.scene.name_of(parent.root).view() == "Car");
+        CHECK(parent.world.entity_count() == 3);
+        CHECK_FALSE(parent.dirty);
+    }
+
+    TEST_CASE("prefab edit - an atomic batch rolls back without changing level or draft history") {
+        wheel_editor edit;
+        auto &context = edit.context;
+        const auto id = core::uuid(1, 10).to_string();
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        auto &front = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        const auto steps = context.undo().size();
+        const auto rename = core::json::object({{"cmd", "entity.rename"}, {"args", named(id, "Changed")}});
+        const auto remove = core::json::object({
+          {"cmd", "entity.destroy"}, {"args", core::json::object({{"entity", id}})}
+        });
+        (void) local(context, "editor.batch", core::json::object({
+          {"commands", core::json::array({rename, remove})}, {"atomic", true}
+        }), false);
+        CHECK(front.scene.name_of(front.root).view() == "Wheel");
+        CHECK_FALSE(front.dirty);
+        CHECK(front.history.size() == 0);
+        (void) local(context, "editor.batch", core::json::object({
+          {"commands", core::json::array({rename})}, {"atomic", true}
+        }));
+        CHECK(front.history.size() == 1);
+        CHECK(front.scene.name_of(front.root).view() == "Changed");
+        CHECK(context.undo().size() == steps);
+    }
 
     TEST_CASE("prefab draft - a save updates 1000 open copies once with no history or dirty change from follow") {
         wheel_editor edit;

@@ -3,6 +3,7 @@
 #include "editor/core/component_access.h"
 #include "editor/core/object_commands.h"
 #include "editor/core/prefab_follow.h"
+#include "editor/core/prefab_view.h"
 #include "editor/core/scene_view_items.h"
 
 #include "conjure/editor/command_dispatcher.h"
@@ -216,6 +217,9 @@ namespace conjure::editor::support {
 
         core::result<ecs::entity> optional_parent(command_invocation &invocation, const core::json::value &reference) {
             if (!reference.is_valid() || reference.is_null()) {
+                if (const auto *view = invocation.context.editing_prefab()) {
+                    return view->root;
+                }
                 return ecs::NULL_ENTITY;
             }
             return resolve_entity(invocation, reference);
@@ -562,6 +566,9 @@ namespace conjure::editor::support {
             scene::scene &scene = invocation.context.scene();
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
             const std::string name = scene.name_of(entity).to_string();
+            if (const auto *view = invocation.context.editing_prefab(); view && entity == view->root) {
+                return invalid_args("The prefab must keep its root object.");
+            }
             CONJURE_TRY_ASSIGN(command_inverse inverse, restore_inverse(scene, entity));
             inverse.links = capture_links(invocation.context, std::span(&entity, 1), std::span(&inverse, 1));
             carry_scene_text(invocation.context, inverse.links, std::span(&entity, 1));
@@ -591,6 +598,10 @@ namespace conjure::editor::support {
               const std::vector<ecs::entity> requested,
               entity_ref::resolve_many(invocation.args["entities"], scene, &invocation.errorDetails)
             );
+            if (const auto *view = invocation.context.editing_prefab();
+                view && std::ranges::find(requested, view->root) != requested.end()) {
+                return invalid_args("The prefab must keep its root object.");
+            }
             const std::vector<ecs::entity> outermostRoots = outermost(scene, requested);
             // The inverse is one editor.batch whose children run forwards: sorted by ascending sibling index,
             // every restore finds its lower siblings already in place and lands at its original position
@@ -702,6 +713,9 @@ namespace conjure::editor::support {
         core::result<command_outcome> entity_duplicate(command_invocation &invocation) {
             scene::scene &scene = invocation.context.scene();
             CONJURE_TRY_ASSIGN(const ecs::entity source, resolve_entity(invocation, invocation.args["entity"]));
+            if (const auto *view = invocation.context.editing_prefab(); view && source == view->root) {
+                return invalid_args("A prefab can have only one root object.");
+            }
             CONJURE_TRY_ASSIGN(const u32 count, u32_or(invocation.args, "count", 1));
             if (count == 0 || count > MAX_CREATE_MANY) {
                 return invalid_args(std::format("args.count: expected 1..{}", MAX_CREATE_MANY));
@@ -852,6 +866,9 @@ namespace conjure::editor::support {
             scene::scene &scene = invocation.context.scene();
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
             CONJURE_TRY_ASSIGN(const ecs::entity parent, optional_parent(invocation, invocation.args["parent"]));
+            if (const auto *view = invocation.context.editing_prefab(); view && entity == view->root) {
+                return invalid_args("The prefab root cannot have a parent.");
+            }
             const bool keepWorld = bool_or(invocation.args, "keepWorld", true);
             CONJURE_TRY_ASSIGN(const u32 index, u32_or(invocation.args, "index", scene::APPEND_CHILD));
             std::optional<math::transform> wantedLocal = std::nullopt;

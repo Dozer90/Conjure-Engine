@@ -453,6 +453,9 @@ namespace conjure::editor {
             bool mSceneFlying = false;
             std::vector<std::shared_ptr<prefab_view>> mPrefabViews = {};
             u64 mNextPrefabView = 0;
+            friend class prefab_target;
+            prefab_view *mEditingPrefab = nullptr;
+            void follow_drafts();
             std::unique_ptr<command_dispatcher> mDispatcher = nullptr;
             std::unique_ptr<play_controller> mPlay = nullptr;
             std::unique_ptr<screenshot_service> mScreenshots = nullptr;
@@ -586,6 +589,11 @@ namespace conjure::editor {
                 return mPrefabViews.empty() ? nullptr : mPrefabViews.back().get();
             }
 
+            /// <summary>The prefab explicitly targeted by a local edit, null outside that scope.</summary>
+            [[nodiscard]] prefab_view *editing_prefab() const noexcept {
+                return mEditingPrefab;
+            }
+
             /// <summary>Number of prefab documents above the level, including the one on screen.</summary>
             [[nodiscard]] usize prefab_depth() const noexcept {
                 return mPrefabViews.size();
@@ -663,13 +671,9 @@ namespace conjure::editor {
                 return mRegistry;
             }
 
-            [[nodiscard]] command_dispatcher &dispatcher() noexcept {
-                return *mDispatcher;
-            }
+            [[nodiscard]] command_dispatcher &dispatcher() noexcept;
 
-            [[nodiscard]] undo_stack &undo() noexcept {
-                return mUndo;
-            }
+            [[nodiscard]] undo_stack &undo() noexcept;
 
             /// <summary>
             /// A held value in the workspace, including frames without a change.
@@ -681,9 +685,7 @@ namespace conjure::editor {
             /// <summary>
             /// Whether another writer must wait for the person's gizmo, light handle, or value drag.
             /// </summary>
-            [[nodiscard]] bool is_dragging() const noexcept {
-                return mValueDrag || mUndo.has_transaction(0);
-            }
+            [[nodiscard]] bool is_dragging() const noexcept;
 
             /// <summary>
             /// The files the undo history keeps on disk (editor/core/undo_payload_store.h). A new one is made for each
@@ -711,9 +713,7 @@ namespace conjure::editor {
             /// </summary>
             void start_new_history(std::string_view command, std::string_view label, std::string_view reason);
 
-            [[nodiscard]] event_broadcaster &events() noexcept {
-                return mEvents;
-            }
+            [[nodiscard]] event_broadcaster &events() noexcept;
 
             [[nodiscard]] console_buffer &console() noexcept {
                 return mConsole;
@@ -736,13 +736,9 @@ namespace conjure::editor {
             /// load, or fail to, as it does in an exported game. That holds for a script's callbacks inside a command
             /// too (script_runtime::runs_game_code), such as OnCreate in play.start.
             /// </summary>
-            [[nodiscard]] scene_assets &assets_of_scene() noexcept {
-                return mSceneAssets;
-            }
+            [[nodiscard]] scene_assets &assets_of_scene() noexcept;
 
-            [[nodiscard]] selection_set &selection() noexcept {
-                return mSelection;
-            }
+            [[nodiscard]] selection_set &selection() noexcept;
 
             /// <summary>
             /// The current selection as {guids, primary}: the sorted guids and the primary guid, null when nothing
@@ -757,9 +753,7 @@ namespace conjure::editor {
             /// </summary>
             void emit_selection_changed();
 
-            [[nodiscard]] editor_camera &camera() noexcept {
-                return mCamera;
-            }
+            [[nodiscard]] editor_camera &camera() noexcept;
 
             /// <summary>
             /// Scene navigation and number drags can hide the pointer independently of the game's cursor mode.
@@ -1170,7 +1164,7 @@ namespace conjure::editor {
             }
 
             [[nodiscard]] bool has_scene() const noexcept {
-                return mSceneOpen;
+                return mEditingPrefab != nullptr || mSceneOpen;
             }
 
             /// <summary>
@@ -1220,9 +1214,7 @@ namespace conjure::editor {
             /// What the open scene's text keeps beside its entities, nullptr for a scene that was never a file or
             /// whose file is from before prefabs stayed connected: such a scene keeps nothing.
             /// </summary>
-            [[nodiscard]] const std::shared_ptr<const scene::scene_text> &kept_scene_text() const noexcept {
-                return mSceneText;
-            }
+            [[nodiscard]] const std::shared_ptr<const scene::scene_text> &kept_scene_text() const noexcept;
 
             /// <summary>
             /// Edits scene settings without replacing a script's gravity for an unrelated change.
@@ -1338,17 +1330,9 @@ namespace conjure::editor {
             /// (scene.save, scene.new, ...) manage the flag themselves; play.stop puts back the flag of before
             /// play, or sets it after a failed restore or when pinned values were applied (code sweep F473).
             /// </summary>
-            [[nodiscard]] bool scene_dirty() const noexcept {
-                return mSceneDirty;
-            }
+            [[nodiscard]] bool scene_dirty() const noexcept;
 
-            void set_scene_dirty(bool dirty) noexcept {
-                mSceneDirty = dirty;
-                discard_edit_queries();
-                if (dirty) {
-                    ++mSceneEdits;
-                }
-            }
+            void set_scene_dirty(bool dirty) noexcept;
 
             /// <summary>
             /// Notes that a step, or History with it, wrote the prefab file at 'path' while the open scene has
@@ -1437,9 +1421,7 @@ namespace conjure::editor {
             /*---------------------------------------------------------------*/
             // Revision, frame, options
 
-            [[nodiscard]] u64 revision() const noexcept {
-                return mRevision;
-            }
+            [[nodiscard]] u64 revision() const noexcept;
 
             /// <summary>
             /// Increments the revision (every mutating command). Whether the scene is marked dirty as well is
@@ -1475,9 +1457,7 @@ namespace conjure::editor {
                 return mDisplayMode == editor_display_mode::HEADLESS_OFFSCREEN;
             }
 
-            [[nodiscard]] view_mode current_view_mode() const noexcept {
-                return mViewMode;
-            }
+            [[nodiscard]] view_mode current_view_mode() const noexcept;
 
             void set_view_mode(view_mode mode) noexcept {
                 mViewMode = mode;
@@ -1500,9 +1480,7 @@ namespace conjure::editor {
                 mShadingMode = mode;
             }
 
-            [[nodiscard]] debug_draw_flags &debug_draw() noexcept {
-                return mDebugDraw;
-            }
+            [[nodiscard]] debug_draw_flags &debug_draw() noexcept;
 
             /// <summary>
             /// The dotnet program script.compile spawns ("dotnet" by default; tests point it elsewhere).

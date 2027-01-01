@@ -1094,7 +1094,13 @@ namespace conjure::editor {
             }
         }
 
-        if (mContext->viewed_prefab() && support::blocked_in_prefab(*mRegistry, request.command, args)) {
+        const auto *target = mContext->editing_prefab();
+        if (&mContext->dispatcher() != this ||
+            (target && (target != mContext->viewed_prefab() || request.clientId != 0 ||
+              !support::draft_command(request.command)))) {
+            return make_error_response(id, protocol_error_code::BUSY, "This action cannot edit the open prefab.");
+        }
+        if (!target && mContext->viewed_prefab() && support::blocked_in_prefab(*mRegistry, request.command, args)) {
             return make_error_response(
               id, protocol_error_code::BUSY,
               std::format("A prefab is open for viewing. Choose Back before using '{}'.", request.command)
@@ -1284,7 +1290,7 @@ namespace conjure::editor {
             );
         }
         command_outcome &value = outcome.value();
-        if (mContext->viewed_prefab() && request.command == "editor.batch") {
+        if (!target && mContext->viewed_prefab() && request.command == "editor.batch") {
             // Only reads got through. Do not announce a change to the parked level.
             value.result.set("revision", mContext->revision());
             return make_ok_response(id, std::move(value.result));
@@ -1300,7 +1306,7 @@ namespace conjure::editor {
     }
 
     bool command_dispatcher::allows_unrecorded(const protocol_request &request) const noexcept {
-        if (mBatch != nullptr || mSuppressRecording > 0) {
+        if (mContext->editing_prefab() || mBatch != nullptr || mSuppressRecording > 0) {
             return false;
         }
         if (request.allowUnrecorded) {
@@ -1315,7 +1321,8 @@ namespace conjure::editor {
     }
 
     void command_dispatcher::offer_unrecorded(const protocol_request &request, protocol_response &response) {
-        if (response.ok || response.errorCode != protocol_error_code::UNDO_TOO_LARGE || request.clientId != 0) {
+        if (mContext->editing_prefab() || response.ok ||
+            response.errorCode != protocol_error_code::UNDO_TOO_LARGE || request.clientId != 0) {
             return;
         }
         const core::json::value details = response.errorDetails.root();

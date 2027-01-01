@@ -43,10 +43,10 @@ namespace conjure::editor::ui {
     void request_prefab_view(editor_context &context, const core::uuid &id) {
         auto &imports = context.imports();
         const auto *current = context.viewed_prefab();
-        const u64 token = current ? current->token : 0;
-        const auto open = [&context, id, token, meant = context.moment()] {
+        const auto address = current ? current->address() : prefab_address{};
+        const auto open = [&context, id, address, meant = context.moment()] {
             const auto *view = context.viewed_prefab();
-            if (context.moment() != meant || (view ? view->token : 0) != token) {
+            if (context.moment() != meant || (view ? view->address() : prefab_address{}) != address) {
                 context.imports().refuse_action("The view changed during import. Open the prefab again.");
                 return;
             }

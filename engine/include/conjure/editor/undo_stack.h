@@ -96,6 +96,8 @@ namespace conjure::editor {
 
         private:
             friend class command_dispatcher;
+            friend struct prefab_view;
+            u64 mFloor = 0;    // a saved cursor at zero stops matching when the oldest applied entry goes
             friend struct link_history;
             std::shared_ptr<link_history> mLinks = {};
             std::shared_ptr<link_history> mBeforePlay = {};
