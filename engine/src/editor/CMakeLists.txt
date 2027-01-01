@@ -774,6 +774,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/editor_workspace_script_menus.cpp
     ui/script_attachment.h
     ui/gizmo_controller.cpp
+    ui/rotate_rings.cpp
+    ui/rotate_rings.h
     ui/light_handles.cpp
     ui/light_handles.h
     ui/volume_overlay.cpp

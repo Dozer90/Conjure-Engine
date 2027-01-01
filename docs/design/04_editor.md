@@ -962,6 +962,15 @@ entities' world matrices; each frame with a non-identity delta it dispatches `co
 on `transform` (local values through the parent's inverse world matrix, multi-selection pivoting at
 the centroid) with the drag session as `coalesceKey`; on release it dispatches `editor.end_transaction`.
 
+The rings of Rotate and of the combined tool are the editor's own (#551, `engine/src/editor/ui/rotate_rings.h`), drawn
+in ImGuizmo's style. ImGuizmo finds the ring under the pointer where the pointer's ray meets the ring's plane. Seen from
+its edge, a pixel beside the ring is far away on that plane, so the ring answered on its line alone and turned in
+jumps. Here the nearest drawn line within 8 pixels (at 100 %) wins. Where the ring of an axis lies on the outer ring,
+the outer one wins, as it is drawn over it. A ring seen from less than about 17 degrees to its edge turns with the
+pointer's way along it: pixels along the ring's tangent where it was taken, over its size in pixels. Every other ring
+turns with the pointer's angle on the ring's plane. Snapping counts from where the drag began. In the combined tool,
+the arrows and scale handles go before the rings.
+
 As built (2026-12-09, editor UX round 2, #249): the `component.set_many` of a drag frame sets only the transform
 members that frame changed, `transform.position`, `transform.rotation` or `transform.scale` each on its own. A move
 sends the position alone; a rotate or scale sends each member that differs from the stored local transform by more
