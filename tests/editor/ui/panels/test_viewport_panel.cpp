@@ -9177,7 +9177,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         selection_pictures test(directory.path());
         auto &context = test.editor.context();
         auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
-        CONJURE_REQUIRE_OK(database.scan_sources());
+        CONJURE_REQUIRE_OK(database.scan());
         const auto id = database.find_by_path("assets://Flight.cs");
         REQUIRE(id.has_value());
         const auto target = test.add("Target", "sprite");
