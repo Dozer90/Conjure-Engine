@@ -3,6 +3,7 @@
 #include "editor/kit/widget_look.h"
 #include "editor/kit/wordmark.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/example_projects.h"
 #include "editor/ui/new_project_form.h"
 #include "editor/ui/path_text.h"
 #include "editor/ui/project_flow.h"
@@ -123,7 +124,7 @@ namespace conjure::editor::ui {
                     (void) title.draw(mark.paint(), area.min, size.x);
                 }
             }
-            const std::string version = std::format("v {}", engine::engine_release_version_string());
+            static const std::string version = std::format("v {}", engine::engine_release_version_string());
             const f32 top = area.min.y + std::round(size.x * VERSION_TOP / WORDMARK_WIDTH);
             const f32 right = area.max.x - px(VERSION_RIGHT);
             kit::label(
@@ -327,7 +328,8 @@ namespace conjure::editor::ui {
         mFiles(std::make_unique<project_flow::recent_files>()),
         mIcons(std::make_unique<recent_icons>()),
         mWordmark(std::make_unique<kit::wordmark>()),
-        mNewProject(std::make_unique<new_project_form>()) {}
+        mNewProject(std::make_unique<new_project_form>()),
+        mExamples(std::make_unique<example_projects>()) {}
 
     start_screen::~start_screen() = default;
 
@@ -365,13 +367,13 @@ namespace conjure::editor::ui {
         const f32 tabsBottom = tabsTop + px(TAB_ROW_HEIGHT);
         {
             const kit::disabled_scope off(busy);
-            draw_tabs(context, {math::vec2(column.min.x, tabsTop), math::vec2(column.max.x, tabsBottom)});
+            draw_tabs(context, {math::vec2(column.min.x, tabsTop), math::vec2(column.max.x, tabsBottom)}, busy);
         }
 
-        // Open Project is available on either tab. Errors from the recent list belong to that list.
+        // Open Project is available on every tab. Errors from the recent list belong to that list.
         const f32 left = column.min.x + px(SIDE_PADDING);
         const f32 right = std::max(left + 1.0f, column.max.x - px(SIDE_PADDING));
-        const f32 top = tabsBottom + px(mTab == tab::RECENT ? LIST_TOP : FORM_TOP);
+        const f32 top = tabsBottom + px(mTab == tab::NEW ? FORM_TOP : LIST_TOP);
         kit::rect content{math::vec2(left, top), math::vec2(right, top)};
         if (busy) {
             content.min.y = draw_sentence("Opening the project...", kit::colour_token::MUTED, content);
@@ -382,8 +384,16 @@ namespace conjure::editor::ui {
             }
         }
         const kit::disabled_scope off(busy);
+        mNewProject->refresh(context);
         if (mTab == tab::RECENT) {
             draw_recent(context, content);
+        } else if (mTab == tab::EXAMPLES) {
+            const auto selected = mExamples->draw(context, context.examples(), *mIcons, content);
+            if (!selected.empty()) {
+                mNewProblem.clear();
+                mNewProject->select_example(selected);
+                mTab = tab::NEW;
+            }
         } else {
             draw_new(context, content);
         }
@@ -563,7 +573,7 @@ namespace conjure::editor::ui {
         }
     }
 
-    void start_screen::draw_tabs(editor_context &context, const kit::rect &row) {
+    void start_screen::draw_tabs(editor_context &context, const kit::rect &row, bool busy) {
         const kit::kit_context &kit = kit::require_kit();
         const kit::token_set &tokens = kit.tokens();
         const f32 line = tokens.px(kit::metric::LINE_WIDTH);
@@ -586,13 +596,42 @@ namespace conjure::editor::ui {
         };
         constexpr std::array TABS = {
             tab_text{tab::RECENT, RECENT_TAB_KEY, "Recent Projects"},
+            tab_text{tab::EXAMPLES, EXAMPLES_TAB_KEY, "Example Projects"},
             tab_text{tab::NEW, NEW_TAB_KEY, "New Project"},
         };
+        const tab before = mTab;
+        if (!busy && kit::window_focused() && !kit::any_popup_open()) {
+            using mods = platform::key_modifier_flags;
+            using key = platform::key;
+            const auto current = static_cast<usize>(mTab);
+            if (kit::key_chord_pressed(key::TAB, mods::CONTROL)) {
+                mTab = TABS[(current + 1) % TABS.size()].which;
+            } else if (kit::key_chord_pressed(key::TAB, mods::CONTROL | mods::SHIFT)) {
+                mTab = TABS[(current + TABS.size() - 1) % TABS.size()].which;
+            } else if (!kit::text_input_active()) {
+                // Follow navigation within the strip. Never take a field's caret keys or a list's arrows.
+                for (usize i = 0; i < TABS.size(); ++i) {
+                    if (kit::detail::has_keyboard_focus(kit::widget_id(TABS[i].key))) {
+                        if (i + 1 < TABS.size() && kit::key_chord_pressed(key::RIGHT)) {
+                            mTab = TABS[i + 1].which;
+                        } else if (i > 0 && kit::key_chord_pressed(key::LEFT)) {
+                            mTab = TABS[i - 1].which;
+                        }
+                    }
+                }
+            }
+        }
+        const kit::button_props open = {.label = "Open Project...", .height = kit::control_height::TINY};
+        math::vec2 size = kit::measure(open, kit.metrics(), tokens);
+        size.x = std::min(size.x, std::floor(row.width() * 0.35f));
+        // In a narrow window share the space before Open. text_in cuts each label at its last fitting character.
+        const f32 available = std::max(0.0f, row.width() - size.x - tokens.px(kit::metric::GAP_ROW));
+        const f32 limit = std::floor(available / static_cast<f32>(TABS.size()));
         f32 left = row.min.x;
         for (const tab_text &item : TABS) {
             // As wide as the title of the open tab, so nothing moves when another one opens.
             const f32 text = std::ceil(kit.metrics().measure(kit::type_role::HEADING, item.text).x);
-            const f32 width = text + 2.0f * tokens.px(kit::metric::PAD_TAB) + line;
+            const f32 width = std::min(limit, text + 2.0f * tokens.px(kit::metric::PAD_TAB) + line);
             const kit::rect area{math::vec2(left, row.min.y), math::vec2(left + width, row.max.y - line)};
             if (draw_tab(item.key, item.text, area, mTab == item.which)) {
                 mTab = item.which;
@@ -600,8 +639,9 @@ namespace conjure::editor::ui {
             left += width;
         }
 
-        const kit::button_props open = {.label = "Open Project...", .height = kit::control_height::TINY};
-        const math::vec2 size = kit::measure(open, kit.metrics(), tokens);
+        if (before != mTab && mTab != tab::RECENT) {
+            context.examples().refresh();
+        }
         const math::vec2 corner(row.max.x - size.x, kit::centre_in(row.min.y, row.height() - line, size.y));
         const bool usable = project_flow::can_pick_project();
         bool pressed = false;
@@ -613,7 +653,11 @@ namespace conjure::editor::ui {
                 const std::string &unavailable = kit.picker().unavailable;
                 const std::string_view reason = unavailable.empty() ?
                   std::string_view("There is no file picker here.") : std::string_view(unavailable);
-                kit::tooltip(std::format("{} File > Open Project... takes a typed path.", reason));
+                if (mPickerReason != reason) {
+                    mPickerReason = reason;
+                    mPickerHint = std::format("{} File > Open Project... takes a typed path.", reason);
+                }
+                (void) kit::tooltip(mPickerHint);
             }
         }
         if (pressed && usable) {
@@ -691,7 +735,6 @@ namespace conjure::editor::ui {
     void start_screen::draw_new(editor_context &context, const kit::rect &area) {
         const kit::kit_context &kit = kit::require_kit();
         const kit::token_set &tokens = kit.tokens();
-        mNewProject->refresh(context);
         bool create = mNewProject->draw(area.min, area.width(), false);
         // Where the form ended: the layout goes on a row's gap below it.
         const f32 bottom = kit::layout_cursor().y - tokens.px(kit::metric::GAP_ROW);

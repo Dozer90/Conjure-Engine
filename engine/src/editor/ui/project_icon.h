@@ -105,11 +105,20 @@ namespace conjure::editor::ui {
             [[nodiscard]] u64 show(editor_context &context, std::string_view projectFile, u32 side);
 
             /// <summary>
+            /// An Example Projects cover from its bundled picture instead of a recent project file. Keeps
+            /// the whole rectangular image for cropping at the size of the card.
+            /// </summary>
+            [[nodiscard]] u64 cover(editor_context &context, std::string_view picture) {
+                return request(context, picture, 0, true);
+            }
+
+            /// <summary>
             /// Has every icon read again when it is next shown. What is there stays until then.
             /// </summary>
             void ask_again() noexcept;
 
         private:
+            [[nodiscard]] u64 request(editor_context &context, std::string_view path, u32 side, bool cover);
             void take_finished(editor_context &context);
             void let_go(editor_context &context, shown_picture &entry);
     };

@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
@@ -7,13 +8,16 @@
 #include "editor_test_support.h"
 
 #include "editor/ui/display_text.h"
+#include "editor/ui/example_projects.h"
 #include "editor/ui/path_text.h"
 #include "editor/ui/project_flow.h"
+#include "editor/ui/project_icon.h"
 #include "editor/ui/ui_common.h"
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 #include "ui/picture_test_support.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/image.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
@@ -40,6 +44,7 @@
 #include <fstream>
 #include <optional>
 #include <semaphore>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -283,6 +288,124 @@ namespace {
           {(folders.path() / "three").generic_string(), "Three"},
         });
     }
+
+    // Invalidate the borrowed ID at the beginning of each operation. A call must already
+    // have its own ID, even when the list changes during a click.
+    class sample_source final : public example_packs {
+        public:
+            example_pack row = {
+              .id = "grid-sweeper",
+              .name = "Grid Sweeper",
+              .description = "Pilot a drone across three puzzle boards. Collect the relics and reach the dock.",
+              .summary = "A drone puzzle in three flights",
+              .picture = "offline.jxl",
+              .bytes = 169406
+            };
+            std::string requested = {};
+            u32 downloads = 0;
+            u32 cancellations = 0;
+            u32 removals = 0;
+            bool refuse = false;
+
+            [[nodiscard]] std::span<const example_pack> entries() const noexcept override {
+                return {&row, 1};
+            }
+
+            [[nodiscard]] u64 revision() const noexcept override {
+                return removals;
+            }
+
+            void tick() override {}
+            void refresh() override {}
+
+            core::result<void> download(std::string_view id) override {
+                remember(id);
+                ++downloads;
+                if (refuse) {
+                    return core::make_error(core::error_code::IO_FAILURE, "No connection. Check your network.");
+                }
+                row.error.clear();
+                row.state = example_state::DOWNLOADING;
+                return core::result<void>::success();
+            }
+
+            void cancel(std::string_view id) override {
+                remember(id);
+                ++cancellations;
+                row.state = example_state::AVAILABLE;
+            }
+
+            core::result<void> uninstall(std::string_view id) override {
+                remember(id);
+                ++removals;
+                row.state = example_state::AVAILABLE;
+                return core::result<void>::success();
+            }
+
+        private:
+            void remember(std::string_view id) {
+                row.id.front() = '?';
+                requested = id;
+                row.id.front() = 'g';
+            }
+    };
+
+    class sample_list final {
+        public:
+            editor_test::headless_editor editor{without_project()};
+            sample_source service = {};
+            kit_test::kit_test_frame frame{math::vec2(1280.0f, 800.0f)};
+            recent_icons pictures = {};
+            example_projects examples = {};
+            std::string selected = {};
+
+            sample_list() {
+                ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+                draw();
+                draw();
+            }
+
+            void draw() {
+                frame.frame([this] {
+                    const f32 scale = frame.kit().tokens().scale;
+                    const kit::rect area{{24.0f, 24.0f}, {24.0f + 510.0f * scale, 24.0f}};
+                    auto choice = examples.draw(editor.context(), service, pictures, area);
+                    if (!choice.empty()) {
+                        selected = choice;
+                    }
+                });
+            }
+
+            void click_button(std::string_view key) {
+                const auto centre = recorded(key).bounds.centre();
+                frame.set_mouse(centre, false);
+                draw();
+                frame.set_mouse(centre, true);
+                draw();
+                frame.set_mouse(centre, false);
+                draw();
+                draw();
+            }
+
+            void right_click(const math::vec2 &position) {
+                frame.set_mouse(position, false);
+                draw();
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+                draw();
+                ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+                draw();
+                draw();
+                draw();
+            }
+
+            void key_press(ImGuiKey key) {
+                kit_test::key(key, true);
+                draw();
+                kit_test::key(key, false);
+                draw();
+                draw();
+            }
+    };
 }
 
 TEST_SUITE("editor/ui/start_screen") {
@@ -1722,5 +1845,183 @@ TEST_SUITE("editor/ui/start_screen") {
         CHECK(drawn.max.x <= row.bounds.max.x);
         CHECK(drawn.min.y >= row.bounds.min.y);
         CHECK(drawn.max.y <= row.bounds.max.y);
+    }
+
+    TEST_CASE("start_screen - #541 three tabs share the row and Ctrl+Tab cycles them in order") {
+        editor_test::headless_editor editor(without_project());
+        start_screen screen = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 900.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, screen, scope);
+        draw_frame(editor, screen, scope);
+        CHECK(recorded(start_screen::NEW_TAB_KEY).line == kit::colour_token::ACCENT);
+        kit_test::key(ImGuiMod_Ctrl, true);
+        draw_frame(editor, screen, scope);
+        for (const auto key : {
+          start_screen::RECENT_TAB_KEY, start_screen::EXAMPLES_TAB_KEY, start_screen::NEW_TAB_KEY
+        }) {
+            press(editor, screen, scope, ImGuiKey_Tab);
+            CHECK(recorded(key).line == kit::colour_token::ACCENT);
+        }
+        kit_test::key(ImGuiMod_Ctrl, false);
+        draw_frame(editor, screen, scope);
+        for (const f32 scale : {1.0f, 1.5f, 2.0f}) {
+            CAPTURE(scale);
+            scope.set_display_size(math::vec2(420.0f, 600.0f));
+            uiKit.kit().apply_theme(editor.context().themes().active(), scale);
+            draw_frame(editor, screen, scope);
+            click(editor, screen, scope, recorded(start_screen::EXAMPLES_TAB_KEY).id);
+            const auto &examples = recorded(start_screen::EXAMPLES_TAB_KEY);
+            CHECK(record().text_of(examples) == "Example Projects");
+            CHECK(examples.line == kit::colour_token::ACCENT);
+            CHECK(recorded(start_screen::RECENT_TAB_KEY).bounds.max.x <= examples.bounds.min.x);
+            CHECK(examples.bounds.max.x <= recorded(start_screen::NEW_TAB_KEY).bounds.min.x);
+            CHECK(recorded(start_screen::NEW_TAB_KEY).bounds.max.x <= recorded(start_screen::OPEN_KEY).bounds.min.x);
+            CHECK(recorded(start_screen::OPEN_KEY).bounds.max.x <= 420.0f);
+            CHECK(record().find(start_screen::CREATE_KEY) == nullptr);
+        }
+    }
+
+    TEST_CASE("start_screen - #541 the arrow keys choose the adjacent tab when the strip has focus") {
+        editor_test::headless_editor editor(without_project());
+        start_screen screen = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 900.0f));
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, screen, scope);
+        draw_frame(editor, screen, scope);
+        for (usize i = 0; i < 8; ++i) {
+            press(editor, screen, scope, ImGuiKey_Tab);
+            if (recorded(start_screen::EXAMPLES_TAB_KEY).has(kit::item_state_flags::FOCUSED)) {
+                break;
+            }
+        }
+        REQUIRE(recorded(start_screen::EXAMPLES_TAB_KEY).has(kit::item_state_flags::FOCUSED));
+        press(editor, screen, scope, ImGuiKey_LeftArrow);
+        CHECK(recorded(start_screen::RECENT_TAB_KEY).line == kit::colour_token::ACCENT);
+        press(editor, screen, scope, ImGuiKey_RightArrow);
+        CHECK(recorded(start_screen::EXAMPLES_TAB_KEY).line == kit::colour_token::ACCENT);
+    }
+
+    TEST_CASE("start_screen - #541 download is explicit with a retry and cancel on the same card") {
+        sample_list shown;
+        auto &source = shown.service;
+        REQUIRE(source.downloads == 0);
+        CHECK(record().text_of(recorded("example")).find("Grid Sweeper Pilot a drone") != std::string_view::npos);
+        CHECK(record().text_of(recorded("example")).find("165.4 KB") != std::string_view::npos);
+        CHECK(record().text_of(recorded("download")) == "Download");
+        CHECK(recorded("download").fill == kit::colour_token::ACCENT_FILL);
+        source.row.disabledReason = "No local archive.";
+        shown.draw();
+        CHECK(recorded("download").has(kit::item_state_flags::DISABLED));
+        shown.click_button("download");
+        CHECK(source.downloads == 0);
+        source.row.disabledReason.clear();
+        source.refuse = true;
+        shown.click_button("download");
+        REQUIRE(source.downloads == 1);
+        CHECK(source.requested == "grid-sweeper");
+        const auto *error = find_text(kit::widget_kind::LABEL, "No connection. Check your network.");
+        REQUIRE(error != nullptr);
+        CHECK(error->text == kit::colour_token::ERR);
+        CHECK(error->bounds.max.y < recorded("download").bounds.min.y);
+        source.refuse = false;
+        shown.click_button("download");
+        CHECK(source.downloads == 2);
+        CHECK(record().text_of(recorded("example")).find("0%") != std::string_view::npos);
+        source.row.received = 72000;
+        shown.draw();
+        CHECK(record().find("download") == nullptr);
+        CHECK(find_text(kit::widget_kind::LABEL, "No connection. Check your network.") == nullptr);
+        CHECK(record().text_of(recorded("example")).find("42%") != std::string_view::npos);
+        CHECK(record().text_of(recorded("example")).find("Downloading") != std::string_view::npos);
+        CHECK(record().text_of(recorded("cancel_download")) == "Cancel");
+        source.row.received = source.row.bytes;
+        shown.draw();
+        CHECK(record().text_of(recorded("example")).find("100%") != std::string_view::npos);
+        shown.click_button("cancel_download");
+        CHECK(source.cancellations == 1);
+        CHECK(source.requested == "grid-sweeper");
+        CHECK(record().find("download") != nullptr);
+        source.row.error = "The connection was lost.";
+        shown.draw();
+        REQUIRE(find_text(kit::widget_kind::LABEL, source.row.error) != nullptr);
+        CHECK(source.downloads == 2);
+    }
+
+    TEST_CASE("start_screen - #541 installed gives New Project or Uninstall from the picture or button") {
+        sample_list shown;
+        auto &source = shown.service;
+        shown.right_click(recorded("example").bounds.centre());
+        CHECK(record().find("uninstall") == nullptr);
+        source.row.state = example_state::INSTALLED;
+        shown.draw();
+        REQUIRE(record().text_of(recorded("example")).find("Installed") != std::string_view::npos);
+        CHECK(record().text_of(recorded("use_example")) == "New Project...");
+        CHECK(recorded("use_example").fill == kit::colour_token::ACCENT_FILL);
+        const auto uninstall = [&] {
+            CHECK(record().text_of(recorded("uninstall")) == "Uninstall");
+            shown.click_button("uninstall");
+            CHECK(source.removals == 1);
+            CHECK(source.requested == "grid-sweeper");
+            CHECK(shown.selected.empty());
+            CHECK(record().find("download") != nullptr);
+        };
+        SUBCASE("start from the installed template") {
+            shown.click_button("use_example");
+            CHECK(shown.selected == "grid-sweeper");
+            CHECK(source.removals == 0);
+        }
+        SUBCASE("the picture") {
+            shown.right_click(recorded("example").bounds.min + math::vec2(20.0f));
+            uninstall();
+        }
+        SUBCASE("the button") {
+            shown.right_click(recorded("use_example").bounds.centre());
+            uninstall();
+        }
+        SUBCASE("the copy is in use") {
+            source.row.disabledReason = "Another editor is copying this example.";
+            shown.right_click(recorded("example").bounds.centre());
+            CHECK(recorded("uninstall").has(kit::item_state_flags::DISABLED));
+            shown.click_button("uninstall");
+            CHECK(source.removals == 0);
+        }
+    }
+
+    TEST_CASE("start_screen - #541 both keyboard shortcuts open the installed example menu") {
+        sample_list shown;
+        shown.service.row.state = example_state::INSTALLED;
+        shown.draw();
+        shown.key_press(ImGuiKey_Tab);
+        REQUIRE(recorded("use_example").has(kit::item_state_flags::FOCUSED));
+        SUBCASE("Menu") {
+            shown.key_press(ImGuiKey_Menu);
+        }
+        SUBCASE("Shift+F10") {
+            kit_test::key(ImGuiMod_Shift, true);
+            shown.draw();
+            shown.key_press(ImGuiKey_F10);
+            kit_test::key(ImGuiMod_Shift, false);
+            shown.draw();
+        }
+        REQUIRE(record().text_of(recorded("uninstall")) == "Uninstall");
+        CHECK(shown.service.removals == 0);
+    }
+
+    TEST_CASE("start_screen - #541 every steady example state draws without allocating") {
+        sample_list shown;
+        for (const f32 scale : {1.0f, 1.5f, 2.0f}) {
+            shown.frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            for (const auto state : {example_state::AVAILABLE, example_state::DOWNLOADING, example_state::INSTALLED}) {
+                shown.service.row.state = state;
+                for (usize i = 0; i < 4; ++i) {
+                    shown.draw();
+                }
+                CHECK(recorded("example").bounds.height() == doctest::Approx(158.0f * scale));
+                CONJURE_CHECK_NO_ALLOCATIONS(shown.draw());
+            }
+        }
     }
 }

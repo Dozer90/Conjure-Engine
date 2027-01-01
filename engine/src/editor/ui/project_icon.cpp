@@ -137,13 +137,17 @@ namespace conjure::editor::ui {
     }
 
     u64 recent_icons::show(editor_context &context, std::string_view projectFile, u32 side) {
+        return request(context, projectFile, side, false);
+    }
+
+    u64 recent_icons::request(editor_context &context, std::string_view projectFile, u32 side, bool coverImage) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         core::jobs::job_system *jobs = context.engine_context().jobs;
         if (mBackend == nullptr || jobs == nullptr || projectFile.empty()) {
             return 0;
         }
         const u32 wantedSide = std::clamp(side, 1u, asset_pictures::MAX_SIDE);
-        if (wantedSide != mSide) {
+        if (!coverImage && wantedSide != mSide) {
             ask_again();
             mSide = wantedSide;
         }
@@ -166,13 +170,19 @@ namespace conjure::editor::ui {
             entry.wanted = false;
             mReading = true;
             // LOW, as the recent projects' files are looked up: a main-thread wait never runs it inside a frame.
-            (void) jobs->schedule([shared = mReads, file = found->first, pixels = mSide]() {
+            (void) jobs->schedule([shared = mReads, file = found->first, pixels = mSide, coverImage]() {
                 reads::finished done = {.projectFile = file};
                 if (core::jobs::is_main_thread()) {
                     // The queue was full, so it ran inline. Not in a frame.
                     done.skipped = true;
-                } else if (auto read = read_recent_icon(support::path_from_utf8(file), pixels); read.has_value()) {
-                    done.texture = std::move(read).value();
+                } else {
+                    const auto path = support::path_from_utf8(file);
+                    auto read = coverImage ?
+                      renderer::texture_asset::load_from_file(path, renderer::texture_colour_space::SRGB, false) :
+                      read_recent_icon(path, pixels);
+                    if (read.has_value()) {
+                        done.texture = std::move(read).value();
+                    }
                 }
                 const std::scoped_lock lock(shared->mutex);
                 shared->done = std::move(done);
@@ -182,6 +192,7 @@ namespace conjure::editor::ui {
 #else
         (void) context;
         (void) projectFile;
+        (void) coverImage;
         (void) side;
         return 0;
 #endif

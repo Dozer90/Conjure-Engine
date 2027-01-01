@@ -753,6 +753,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/folder_picker.h
     ui/include_files.cpp
     ui/include_files.h
+    ui/example_projects.cpp
+    ui/example_projects.h
     ui/new_project_form.cpp
     ui/new_project_form.h
     ui/editor_workspace_script_menus.cpp

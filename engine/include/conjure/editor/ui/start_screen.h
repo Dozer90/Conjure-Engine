@@ -19,11 +19,12 @@
 // The start screen (docs/design/04_editor.md 3.14, code sweep F105, #469): what the workspace shows instead of the
 // dockspace, the panels and the status bar while no project is open (an editor started without --project, or a windowed
 // one whose --project could not be opened: the first draw shows why, editor_host::startup_problem, as the Open
-// problem). Under Conjure's wordmark and the version are two tabs. Recent Projects lists the recent projects of the
+// problem). Under Conjure's wordmark and the version are three tabs. Recent Projects lists the recent projects of the
 // user configuration (editor_user_settings::recentProjects, most recent first), each with its icon (the picture its
 // file names, or Conjure's), its file and when it was last opened; one whose folder no longer holds a project file is
 // dimmed and marked missing. A click or Enter opens a project; its context menu also shows it in the file manager or
-// takes it off the list. New Project holds the form that File > New Project shows too (project.create, then
+// takes it off the list. Example Projects offers games to start from. New Project holds the form that File > New
+// Project shows too (project.create, then
 // project.open). Open Project... beside the tabs asks the system's file dialog for a .cnjr file. Opening restarts the
 // engine at the end of the frame (editor_application), which brings a new UI layer, a new workspace and a new start
 // screen. It is drawn with the widget kit (docs/design/04b_editor_widget_kit.md 3.16.11), in a column centred in the
@@ -35,6 +36,7 @@ namespace conjure::editor::kit {
 
 namespace conjure::editor::ui {
     class new_project_form;
+    class example_projects;
     class recent_icons;
 
     namespace project_flow {
@@ -68,6 +70,7 @@ namespace conjure::editor::ui {
             /// scope of its index (kit::id_scope), and the menu's items follow.
             /// </summary>
             static constexpr std::string_view RECENT_TAB_KEY = "recent_tab";
+            static constexpr std::string_view EXAMPLES_TAB_KEY = "examples_tab";
             static constexpr std::string_view NEW_TAB_KEY = "new_tab";
             static constexpr std::string_view OPEN_KEY = "open_project";
             static constexpr std::string_view RECENT_ROW_KEY = "recent";
@@ -82,6 +85,7 @@ namespace conjure::editor::ui {
         private:
             enum class tab : u8 {
                 RECENT = 0,
+                EXAMPLES,
                 NEW
             };
 
@@ -92,6 +96,9 @@ namespace conjure::editor::ui {
             std::unique_ptr<recent_icons> mIcons{};         // the pictures of the rows that are drawn, read by a job
             std::unique_ptr<kit::wordmark> mWordmark{};         // keeps the flame's mesh between frames
             std::unique_ptr<new_project_form> mNewProject{};    // the New Project tab's fields
+            std::unique_ptr<example_projects> mExamples{};
+            std::string mPickerReason = {};
+            std::string mPickerHint = {};
             std::string mOpenProblem = "";
             std::string mNewProblem = "";
             std::string mRecentProblem = "";
@@ -200,9 +207,9 @@ namespace conjure::editor::ui {
             void take_files();
 
             /// <summary>
-            /// The two tabs from the left of 'row' and Open Project... at its right end.
+            /// The three tabs from the left of 'row' and Open Project... at its right end.
             /// </summary>
-            void draw_tabs(editor_context &context, const kit::rect &row);
+            void draw_tabs(editor_context &context, const kit::rect &row, bool busy);
 
             void ask_for_project(editor_context &context);
 
