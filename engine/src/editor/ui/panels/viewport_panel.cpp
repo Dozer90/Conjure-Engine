@@ -1361,7 +1361,7 @@ namespace conjure::editor::ui {
         }
         mSurfaceActive = active;
         const bool gizmoBusy = gizmoUsed || mGizmo.is_over() || mGizmo.is_dragging();
-        const bool lightUsed = !context.editing_prefab() && draw_light_handles(
+        const bool lightUsed = draw_light_handles(
           context, picture, hovered && !gizmoBusy && !dragging && !menuWasOpen && !cameraDragging &&
             !mNavigationKeys && !kit::any_popup_open() && !kit::application_focus_lost()
         );
@@ -2091,7 +2091,8 @@ namespace conjure::editor::ui {
 
     void viewport_panel::draw_object_shapes(editor_context &context, const kit::rect &picture) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        if (!context.viewed_prefab() && !mItems->volumes().empty() && !picture.empty()) {
+        const bool previewOnly = context.viewed_prefab() && !context.editing_prefab();
+        if (!previewOnly && !mItems->volumes().empty() && !picture.empty()) {
             if (!mLightHandles) {
                 mLightHandles = std::make_unique<light_handles>();
             }
@@ -2104,7 +2105,7 @@ namespace conjure::editor::ui {
         }
         const std::span<const object_shape> shapes = mItems->shapes();
         const auto &flags = panel_flags(context);
-        if (!flags.icons || (context.viewed_prefab() && !flags.gizmos) || shapes.empty()) {
+        if (!flags.icons || (previewOnly && !flags.gizmos) || shapes.empty()) {
             return;
         }
         // The marks reach past the view's far limit, which fits the scene's objects and not a camera's view: without a

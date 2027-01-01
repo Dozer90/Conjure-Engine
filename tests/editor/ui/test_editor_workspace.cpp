@@ -38,6 +38,7 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
+#include "conjure/ecs/world.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_camera.h"
@@ -96,6 +97,11 @@
 #include "conjure/modules/module_registrar.h"
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+#include "conjure/renderer/components.h"
+#include "conjure/renderer/light.h"
+#endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
 #include "conjure/scripting/null_script_host.h"
@@ -1595,7 +1601,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Edit", "Delete selection"));
-        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Edit", "Scene Settings"));
+        (void) open_menu(editor, workspace, scope, "Edit");
+        CHECK(uiKit.kit().record().find("Scene Settings") == nullptr);
+        close_menus(editor, workspace, scope);
         CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Entity", "Create prefab..."));
         CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Entity", "Duplicate"));
         click_menu(editor, workspace, scope, "Edit", "Create entity");
@@ -1611,9 +1619,140 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(view.world.entity_count() == 2);
         CHECK(context.world().entity_count() == 1);
         CHECK(context.undo().size() == count);
+        view.selection.select_scene();
+        draw_frame(editor, workspace, scope);
+        const auto &record = uiKit.kit().record();
+        CHECK(std::ranges::any_of(record.items(), [&](const kit::record_item &row) {
+            return row.kind == kit::widget_kind::EMPTY_STATE &&
+              record.text_of(row) == "Return to the scene to change its settings.";
+        }));
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - a prefab light dot and volume pin each drag in one local Undo") {
+        using lamp = renderer::light_component;
+        using box = renderer::post_process_volume_component;
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto id = editor.create_entity("Lantern");
+        const auto source = context.scene().find_guid(core::uuid::parse(id).value());
+        lamp point = {};
+        point.lightData.type = renderer::light_type::POINT;
+        point.lightData.range = 2.0f;
+        box volume = {};
+        volume.size = math::vec3(4.0f);
+        CONJURE_REQUIRE_OK(context.world().add<lamp>(source, point));
+        CONJURE_REQUIRE_OK(context.world().add<box>(source, volume));
+        editor.pump(1);
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", id}, {"path", "Lantern"}}));
+        select_only(editor, id);
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        frame();
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        view.camera.set_look_at(math::vec3(0, 0, 10), math::vec3(0.0f));
+        view.camera.set_orthographic(true);
+        view.camera.set_orthographic_height(12.0f);
+        view.flags.icons = true;
+        view.flags.gizmos = true;
+        frame();
+        frame();
+        const auto &record = uiKit.kit().record();
+        const auto pointer = [&](math::vec2 position, bool down) {
+            scope.set_mouse(position, down);
+            frame();
+        };
+        const auto select = CONJURE_REQUIRE_NOT_NULL(record.find(toolbar_panel::TOOL_KEYS[0])).bounds.centre();
+        pointer(select, false);
+        pointer(select, true);
+        pointer(select, false);
+        const auto picture = CONJURE_REQUIRE_NOT_NULL(record.find(viewport_panel::SURFACE_KEY)).bounds;
+        const auto metre = picture.height() / 12.0f;
+        // The range dot lies between X and Y. The positive X pin sits 26 logical pixels past the box face.
+        const auto diagonal = glm::normalize(math::vec2(1.0f, -1.0f));
+        const auto dot = picture.centre() + diagonal * (2.0f * metre);
+        const auto pin = picture.centre() + math::vec2(2.0f * metre + 26.0f * uiKit.kit().tokens().scale, 0.0f);
+        const auto levelSteps = context.undo().size();
+        const auto revision = context.revision();
+        const auto levelEdits = context.scene_edits();
+        const auto levelUnchanged = [&] {
+            const auto &world = context.world();
+            CHECK(CONJURE_REQUIRE_NOT_NULL(world.get<lamp>(source)) == point);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(world.get<box>(source)) == volume);
+            CHECK(context.revision() == revision);
+            CHECK(context.scene_edits() == levelEdits);
+            CHECK(context.undo().size() == levelSteps);
+            CHECK_FALSE(context.undo().has_transaction(0));
+        };
+        const auto drag = [&](math::vec2 from, math::vec2 movement) {
+            REQUIRE(picture.contains(from + movement));
+            pointer(from, false);
+            pointer(from, true);
+            pointer(from + movement * 0.5f, true);
+            REQUIRE(view.history.has_transaction(0));
+            CHECK(view.path.ends_with('*'));
+            pointer(from + movement, true);
+            levelUnchanged();
+        };
+        const ecs::world &draft = view.world;
+        const auto lightOf = [&] { return CONJURE_REQUIRE_NOT_NULL(draft.get<lamp>(view.root)); };
+        const auto boxOf = [&] { return CONJURE_REQUIRE_NOT_NULL(draft.get<box>(view.root)); };
+        REQUIRE(lightOf() == point);
+        REQUIRE(boxOf() == volume);
+        REQUIRE(view.history.size() == 0);
+        bool cancelled = false;
+        SUBCASE("point range") {
+            drag(dot, diagonal * metre);
+            pointer(dot + diagonal * metre, false);
+            CHECK(lightOf().lightData.range == doctest::Approx(3.0f).epsilon(0.02));
+            CHECK(boxOf() == volume);
+        }
+        SUBCASE("one face changes size and offset together") {
+            const auto right = math::vec2(metre, 0.0f);
+            drag(pin, right);
+            pointer(pin + right, false);
+            CHECK(boxOf().size.x == doctest::Approx(5.0f).epsilon(0.02));
+            CHECK(boxOf().offset.x == doctest::Approx(0.5f).epsilon(0.05));
+            CHECK(lightOf() == point);
+        }
+        SUBCASE("Escape cancels the drag without leaving the prefab") {
+            drag(dot, diagonal * metre);
+            press_escape(editor, workspace, scope);
+            REQUIRE(context.prefab_depth() == 1);
+            pointer(dot, false);
+            cancelled = true;
+        }
+        SUBCASE("closing the viewport finishes the local drag") {
+            drag(dot, diagonal * metre);
+            REQUIRE(workspace.close_panel("viewport"));
+            frame();
+            REQUIRE_FALSE(view.history.has_transaction(0));
+            pointer(dot, false);
+            CHECK(lightOf().lightData.range == doctest::Approx(3.0f).epsilon(0.02));
+        }
+        REQUIRE_FALSE(view.history.has_transaction(0));
+        if (cancelled) {
+            CHECK(view.history.size() == 0);
+        } else {
+            REQUIRE(view.history.size() == 1);
+            CHECK(view.dirty);
+            CHECK(view.humanEdits);
+            CHECK(view.path.ends_with('*'));
+            levelUnchanged();
+            click_menu(editor, workspace, scope, "Edit", "Undo");
+        }
+        CHECK_FALSE(view.history.can_undo());
+        CHECK_FALSE(view.dirty);
+        CHECK_FALSE(view.path.ends_with('*'));
+        CHECK(lightOf() == point);
+        CHECK(boxOf() == volume);
+        levelUnchanged();
+    }
+
     TEST_CASE("editor_workspace - box and control pick, duplicate, focus and delete in the prefab picture") {
         editor_test::headless_editor editor = {};
         const auto root = editor.create_entity("Pair");

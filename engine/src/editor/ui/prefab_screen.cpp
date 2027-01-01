@@ -6,6 +6,7 @@
 #include "editor/core/scene_view_items.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/light_handles.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/panels/inspector_selection.h"
 #include "editor/ui/scene_picture.h"
@@ -91,8 +92,9 @@ namespace conjure::editor::ui {
         }
         mDrawn = false;
         mOpen = {};
-        mBack = !mViewport.mBox && !mHadPopup && !kit::any_popup_open() && !kit::text_input_active() &&
-          !context.scene_flying() && kit::key_pressed(platform::key::ESCAPE);
+        const bool handle = mViewport.mLightHandles && mViewport.mLightHandles->is_dragging();
+        mBack = !mViewport.mBox && !handle && !mHadPopup && !kit::any_popup_open() &&
+          !kit::text_input_active() && !context.scene_flying() && kit::key_pressed(platform::key::ESCAPE);
         return changed;
     }
 
@@ -159,9 +161,16 @@ namespace conjure::editor::ui {
 
     void prefab_screen::release(editor_context &context) {
         const auto *front = context.viewed_prefab();
-        if (front && !mPages.empty() && mPages.back()->token == front->token && mViewport.gizmo().is_dragging()) {
+        const bool handle = mViewport.mLightHandles && mViewport.mLightHandles->is_dragging();
+        if ((handle || mViewport.gizmo().is_dragging()) && front && !mPages.empty() &&
+          mPages.back()->token == front->token) {
             if (const prefab_target target(context, front->address()); target) {
-                mViewport.gizmo().end_drag(context);
+                if (mViewport.gizmo().is_dragging()) {
+                    mViewport.gizmo().end_drag(context);
+                }
+                // A hidden viewport cannot see the release. Close a held light or volume step in its draft.
+                mViewport.clear_picture_input(context);
+                return;
             }
         }
         mViewport.clear_picture_input(context);

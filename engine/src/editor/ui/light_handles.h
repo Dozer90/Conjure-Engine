@@ -28,7 +28,7 @@ namespace conjure::editor::ui {
     class gizmo_controller;
     struct light_field;
 
-    // A Scene-only drag keeps the field and grab geometry by value. An intervening command
+    // A drag keeps the document token and grab geometry by value. An intervening command
     // can move components or remove the light or volume altogether.
     class light_handles {
         private:
@@ -39,6 +39,7 @@ namespace conjure::editor::ui {
             };
 
             struct drag {
+                core::uuid document = {};
                 scene_moment moment = {};
                 core::uuid guid = {};
                 ecs::entity entity = {};

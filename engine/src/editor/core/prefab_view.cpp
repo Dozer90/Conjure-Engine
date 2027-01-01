@@ -113,9 +113,10 @@ namespace conjure::editor {
         if (mHistory != view.history.revision() && !view.history.has_transaction(0)) {
             view.update_mark();
             view.humanEdits = view.dirty && (local || view.humanEdits);
-            if (view.dirty != mWasDirty) {
-                mContext->refresh_prefab_titles();
-            }
+        }
+        // A drag can mark the draft dirty several frames before its transaction enters the history.
+        if (view.dirty != mWasDirty) {
+            mContext->refresh_prefab_titles();
         }
         if (mRevision != view.revision) {
             view.refresh();

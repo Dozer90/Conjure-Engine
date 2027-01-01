@@ -52,6 +52,16 @@ namespace conjure::editor::ui {
     };
 
     namespace {
+        // Drafts have their own opening token and revision. Only the level changes Play state
+        // or counts edits separately from other commands.
+        [[nodiscard]] scene_moment play_moment(const editor_context &context) {
+            return context.editing_prefab() ? scene_moment{} : context.moment();
+        }
+
+        [[nodiscard]] u64 edit_count(const editor_context &context) {
+            return context.editing_prefab() ? context.revision() : context.scene_edits();
+        }
+
         constexpr light_field SUN_TURN{"Sun elevation", "transform.rotation", nullptr, true};
         constexpr light_field RANGE_FIELD{"Range", "conjure.renderer.light.lightData.range", &object_shape::range};
         constexpr light_field INNER_RANGE{"Inner Range", "conjure.renderer.light.lightData.innerRange",
@@ -333,7 +343,8 @@ namespace conjure::editor::ui {
 
     bool light_handles::matches(editor_context &context, const shape_target *light, bool showVolume) const {
         const drag &held = *mDrag;
-        if (held.moment != context.moment() || held.guid != context.selection().primary() ||
+        if (held.document != context.scene_token() || held.moment != play_moment(context) ||
+          held.guid != context.selection().primary() ||
           context.scene().find_guid(held.guid) != held.entity ||
           !context.world().has_raw(held.entity, held.component)) {
             return false;
@@ -399,9 +410,9 @@ namespace conjure::editor::ui {
             held.transaction = true;
             held.wasDirty = context.scene_dirty();
             held.expectedRevision = context.revision();
-            held.expectedEdits = context.scene_edits();
+            held.expectedEdits = edit_count(context);
             ++mSession;
-        } else if (!held.pin && !held.sun && context.scene_edits() != held.expectedEdits) {
+        } else if (!held.pin && !held.sun && edit_count(context) != held.expectedEdits) {
             // Another edit may have arrived after the Scene walk. Never write over it on Escape.
             const auto current = support::run_command(context, "component.get", core::json::object({
               {"entity", held.guid.to_string()}, {"path", held.field->path}
@@ -480,19 +491,19 @@ namespace conjure::editor::ui {
     }
 
     void light_handles::end_drag(editor_context &context) {
-        if (mDrag && mDrag->transaction) {
+        if (mDrag && mDrag->transaction && mDrag->document == context.scene_token()) {
             // A scene change can already have cleared the history and its open transactions.
             const undo_entry *open = context.undo().transaction_of(0);
             if (open != nullptr && open->label == mDrag->field->label) {
                 const bool atStart = mDrag->sun ? mDrag->sun->last == mDrag->sun->initial.local :
                   mDrag->last == mDrag->initial;
-                if (atStart && mDrag->moment == context.moment()) {
+                if (atStart && mDrag->moment == play_moment(context)) {
                     // Do this before closing. Even a no-op step would otherwise evict the redo tail.
                     // In Play the live edits were attributed to Gizmo but recording was frozen.
                     const bool restored = context.undo().frozen() ? open->undo.empty() && open->redo.empty() :
                       context.undo().discard_restored_step(0, mSession);
                     if (restored && !mDrag->wasDirty && context.revision() == mDrag->expectedRevision &&
-                      context.scene_edits() == mDrag->expectedEdits) {
+                      edit_count(context) == mDrag->expectedEdits) {
                         context.set_scene_dirty(false);
                     }
                 }
@@ -573,7 +584,8 @@ namespace conjure::editor::ui {
         const auto ray = camera.screen_ray((*mouse - picture.min) / picture.size(), aspect);
         if (!held) {
             drag start = {};
-            start.moment = context.moment();
+            start.document = context.scene_token();
+            start.moment = play_moment(context);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             if (pin) {
                 start.guid = volume->guid;

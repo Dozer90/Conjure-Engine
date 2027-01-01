@@ -1278,8 +1278,6 @@ namespace conjure::editor::ui {
         }
         if (target) {
             (void) kit::tooltip("Return to the scene to change preferences.");
-            (void) item("Scene Settings", {}, false);
-            (void) kit::tooltip("Return to the scene to change its settings.");
         }
     }
 
