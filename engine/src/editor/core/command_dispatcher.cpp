@@ -1095,14 +1095,17 @@ namespace conjure::editor {
         }
 
         const auto *target = mContext->editing_prefab();
+        const bool documentFile = target && ((mSuppressRecording > 0 && files.edit) ||
+          (mBatch && !mBatch->documentFileStep.empty() && mBatch->documentFileStep == request.command));
         if (&mContext->dispatcher() != this ||
             (target && (target != mContext->viewed_prefab() || request.clientId != 0 ||
-              !support::draft_command(request.command)))) {
+              !(support::draft_command(request.command) || documentFile)))) {
             return make_error_response(id, protocol_error_code::BUSY, "This action cannot edit the open prefab.");
         }
         if (target && !has_flag(descriptor->flags, command_flags::READ_ONLY) &&
           (request.command.starts_with("entity.") || request.command.starts_with("component.") ||
-          request.command.starts_with("history.")) && !target->can_edit(*mContext)) {
+          request.command.starts_with("script.") || request.command.starts_with("history.") || documentFile) &&
+          !target->can_edit(*mContext)) {
             return make_error_response(id, protocol_error_code::BUSY, "This prefab is read-only.");
         }
         if (!target && mContext->viewed_prefab() && support::blocked_in_prefab(*mRegistry, request.command, args)) {

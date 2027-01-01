@@ -1590,6 +1590,12 @@ namespace conjure::editor::ui {
                    kind == dialog_kind::IMPORT_SOUND) {
             mLocation->reset(context, open_assets_folder(context));
         }
+        if (kind == dialog_kind::ATTACH_SCRIPT || kind == dialog_kind::WHICH_SCRIPT ||
+          kind == dialog_kind::COPY_SCRIPT) {
+            const auto *draft = context.editing_prefab();
+            mScriptDocument = draft ? draft->token : 0;
+            mScriptDocumentRevision = draft ? draft->revision : 0;
+        }
         if (kind == dialog_kind::ATTACH_SCRIPT || kind == dialog_kind::CREATE_PREFAB) {
             prepare_entity_dialog(context, kind);
         }
@@ -1960,12 +1966,20 @@ namespace conjure::editor::ui {
                 close = draw_script_errors_dialog(context, dialog);
                 break;
             case dialog_kind::ATTACH_SCRIPT:
-                close = draw_attach_script_dialog(context, dialog);
-                break;
             case dialog_kind::WHICH_SCRIPT:
-            case dialog_kind::COPY_SCRIPT:
-                close = draw_locate_dialog(context, dialog);
+            case dialog_kind::COPY_SCRIPT: {
+                const auto *front = context.viewed_prefab();
+                const prefab_target target(context, front ? front->address() : prefab_address{});
+                if (front ? !target || front->token != mScriptDocument || front->revision != mScriptDocumentRevision :
+                  mScriptDocument != 0) {
+                    show_message("The document changed. Choose the script again.");
+                    close = true;
+                } else {
+                    close = mDialog == dialog_kind::ATTACH_SCRIPT ? draw_attach_script_dialog(context, dialog) :
+                      draw_locate_dialog(context, dialog);
+                }
                 break;
+            }
             case dialog_kind::CREATE_PREFAB:
                 close = draw_create_prefab_dialog(context, dialog);
                 break;

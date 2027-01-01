@@ -24,6 +24,7 @@
 #include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "editor/core/document_scripts.h"
     #include "conjure/scripting/script_component.h"
     #include "conjure/scripting/script_runtime.h"
 #endif
@@ -449,8 +450,7 @@ namespace conjure::editor::ui::component_values {
         [[nodiscard]] bool has(editor_context &context, ecs::entity entity, ecs::component_id id, const value &packet) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             if (packet["type"].as_string() == SCRIPT_SECTION) {
-                const auto *runtime = context.scripting();
-                return runtime != nullptr && runtime->has_script(entity, packet["value"]["hash"].as_u64());
+                return access::has_script(context, entity, packet["value"]["hash"].as_u64());
             }
 #else
             (void) packet;

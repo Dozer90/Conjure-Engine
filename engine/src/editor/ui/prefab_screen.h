@@ -71,6 +71,9 @@ namespace conjure::editor::ui {
             void cancel();
 
         public:
+            [[nodiscard]] inspector_panel *inspector(u64 token) {
+                return !mPages.empty() && mPages.back()->token == token ? &mPages.back()->inspector : nullptr;
+            }
             [[nodiscard]] bool begin(editor_context &context);
             void draw(editor_context &context, std::string_view name, kit::panel_shell &shell);
             void finish(editor_context &context);

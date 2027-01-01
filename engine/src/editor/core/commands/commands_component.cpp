@@ -14,6 +14,7 @@
 #include "conjure/scene/components.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "editor/core/document_scripts.h"
     #include "conjure/scripting/native_api.h"
     #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_runtime.h"
@@ -1292,7 +1293,7 @@ namespace conjure::editor::support {
         }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         if (const auto *runtime = context.scripting()) {
-            for (const auto id : runtime->scripts_of(entity)) {
+            for (const auto id : access::scripts_of(context, entity)) {
                 const auto *item = runtime->entry(id);
                 if (item != nullptr && item->has_flag(scripting::script_entry_flags::SWITCHED_OFF)) {
                     result.push_back(static_cast<u32>(id.entryIndex));
@@ -1309,13 +1310,22 @@ namespace conjure::editor::support {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         auto *runtime = context.scripting();
         if (runtime != nullptr && index.is_integer()) {
-            const auto entries = runtime->scripts_of(entity);
+            const auto entries = access::scripts_of(context, entity);
             const u64 number = index.as_u64(~u64{0});
             if (number < entries.size()) {
                 const auto *item = runtime->entry(entries[static_cast<usize>(number)]);
                 if (item != nullptr) {
                     const bool previous = !item->has_flag(scripting::script_entry_flags::SWITCHED_OFF);
-                    CONJURE_TRY(runtime->set_entry_enabled(entity, static_cast<u32>(number), enabled));
+                    if (context.editing_prefab()) {
+                        const auto type = runtime->script_component_id();
+                        CONJURE_TRY_ASSIGN(auto data, access::read_component(context.scene(), entity, type));
+                        if (!data.set_pointer(std::format("/scripts/{}/enabled", number), enabled)) {
+                            return invalid_args("Cannot change the script switch.");
+                        }
+                        CONJURE_TRY(access::write_component(context.scene(), entity, type, data.root()));
+                    } else {
+                        CONJURE_TRY(runtime->set_entry_enabled(entity, static_cast<u32>(number), enabled));
+                    }
                     return previous;
                 }
             }

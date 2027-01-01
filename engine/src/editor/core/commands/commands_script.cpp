@@ -24,6 +24,7 @@
 #include "conjure/platform/platform_error.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "editor/core/document_scripts.h"
     #include "conjure/scripting/managed_build.h"
     #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_component.h"
@@ -1562,7 +1563,7 @@ namespace conjure::editor::support {
                     if (fromHash == toHash) {
                         continue;
                     }
-                    if (runtime->has_script(entity, toHash)) {
+                    if (access::has_script(context, entity, toHash)) {
                         return invalid_args(access::duplicate_script_message(scene, entity, to));
                     }
                     if (guid.empty()) {
@@ -1706,7 +1707,7 @@ namespace conjure::editor::support {
             if (!scriptId.is_valid()) {
                 return not_available("the script component is not registered");
             }
-            if (runtime->has_script(entity, scripting::script_name_hash(className))) {
+            if (access::has_script(context, entity, scripting::script_name_hash(className))) {
                 return invalid_args(access::duplicate_script_message(scene, entity, className));
             }
             const bool hadComponent = scene.world().has_raw(entity, scriptId);
@@ -1715,14 +1716,39 @@ namespace conjure::editor::support {
                 CONJURE_TRY_ASSIGN(previous, access::read_component(scene, entity, scriptId));
             }
             CONJURE_TRY_ASSIGN(const attach_fields attached, attach_fields_of(invocation, invocation.args["fields"]));
-            const scripting::script_entry_id entry = runtime->add_script(
-              entity,
-              className,
-              attached.fields.root(),
-              attached.entityFields
-            );
-            if (!entry.is_valid()) {
-                return invalid_args("the script could not be attached (dead entity or MAX_SCRIPTS_PER_ENTITY reached)");
+            u32 place = 0;
+            if (context.editing_prefab()) {
+                // Editing an archive must not enqueue an instance on the running level.
+                auto rows = hadComponent ? core::json::document::from_value(previous.root()["scripts"]) :
+                  core::json::document::array();
+                if (rows.root().size() >= scripting::MAX_SCRIPTS_PER_ENTITY) {
+                    return invalid_args("The object has the maximum number of scripts.");
+                }
+                place = static_cast<u32>(rows.root().size());
+                auto links = core::json::document::array();
+                for (const auto &field : attached.entityFields) {
+                    links.push_back(field);
+                }
+                rows.push_back(core::json::object({
+                  {"class", className}, {"hash", scripting::script_name_hash(className)},
+                  {"fields", attached.fields}, {"entityFields", links},
+                }));
+                const auto value = core::json::object({{"scripts", rows}});
+                if (hadComponent) {
+                    CONJURE_TRY(access::write_component(scene, entity, scriptId, value.root()));
+                } else {
+                    CONJURE_TRY(access::add_component(scene, entity, scriptId, value.root()));
+                }
+            } else {
+                const auto entry = runtime->add_script(
+                  entity, className, attached.fields.root(), attached.entityFields
+                );
+                if (!entry.is_valid()) {
+                    return invalid_args(
+                      "the script could not be attached (dead entity or MAX_SCRIPTS_PER_ENTITY reached)"
+                    );
+                }
+                place = entry.entryIndex;
             }
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, entity));
             CONJURE_TRY_ASSIGN(const core::json::document scripts, access::read_component(scene, entity, scriptId));
@@ -1731,7 +1757,7 @@ namespace conjure::editor::support {
             outcome.result = core::json::object({
               {"guid", guid},
               {"className", className},
-              {"entryIndex", entry.entryIndex},
+              {"entryIndex", place},
               {"scripts", scripts},
             });
             if (hadComponent) {
@@ -1793,7 +1819,9 @@ namespace conjure::editor::support {
             const auto args = core::json::object({{"source", shown_path(source)}, {"destination", place.assetPath}});
             const scene_moment before = context.moment();
             const u64 edits = context.scene_edits();
+            batch.documentFileStep = "asset.import";
             CONJURE_TRY(dispatcher.run_step({"asset.import", args}, batch));
+            batch.documentFileStep = {};
             // A listener to asset.imported may have changed the scene while the file was being registered.
             if (before != context.moment() || edits != context.scene_edits()) {
                 dispatcher.rollback_steps(batch.entry, 0);

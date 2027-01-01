@@ -54,6 +54,8 @@ namespace conjure::editor {
                 std::vector<core::uuid> touched = {};
                 u32 depth = 0;
                 script_removal *removeScript = nullptr;
+                // A confirmed Locate or the first drop of a model can include a single file step.
+                std::string_view documentFileStep = {};
             };
 
         private:

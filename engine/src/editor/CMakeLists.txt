@@ -117,6 +117,7 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/command_registry.cpp
     core/component_access.cpp
     core/component_access.h
+    core/document_scripts.h
     core/console_buffer.cpp
     core/editor_application.cpp
     core/opening.cpp

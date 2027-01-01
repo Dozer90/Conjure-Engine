@@ -20,6 +20,7 @@
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "editor/core/script_build.h"
+    #include "editor/core/document_scripts.h"
     #include "conjure/scripting/script_component.h"
     #include "conjure/scripting/script_fields.h"
     #include "conjure/scripting/script_runtime.h"
@@ -42,13 +43,13 @@ namespace conjure::editor::ui {
 
         // The script on one object, looked up there. Not valid when the object does not have it.
         [[nodiscard]] scripting::script_entry_id entry_on(
-          const scripting::script_runtime &runtime,
+          editor_context &context,
           ecs::entity entity,
           const script_key &script
         ) {
             usize earlier = 0;
-            for (const auto id : runtime.scripts_of(entity)) {
-                const auto *entry = runtime.entry(id);
+            for (const auto id : access::scripts_of(context, entity)) {
+                const auto *entry = context.scripting()->entry(id);
                 if (entry == nullptr || entry->classHash != script.hash) {
                     continue;
                 }
@@ -526,7 +527,7 @@ namespace conjure::editor::ui {
         std::vector<u64> earlier = {};
         for (const auto &item : mTargets) {
             earlier.clear();
-            for (const auto id : runtime->scripts_of(item.entity)) {
+            for (const auto id : access::scripts_of(context, item.entity)) {
                 const auto *entry = runtime->entry(id);
                 if (entry == nullptr) {
                     continue;
@@ -607,7 +608,7 @@ namespace conjure::editor::ui {
         if (runtime == nullptr) {
             return std::nullopt;
         }
-        const auto id = entry_on(*runtime, context.scene().find_guid(object), script);
+        const auto id = entry_on(context, context.scene().find_guid(object), script);
         return id.is_valid() ? std::optional<usize>(id.entryIndex) : std::nullopt;
     }
 
@@ -648,7 +649,7 @@ namespace conjure::editor::ui {
         values.samples.reserve(mTargets.size());
         values.objects.clear();
         for (const auto &item : mTargets) {
-            const auto own = runtime->collect_entry_fields(entry_on(*runtime, item.entity, script));
+            const auto own = runtime->collect_entry_fields(entry_on(context, item.entity, script));
             if (!own.has_value()) {
                 values.samples.clear();
                 return nullptr;
@@ -684,7 +685,7 @@ namespace conjure::editor::ui {
         for (usize index = 0; index < mTargets.size(); ++index) {
             // A script can disappear between comparisons, even with no edit command or simulation frame.
             const auto &item = mTargets[index];
-            const auto id = entry_on(*runtime, item.entity, edit.script);
+            const auto id = entry_on(context, item.entity, edit.script);
             const auto *current = runtime->entry(id);
             if (current == nullptr || index >= group->identities.size() ||
               current->identity != group->identities[index]) {
@@ -758,7 +759,7 @@ namespace conjure::editor::ui {
             auto &pictures = group->values.lists;
             const auto picture = pictures.find(list);
             if (picture != pictures.end()) {
-                const auto id = entry_on(*runtime, context.scene().find_guid(mPrimary), edit.script);
+                const auto id = entry_on(context, context.scene().find_guid(mPrimary), edit.script);
                 const auto own = runtime->collect_entry_fields(id);
                 if (own.has_value()) {
                     const auto fields = editable_rows(context, edit.script, type, own.value().root());
@@ -781,7 +782,7 @@ namespace conjure::editor::ui {
         std::vector<command_request> steps = {};
         for (usize index = 0; index < mTargets.size(); ++index) {
             const auto &item = mTargets[index];
-            const auto id = entry_on(*runtime, item.entity, script);
+            const auto id = entry_on(context, item.entity, script);
             const auto *entry = runtime->entry(id);
             if (entry == nullptr || entry->identity != group->identities[index]) {
                 return;
@@ -811,7 +812,7 @@ namespace conjure::editor::ui {
         std::vector<command_request> steps = {};
         for (const auto &guid : objects) {
             const auto object = context.scene().find_guid(guid);
-            const auto *entry = runtime->entry(entry_on(*runtime, object, script));
+            const auto *entry = runtime->entry(entry_on(context, object, script));
             const usize index = remove.targets.size();
             const bool current = entry != nullptr &&
               (expected.empty() || (index < expected.size() && entry->identity == expected[index]));
@@ -864,7 +865,7 @@ namespace conjure::editor::ui {
         std::vector<command_request> steps = {};
         for (usize member = 0; member < mTargets.size(); ++member) {
             const auto &item = mTargets[member];
-            const auto id = entry_on(*runtime, item.entity, script);
+            const auto id = entry_on(context, item.entity, script);
             const auto *current = runtime->entry(id);
             const auto value = access::read_component(context.scene(), item.entity, runtime->script_component_id());
             if (current == nullptr || current->identity != group->identities[member] || !value.has_value()) {

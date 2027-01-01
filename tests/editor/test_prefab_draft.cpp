@@ -215,6 +215,59 @@ TEST_SUITE("editor/prefab_draft") {
         CHECK(editor_test::read_text_file(edit.path) == edit.before);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("prefab tools - equal handles attach, reorder, switch and remove scripts in the foreground only") {
+        wheel_editor edit;
+        auto &context = edit.context;
+        const auto level = edit.host.create_entity("Level");
+        const auto object = context.scene().find_guid(core::uuid::parse(level).value());
+        const auto id = core::uuid(1, 10).to_string();
+        const auto attach = [](std::string_view target, std::string_view name, i32 speed) {
+            return core::json::object({
+              {"entity", target}, {"className", name}, {"fields", core::json::object({{"Speed", speed}})},
+            });
+        };
+        (void) edit.host.ok("script.attach", attach(level, "Game.Wheel", 11));
+        const auto steps = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        REQUIRE(object == view.root);
+        const auto read = [&](const std::string &target) {
+            return core::json::object({{"entity", target}, {"path", "script"}});
+        };
+        (void) local(context, "script.attach", attach(id, "Game.Wheel", 22));
+        (void) local(context, "script.attach", attach(id, "Game.Other", 33));
+        (void) local(context, "script.attach", attach(id, "Game.Other", 44), false);
+        const auto before = local(context, "component.get", read(id));
+        const auto list = before.root()["value"]["scripts"];
+        REQUIRE(list.size() == 2);
+        (void) local(context, "component.set", core::json::object({
+          {"entity", id}, {"path", "script.scripts"}, {"value", core::json::array({list[1], list[0]})},
+        }));
+        (void) local(context, "component.set", core::json::object({
+          {"entity", id}, {"path", "script.scripts[0].fields.Speed"}, {"value", 55},
+        }));
+        (void) local(context, "component.set_enabled", core::json::object({
+          {"entity", id}, {"type", "script"}, {"script", 0}, {"enabled", false},
+        }));
+        (void) local(context, "component.remove", core::json::object({{"entity", id}, {"type", "script"}}));
+        (void) local(context, "history.undo");
+        const auto after = local(context, "component.get", read(id));
+        const auto result = after.root()["value"]["scripts"];
+        REQUIRE(result.size() == 2);
+        CHECK(result[0]["class"].as_string() == "Game.Other");
+        CHECK(result[0]["fields"]["Speed"].as_i64() == 55);
+        CHECK_FALSE(result[0]["enabled"].as_bool(true));
+        CHECK(result[1]["fields"]["Speed"].as_i64() == 22);
+        const auto original = edit.host.ok("component.get", read(level));
+        const auto parked = original.root()["value"]["scripts"];
+        REQUIRE(parked.size() == 1);
+        CHECK(parked[0]["fields"]["Speed"].as_i64() == 11);
+        CHECK(parked[0]["enabled"].as_bool(true));
+        CHECK(context.undo().size() == steps);
+    }
+#endif
+
     TEST_CASE("prefab edit - child creation and moves stay below the one protected root") {
         wheel_editor edit(false);
         auto &context = edit.context;

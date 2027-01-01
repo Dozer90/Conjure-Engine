@@ -310,6 +310,8 @@ namespace conjure::editor::ui {
             };
             std::vector<attach_target> mAttachTargets = {};
             core::json::document mAttachListing = {};
+            u64 mScriptDocument = 0;
+            u64 mScriptDocumentRevision = 0;
             u64 mAttachScene = 0;
             bool mAttachEditing = true;
             std::vector<std::string> mScriptClasses = {};   // Attach script's list, read from script.list as it opens

@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/script_files.h"
 #include "editor/core/component_access.h"
+#include "editor/ui/prefab_screen.h"
 #include "editor/core/script_build.h"
 #include "editor/core/script_source.h"
 #include "editor/core/script_move.h"
@@ -29,6 +30,7 @@
 #include "conjure/engine/project_scripts.h"
 #include "conjure/scene/scene.h"
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "editor/core/document_scripts.h"
     #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_runtime.h"
 #endif
@@ -636,8 +638,12 @@ namespace conjure::editor::ui {
             return;
         }
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-        if (auto *inspector = dynamic_cast<inspector_panel *>(find_panel("inspector")); inspector != nullptr) {
-            const u64 hash = inspector->take_locate_request();
+        {
+            auto *front = context.viewed_prefab();
+            const prefab_target target(context, front ? front->address() : prefab_address{});
+            auto *inspector = front ? (target && mPrefabScreen ? mPrefabScreen->inspector(front->token) : nullptr) :
+              dynamic_cast<inspector_panel *>(find_panel("inspector"));
+            const u64 hash = inspector ? inspector->take_locate_request() : 0;
             if (hash != 0 && context.has_scene() && context.play().is_editing()) {
                 start_locate(context, hash);
                 return;
@@ -1014,7 +1020,7 @@ namespace conjure::editor::ui {
                 const u64 hash = scripting::script_name_hash(name);
                 const bool held = valid && !mAttachTargets.empty() &&
                   std::ranges::all_of(mAttachTargets, [&](const auto &target) {
-                      return runtime->has_script(ecs::entity::from_u64(target.entity), hash);
+                      return access::has_script(context, ecs::entity::from_u64(target.entity), hash);
                   });
                 std::string detail = {};
                 if (held) {
@@ -1080,7 +1086,7 @@ namespace conjure::editor::ui {
                     mDialogProblem = "An object was renamed. Select the objects again.";
                     return false;
                 }
-                if (!runtime->has_script(*entity, hash)) {
+                if (!access::has_script(context, *entity, hash)) {
                     steps.push_back({"script.attach", core::json::object({
                       {"entity", target.guid.to_string()}, {"className", name},
                     })});
