@@ -768,10 +768,15 @@ so that you get all the parts.
   parts into the prefab and its copies, keeping your **Apply** edits on matching parts and each copy's own changes.
   If Conjure cannot tell what the model supplied before you edited the prefab, it leaves the prefab alone and tells
   you why in the **Console**.
-- **When you rename parts of the model,** move them under another part or remove them, the editor no longer recognises
-  them. Give parts next to each other different names. The editor can tell a child it created for extra materials
-  from a part you named the same way. The Console counts the parts it could no longer match. Check the changes
-  you made to those parts in your scenes. The model's top part may change its name.
+- **To keep an edit across exports**, change a copy in your scene and choose **Apply** on its root.
+  If you changed a wheel's material and the modeller moved the wheel, you get both changes.
+  If you both changed its material list, your whole list wins.
+- **Give parts under the same parent different names.** A renamed or reparented part can count as
+  a new part. The top part can change its name. Check the Console for unmatched parts.
+- **When a part disappears from the model**, it disappears from the prefab too. Objects you added
+  beneath it move up to a surviving parent and keep their position relative to the prefab's root.
+  If the part returns at the same unique path and is the same kind of part, it can get its applied
+  changes back. The objects that moved up stay where they are.
 - **When a model with one top part gets several,** or the other way round, Reimport leaves the prefab as it is, and the
   Console says so.
 - **When another file has the prefab's name,** no prefab is made, and the Console says so. The model is imported all the

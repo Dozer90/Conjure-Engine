@@ -235,12 +235,11 @@ explicit discard for unsaved changes. A model's own prefab stays read-only.
    `asset.import` refuses a destination that exists unless `overwrite: true` (D10); the replace keeps the uuid,
    and its undo, like that of an `asset.restore` over an existing file, writes the old bytes and `.meta` back.
    Copying a glTF or GLB into the project creates a sibling prefab. Its sidecar identifies the model,
-   paths and prefab, and records the canonical JSON hash. Reimport and in-place import renew only
-   the original, unchanged sibling. A watcher never generates files. A renamed root keeps its id unless
-   the root changes between a model node and a generated parent, which stops renewal. Children keep
-   their ids only by unique name under matched parents. A mesh id can be reused for a different part.
-   Unmatched parts get fresh ids. A failed generation warns and leaves the model available.
-   The two files share one guarded history step.
+   prefab, and generated content. Apply records the difference from that export in `modelBase`
+   before the file transaction reserves Undo space. Reimport checks the stamp and merges the
+   new export with applied edits. It retains lost parts by unambiguous path and kind, moves
+   additions to surviving ancestors, and resolves a parent loop by yielding the conflicting
+   placement to the export. Undo and Redo use the recorded files without merging again.
    For a model already in the project, pass its path or uuid as `asset` to `prefab.create`. This
    writes a new prefab, optionally at a custom path, with no scene or entity required.
    Drag a model or prefab from List or Tiles to the Scene picture or a Hierarchy row. A model

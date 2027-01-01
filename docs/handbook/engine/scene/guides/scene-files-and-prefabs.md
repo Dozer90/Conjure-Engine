@@ -241,22 +241,18 @@ beside the model:
 | a `.gltf` or `.glb` is copied into the project and imported as a model | is made, if the name is free |
 | Create prefab in the model's menu, or `prefab.create {asset, path?}` | is made, beside the model or at `path`; a taken name is refused |
 | the model is dragged into the scene | is placed; it is made first when the model has none, and refused when another file has the name |
-| Reimport of the model | the one beside it is renewed, if nobody has changed it |
+| Reimport of the model | renews the sibling if the editor can verify its source and any applied edits |
 
 With the model's import option `collision` on `exact` or `simplified`, each object with a mesh also gets a
 `mesh_collider` or a `convex_collider` (C++ guide: [Collision
 meshes](../../physics/guides/bodies-and-colliders.md#collision-meshes)). An object whose scale, its parents' included,
 is nearly zero on an axis gets none.
 
-A renewal keeps the root's guid, whatever its name, and the guid of any other node whose name is unique among its
-siblings in the old and the new prefab and whose parent kept its own. So `prefab_link` in a placed instance still names
-the same part after another part was added. Every other node, a renamed one for example, gets a new guid, and the
-overrides of placed instances do not carry over to it. The Console counts the old nodes without a match, removed ones
-included. A model that went from one root to several, or back, leaves the prefab as it was, with a warning. When only
-the `collision` option changed, every node keeps its guid. Instances do not change by themselves: `prefab::revert`
-rebuilds one from the new prefab.
-
-Applying an instance's changes (`prefab.apply`) edits the prefab file, so later imports leave it alone.
+A renewal keeps the root's guid across a rename. Changing between a single node and a generated
+parent stops renewal. Under matched parents, children match by unique name and kind. Changing
+only collision settings preserves even equal-named siblings. The editor keeps applied edits
+separate from a placed instance's overrides. Copies follow the published prefab with those
+overrides intact. See [Merging Model Exports](../../../editor/editor/guides/ai-protocol.md#merging-model-exports).
 
 > [!WARNING]
 > Do not delete a prefab and create it again to get a fresh one. The new file is another asset with new ids, and the

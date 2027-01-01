@@ -1073,14 +1073,19 @@ requires the repaired `.meta`. If you pass the retained uuid of a missing asset,
 replacement with a different uuid.
 
 <a id="a-models-prefab"></a>
-**A model's prefab.** An `asset.import` that copies a `.gltf` or `.glb` into the project and imports it as a model also
-writes `<model>.prefab.json` beside it, with the model's hierarchy, meshes, materials and lights, and its cameras when
-the model's import option `importCameras` is on. An import in place and `asset.reimport` never make that file. They
-renew it when it is there and nobody has changed it:
+#### Merging Model Exports
 
-- The prefab's `.meta` carries a `modelPrefab` stamp: the uuids of the model and the prefab, and a signature of the
-  content that was written. Other line endings or another order of members are not a change; an `asset.set`, a
-  `prefab.apply` or an edit by hand is.
+Copying a `.gltf` or `.glb` model into the project with `asset.import` also creates a sibling
+`<model>.prefab.json`. An import in place or `asset.reimport` can renew that file if it exists.
+
+The prefab's `.meta` identifies the model, the prefab, and the generated content in `modelPrefab`.
+After `prefab.apply`, the prefab's `modelBase` records how to reconstruct the last export, including
+parts that have disappeared. The editor checks the stamp and the file's checksum before merging.
+An older file without that history must still match the generated content.
+
+- The editor compares the applied file and the new export with the previous export. Applied changes
+  win on conflicting fields. A list counts as one field. A removed part can recover its identity and
+  edits when the same unique path and kind return.
 - The root keeps its uuid, whatever its name. Under a parent that kept its uuid, a child's name must be unique
   among siblings of its kind before and after. The editor recognises generated children by their mesh ids in
   the model's `.meta`, including ids reserved for removed parts. Only part 2 and above count as generated.
@@ -1089,10 +1094,8 @@ renew it when it is there and nobody has changed it:
   the other, it gets a new uuid. The Console counts unmatched old nodes, including removed ones. Check the
   overrides on placed instances.
 - A model that went from one root to several, or back, is not renewed: the prefab stays as it was, with a warning.
-- Instances in the scene stay as they are until `prefab.revert`.
-- When the prefab cannot be written, because its name is taken or it was edited, the command still succeeds and the
-  model is imported. The Console says `Imported '<model>' but left '<prefab>' alone.` and the reason, and the answer
-  can include the reason in `prefabProblem`. Check it before relying on an updated prefab.
+- Placed copies follow the published prefab, keeping local overrides. The import can succeed even
+  if the editor leaves a conflicting file alone. Check `prefabProblem` and the Console.
 
 The model's change and the prefab's are one undo step, also for an `asset.reimport` that renewed only the prefab.
 Undo and redo compare both files first and leave both alone when one was changed outside. A model that was only
@@ -1276,9 +1279,10 @@ A path written in a script is not a reference, so ask for a preview first:
 `asset.duplicate {assets}` copies files and folders beside themselves under the next free name, such as `Door 2` for
 `Door`, and answers `copies`, each `{from, to}`, and `files`. Every copy gets a uuid of its own, but what is written in
 it stays: a copied material still uses the original texture, also when the texture was copied with it. A model takes the
-prefab made from it along, and that copy uses the copied model. A prefab that was edited since refuses the copy. The
-copy of a UI document gets a contract name of its own. A script cannot be copied, since the copy would declare the same
-class again. Undo removes the copies, unless one of them was changed or is the open scene.
+prefab made from it along when its stamp and any applied edits can be verified. The copied pair
+tracks the new model independently. An unverified pair blocks duplication. The copy of a UI
+document gets a contract name of its own. A script cannot be copied, since the copy would declare
+the same class again. Undo removes the copies, unless one of them was changed or is the open scene.
 
 Both commands answer `INVALID_ARGS` while playing or for a file with import settings waiting in Properties.
 Both handlers can refuse with `BUSY` if imports are pending. A scene with unsaved changes cannot be moved.

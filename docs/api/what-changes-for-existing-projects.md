@@ -89,6 +89,10 @@ alone does not rewrite its numbers.
 
 ### Models and Pictures
 
+- **Reimport after Apply.** When you export a model again, its prefab can now pick up new parts
+  and changes alongside edits you made with **Apply**. If an older edited prefab has no record
+  of the original parts, Conjure leaves it alone. Check the Console after
+  [reimporting the model](editor-tour.md#models-and-their-prefabs).
 - **Missing pictures.** A missing, unsupported, or damaged picture now leaves a slot empty while the
   rest of the model imports. Check the Console to see which texture needs attention. Replace a
   separate picture at the same path, or export the model again with a repaired picture inside it.
