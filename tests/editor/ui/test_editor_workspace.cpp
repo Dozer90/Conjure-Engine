@@ -2075,6 +2075,42 @@ TEST_SUITE("editor/ui/editor_workspace") {
     }
 #endif
 
+    TEST_CASE("editor_workspace - Persist and Assets distinguish scene-only tools from a read-only prefab") {
+        editor_test::headless_editor editor = {};
+        core::json::document args = {};
+        std::string_view reason = {};
+        SUBCASE("writable") {
+            const auto root = editor.create_entity("Lamp");
+            args = core::json::object({{"entity", root}, {"path", "Lamp"}});
+            reason = "This panel shows the scene. Choose Back to use it.";
+        }
+        SUBCASE("model") {
+            const auto model = editor_ui_test::register_elm(editor);
+            args = core::json::object({{"asset", model}});
+            reason = "This prefab is read-only. Choose Back to edit the scene.";
+        }
+        const auto made = editor.ok("prefab.create", args);
+        const auto id = core::uuid::parse(made.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        CONJURE_REQUIRE_OK(editor.context().open_prefab(*id));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(workspace.bring_forward("persist"));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const auto &record = uiKit.kit().record();
+        CHECK(record.text_of(CONJURE_REQUIRE_NOT_NULL(record.find("prefab_locked"))) == reason);
+        (void) open_menu(editor, workspace, scope, "Assets");
+        const auto &notice = CONJURE_REQUIRE_NOT_NULL(record.find("prefab_reason"));
+        CHECK(notice.has(kit::item_state_flags::DISABLED));
+        CHECK(record.text_of(notice) == reason);
+        close_menus(editor, workspace, scope);
+    }
+
     TEST_CASE("editor_workspace - a model prefab can be inspected and explains what will replace it") {
         editor_test::headless_editor editor = {};
         const auto model = editor_ui_test::register_elm(editor);

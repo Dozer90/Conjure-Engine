@@ -34,11 +34,16 @@
 
 namespace conjure::editor::ui {
 
+    std::string_view prefab_panel_notice(const editor_context &context) {
+        const auto *view = context.viewed_prefab();
+        return view && view->writable ? "This panel shows the scene. Choose Back to use it." : PREFAB_READ_ONLY;
+    }
+
     bool prefab_menu_notice(const editor_context &context) {
         if (!context.viewed_prefab()) {
             return false;
         }
-        (void) kit::menu_item("prefab_reason", {.label = PREFAB_READ_ONLY, .enabled = false});
+        (void) kit::menu_item("prefab_reason", {.label = prefab_panel_notice(context), .enabled = false});
         kit::menu_separator();
         return true;
     }
@@ -141,7 +146,7 @@ namespace conjure::editor::ui {
                 draw_path(*view);
             }
             if (shell.begin_content()) {
-                (void) kit::empty_state("prefab_locked", {.text = PREFAB_READ_ONLY});
+                (void) kit::empty_state("prefab_locked", {.text = prefab_panel_notice(context)});
             }
         }
     }

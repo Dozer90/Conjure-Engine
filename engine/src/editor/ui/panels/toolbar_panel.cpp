@@ -311,7 +311,7 @@ namespace conjure::editor::ui {
             // In the strip's window, at the dropdown's id level, where the menu below is drawn.
             kit::open_popup(LAYOUT_MENU_KEY);
         }
-        (void) kit::tooltip(context.viewed_prefab() ? PREFAB_READ_ONLY : "Choose or save a panel layout.");
+        (void) kit::tooltip(context.viewed_prefab() ? prefab_panel_notice(context) : "Choose or save a panel layout.");
         // Under the dropdown (the item submitted last; the tooltip's window gives it back).
         const kit::popup_menu menu(LAYOUT_MENU_KEY);
         if (!menu.open()) {

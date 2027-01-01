@@ -28,6 +28,8 @@ namespace conjure::editor::ui {
 
     inline constexpr std::string_view PREFAB_READ_ONLY = "This prefab is read-only. Choose Back to edit the scene.";
 
+    [[nodiscard]] std::string_view prefab_panel_notice(const editor_context &context);
+
     // In a menu, put the explanation next to the actions it disables.
     [[nodiscard]] bool prefab_menu_notice(const editor_context &context);
 

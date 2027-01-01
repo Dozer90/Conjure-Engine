@@ -1287,7 +1287,7 @@ namespace conjure::editor::ui {
         }
 #endif
         if (context.viewed_prefab()) {
-            (void) kit::empty_state("prefab_locked", {.text = PREFAB_READ_ONLY}, body);
+            (void) kit::empty_state("prefab_locked", {.text = prefab_panel_notice(context)}, body);
             return;
         }
         const f32 reserve = data.bar(context, body);

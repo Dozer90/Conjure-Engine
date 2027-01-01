@@ -2527,9 +2527,9 @@ namespace conjure::editor::ui {
         }
         if (context.viewed_prefab()) {
             (void) kit::menu_item("camera_to_view", {.label = "Set Game Camera to This View", .enabled = false});
-            (void) kit::tooltip(PREFAB_READ_ONLY);
+            (void) kit::tooltip(prefab_panel_notice(context));
             (void) kit::menu_item("play_from_here", {.label = "Play from Here", .enabled = false});
-            (void) kit::tooltip(PREFAB_READ_ONLY);
+            (void) kit::tooltip(prefab_panel_notice(context));
         } else if (context.moment() == mNavigation->optionsMoment) {
             entity_menu::draw_camera_action(context, mNavigation->optionsCamera,
               view_placement::alignment_target(context));

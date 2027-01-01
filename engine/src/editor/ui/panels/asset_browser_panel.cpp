@@ -1960,7 +1960,9 @@ namespace conjure::editor::ui {
             const kit::disabled_scope empty(mImportPath.empty());
             import = kit::button(IMPORT_KEY, importButton) || import;
         }
-        (void) kit::tooltip(context.viewed_prefab() ? PREFAB_READ_ONLY : "Imports the file into the project's assets");
+        (void) kit::tooltip(
+          context.viewed_prefab() ? prefab_panel_notice(context) : "Imports the file into the project's assets"
+        );
         // A path copied from a file manager often has quotes around it, here as in the dialogs' fields.
         const std::string_view source = support::trim_path_text(mImportPath);
         if (import && !context.viewed_prefab() && !source.empty()) {
