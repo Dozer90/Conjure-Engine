@@ -8,6 +8,7 @@
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -20,6 +21,7 @@
 
 namespace conjure::editor {
     class editor_context;
+    struct example_pack;
 }
 
 namespace conjure::editor::ui {
@@ -55,14 +57,47 @@ namespace conjure::editor::ui {
             static constexpr std::string_view FIRST_NAME = "My Game";
 
         private:
+            struct example_row {
+                std::string id = {};
+                std::string key = {};
+                std::string name = {};
+                std::string summary = {};
+                std::string problem = {};
+            };
+
+            // The visible tree in catalogue order. A header owns the range of all its descendants,
+            // even with some subgroups closed. A leaf points at just one catalogue entry.
+            struct content_row {
+                usize first = 0;
+                usize length = 1;
+                usize depth = 0;
+                std::string group = {};    // empty for a leaf
+                std::string title = {};
+                std::string count = {};
+                std::string reason = {};
+                bool checked = false;
+                bool partly = false;
+                bool enabled = false;
+            };
+
             std::string mName = std::string(FIRST_NAME);
             std::string mLocation = "";
             starter::catalogue mCatalogue = {};
             starter::choices mPicked = {};
             starter::choices mOpen = {};
             std::string mProblem = {};
+            std::string mNotice = {};
+            std::string mSuffix = {};
+            std::vector<example_row> mExamples = {};
+            std::vector<content_row> mRows = {};
+            starter::sources mNeeds = {};
+            u64 mRevision = 0;
+            bool mFocused = true;
             bool mResetScroll = true;
+            bool mRevealTemplate = true;
+            std::string mRevealGroup = {};
             project_flow::project_template mTemplate = project_flow::project_template::SIMPLE;
+            std::string mExample = {};
 
         public:
             /// <summary>
@@ -70,6 +105,18 @@ namespace conjure::editor::ui {
             /// Simple, or Empty in a build that cannot make Simple's objects.
             /// </summary>
             void reset(const editor_context &context);
+
+            /// <summary>Follow the installation revision and recheck the disk on regaining focus.</summary>
+            void refresh(editor_context &context);
+
+            /// <summary>
+            /// Replaces the available choices while keeping the person's own ticks. Copies the example labels
+            /// out of the service's short-lived snapshot.
+            /// </summary>
+            void set_catalogue(starter::catalogue catalogue, std::span<const example_pack> examples);
+
+            /// <summary>Opens the template and its content group together.</summary>
+            void select_example(std::string_view id);
 
             /// <summary>
             /// Draws the form 'width' pixels wide with its top-left corner at 'position'; the layout goes on below it.
@@ -96,8 +143,13 @@ namespace conjure::editor::ui {
             /// </summary>
             [[nodiscard]] std::string own_folder() const;
 
-            [[nodiscard]] project_flow::project_template chosen_template() const noexcept {
-                return mTemplate;
+            /// <summary>The built-in choice, or none for an example.</summary>
+            [[nodiscard]] std::optional<project_flow::project_template> chosen_template() const noexcept {
+                return mExample.empty() ? std::optional(mTemplate) : std::nullopt;
+            }
+
+            [[nodiscard]] std::string_view template_id() const noexcept {
+                return mExample.empty() ? project_flow::template_id(mTemplate) : std::string_view(mExample);
             }
 
             /// <summary>
@@ -108,7 +160,18 @@ namespace conjure::editor::ui {
             }
 
         private:
+            void reload(const editor_context &context);
+            void rebuild_rows();
+            void add_rows(usize first, usize end, usize depth, std::string_view parent);
             void draw_packs(const kit::rect &area);
-            void draw_template(project_flow::project_template option, const kit::rect &area);
+            void draw_templates(const kit::rect &area);
+            bool draw_template(
+              std::string_view key,
+              std::string_view title,
+              std::string_view note,
+              std::string_view reason,
+              bool chosen,
+              const kit::rect &area
+            );
     };
 }

@@ -83,9 +83,19 @@ namespace conjure::editor::ui::project_flow {
       editor_context &context,
       const std::filesystem::path &folder,
       std::string_view name,
-      project_template start,
+      std::string_view start,
       std::span<const std::string> starterItems = {}
     );
+
+    [[nodiscard]] inline core::result<void> create_project(
+      editor_context &context,
+      const std::filesystem::path &folder,
+      std::string_view name,
+      project_template start,
+      std::span<const std::string> starterItems = {}
+    ) {
+        return create_project(context, folder, name, template_id(start), starterItems);
+    }
 
     /// <summary>
     /// What the disk says about one recent project.

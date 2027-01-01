@@ -6,7 +6,11 @@
 #include "editor/ui/project_icon.h"
 #include "editor/ui/ui_common.h"
 
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/kit.h"
+
+#include "conjure/engine/engine_context.h"
+#include "conjure/platform/window.h"
 
 #include "conjure/core/math.h"
 #include "conjure/core/string_utils.h"
@@ -174,20 +178,176 @@ namespace conjure::editor::ui {
     }
 
     void new_project_form::reset(const editor_context &context) {
-        mCatalogue = {};
-        mProblem.clear();
         mPicked.clear();
         mOpen = {"Scripts"};
         mResetScroll = true;
-        auto loaded = starter::read(context.engine().engine_directory() / "starter");
-        if (loaded.has_value()) {
-            mCatalogue = std::move(loaded.value());
-        } else {
-            mProblem = loaded.get_error().message();
-        }
+        mRevealTemplate = true;
+        mRevealGroup.clear();
+        mNotice.clear();
+        mExample.clear();
         mName = FIRST_NAME;
         mLocation = support::native_path_text(project_flow::default_location(context));
+        mSuffix = own_folder();
         mTemplate = row_of(project_template::SIMPLE).needs.empty() ? project_template::SIMPLE : project_template::EMPTY;
+        reload(context);
+    }
+
+    void new_project_form::refresh(editor_context &context) {
+        const auto *window = context.engine_context().window;
+        const bool focused = window == nullptr || window->is_focused();
+        if (focused && !mFocused) {
+            context.examples().refresh();
+        }
+        mFocused = focused;
+        if (context.examples().revision() != mRevision) {
+            reload(context);
+        }
+    }
+
+    void new_project_form::reload(const editor_context &context) {
+        auto loaded = starter::read(context);
+        const auto &service = context.examples();
+        mRevision = service.revision();
+        if (loaded.has_value()) {
+            set_catalogue(std::move(loaded).value(), service.entries());
+        } else {
+            set_catalogue({}, {});
+            mProblem = loaded.get_error().message();
+        }
+    }
+
+    void new_project_form::set_catalogue(starter::catalogue catalogue, std::span<const example_pack> examples) {
+        mProblem.clear();
+        mCatalogue = std::move(catalogue);
+        const auto removed = std::erase_if(mPicked, [this](const std::string &id) {
+            return mCatalogue.find(id) == nullptr;
+        });
+        mExamples.clear();
+        for (const auto &pack : examples) {
+            const auto *game = mCatalogue.find(pack.id);
+            if (pack.state == example_state::INSTALLED && game != nullptr && game->pack.empty()) {
+                mExamples.push_back({pack.id, "template_" + pack.id, pack.name, pack.summary, game->problem});
+            }
+        }
+        if (!mExample.empty() && std::ranges::none_of(mExamples, [this](const example_row &row) {
+            return row.id == mExample;
+        })) {
+            mExample.clear();
+            mTemplate = editor::support::NEEDS_SHAPES.empty() ? project_template::SIMPLE : project_template::EMPTY;
+            mNotice = mTemplate == project_template::SIMPLE ? "Example removed. Switched to Simple." :
+              "Example removed. Switched to Empty.";
+            mRevealTemplate = true;
+            mResetScroll = true;
+            mRevealGroup.clear();
+        } else if (removed != 0) {
+            mNotice = "Example removed. Its starter items are no longer selected.";
+        }
+        rebuild_rows();
+    }
+
+    void new_project_form::select_example(std::string_view id) {
+        for (const auto &example : mExamples) {
+            if (example.id == id && example.problem.empty()) {
+                mNotice.clear();
+                mExample = id;
+                mRevealTemplate = true;
+                mRevealGroup = example.name;
+                mOpen.insert(example.name);
+                for (const auto &item : mCatalogue.entries) {
+                    if (item.pack == example.name) {
+                        std::string path = example.name;
+                        for (const auto &group : item.subgroups) {
+                            path += "/" + group;
+                            mOpen.insert(path);
+                        }
+                    }
+                }
+                rebuild_rows();
+                return;
+            }
+        }
+    }
+
+    // Compute dependencies, ranges, counts, and tooltip strings only on a change, never on an idle frame.
+    void new_project_form::rebuild_rows() {
+        mNeeds = mCatalogue.required_by(template_id(), mPicked);
+        if (!mExample.empty() && !mPicked.empty()) {
+            for (const auto &[id, owner] : mCatalogue.required_by(mExample, {})) {
+                mNeeds[id] = owner;
+            }
+        }
+        mRows.clear();
+        const auto &items = mCatalogue.entries;
+        usize first = 0;
+        while (first < items.size()) {
+            if (items[first].pack.empty()) {
+                ++first;
+                continue;
+            }
+            usize end = first + 1;
+            while (end < items.size() && !items[end].pack.empty()) {
+                ++end;
+            }
+            add_rows(first, end, 0, {});
+            first = end;
+        }
+    }
+
+    void new_project_form::add_rows(usize first, usize end, usize depth, std::string_view parent) {
+        const auto items = std::span<const starter::item>(mCatalogue.entries);
+        const auto group_at = [depth](const starter::item &item) -> std::string_view {
+            if (depth == 0) {
+                return item.pack;
+            }
+            return depth <= item.subgroups.size() ? std::string_view(item.subgroups[depth - 1]) : std::string_view();
+        };
+        while (first < end) {
+            const auto &item = items[first];
+            const std::string_view group = group_at(item);
+            content_row row = {.first = first, .depth = depth};
+            if (group.empty()) {
+                const auto owner = mNeeds.find(item.id);
+                const bool locked = owner != mNeeds.end();
+                row.title = item.name;
+                row.enabled = !locked && item.problem.empty();
+                row.checked = locked || mPicked.contains(item.id);
+                row.reason = locked ? "Needed by " + owner->second : item.problem;
+                mRows.push_back(std::move(row));
+                ++first;
+                continue;
+            }
+            usize last = first + 1;
+            while (last < end && group_at(items[last]) == group) {
+                ++last;
+            }
+            row.length = last - first;
+            row.title = group;
+            if (!parent.empty()) {
+                row.group = parent;
+                row.group += '/';
+            }
+            row.group += group;
+            const starter_pack pack(items.subspan(first, row.length), mPicked, mNeeds);
+            row.enabled = pack.canAdd || pack.canRemove;
+            row.checked = pack.checked == row.length;
+            row.partly = pack.checked > 0 && !row.checked;
+            if (depth == 0 || row.length > 1) {
+                row.count = row.partly ? std::format("{} of {}", pack.checked, row.length) :
+                  std::format("{}{}", row.checked ? "all " : "", row.length);
+            }
+            if (row.checked && !row.enabled) {
+                // Every child is required. Name the template for its own tree, even if a child
+                // was already picked and also depends on another child.
+                const auto *game = mExample.empty() ? nullptr : mCatalogue.find(mExample);
+                const auto &owner = game && game->name == item.pack ? game->name : mNeeds.find(item.id)->second;
+                row.reason = "Needed by " + owner;
+            }
+            mRows.push_back(row);
+            if (mOpen.contains(row.group)) {
+                add_rows(first, last, depth + 1, row.group);
+            }
+            first = last;
+        }
     }
 
     bool new_project_form::draw(const math::vec2 &position, f32 width, bool takeFocus) {
@@ -201,7 +361,8 @@ namespace conjure::editor::ui {
         const f32 locationTop = field + px(NEW_PROJECT_FORM_ROW_GAP);
         const f32 captionTop = locationTop + field + px(TEMPLATE_GAP);
         const f32 listTop = captionTop + caption + px(CAPTION_GAP);
-        const math::vec2 size(std::max(1.0f, width), listTop + px(LIST_HEIGHT));
+        const math::vec2 size(std::max(1.0f, width), listTop + px(LIST_HEIGHT) +
+          (mNotice.empty() ? 0.0f : px(20.0f)));
         const kit::rect area = kit::rect::at(position, size);
         {
             // One item to whoever shows the form; its parts are placed inside it.
@@ -217,19 +378,21 @@ namespace conjure::editor::ui {
           .live = true,
         };
         const kit::rect nameArea = labelled("Project name", band(area, 0.0f, field), tokens);
-        (void) kit::text_field(NAME_KEY, mName, nameProps, nameArea);
-
-        const std::string folder = own_folder();
+        const auto nameEdit = kit::text_field(NAME_KEY, mName, nameProps, nameArea);
+        if (nameEdit.changed || nameEdit.cancelled) {
+            mSuffix = own_folder();
+        }
         const kit::path_field_props locationProps = {
           .kind = kit::path_kind::PICK_FOLDER,
           .placeholder = "Folder to create it in",
           .height = kit::field_height::REGULAR,
-          .suffix = folder,
+          .suffix = mSuffix,
         };
         const kit::rect locationArea = labelled("Location", band(area, locationTop, field), tokens);
         const kit::edit_result edit = kit::path_field(LOCATION_KEY, mLocation, locationProps, locationArea);
         if (edit.committed) {
             mLocation = support::native_path_text(support::path_from_utf8(support::trim_path_text(mLocation)));
+            mSuffix = own_folder();
         }
 
         const auto gap = std::min(width, px(NEW_PROJECT_FORM_COLUMN_GAP));
@@ -243,20 +406,74 @@ namespace conjure::editor::ui {
         const auto list = band(left, listTop, px(LIST_HEIGHT));
         draw_well("templates", list);
         const f32 padding = px(LIST_PADDING);
-        const f32 rowHeight = px(ICON_SIDE) + 2.0f * px(TEMPLATE_PAD_Y);
-        f32 top = list.min.y + padding;
-        for (const template_row &row : TEMPLATES) {
-            const math::vec2 corner(list.min.x + padding, top);
-            draw_template(
-              row.option,
-              {corner, math::vec2(std::max(corner.x, list.max.x - padding), top + rowHeight)}
-            );
-            top += rowHeight + px(LIST_ROW_GAP);
-        }
+        draw_templates(list.inset(padding));
         const auto packs = band(right, listTop, px(LIST_HEIGHT));
         draw_well("starter", packs);
         draw_packs(packs.inset(padding));
+        if (!mNotice.empty()) {
+            const auto notice = band(area, listTop + px(LIST_HEIGHT), px(20.0f));
+            kit::label({.text = mNotice, .colour = kit::colour_token::MUTED}, notice);
+        }
         return edit.submitted;
+    }
+
+    void new_project_form::draw_templates(const kit::rect &area) {
+        const auto &tokens = kit::require_kit().tokens();
+        const auto px = [&tokens](f32 size) {
+            return std::round(size * tokens.scale);
+        };
+        const f32 height = px(ICON_SIDE) + 2.0f * px(TEMPLATE_PAD_Y);
+        const f32 step = height + px(LIST_ROW_GAP);
+        const f32 total = static_cast<f32>(TEMPLATES.size() + mExamples.size()) * step - px(LIST_ROW_GAP);
+        std::optional<kit::detail::action_list> list = {};
+        kit::rect rows = area;
+        f32 top = 0.0f;
+        if (total > area.height()) {
+            auto cursor = kit::save_layout_state();
+            cursor.cursor = area.min;
+            kit::restore_layout_state(cursor);
+            f32 scroll = -1.0f;
+            if (mRevealTemplate) {
+                scroll = 0.0f;
+                for (usize i = 0; i < mExamples.size(); ++i) {
+                    if (mExample == mExamples[i].id) {
+                        const f32 bottom = step * static_cast<f32>(TEMPLATES.size() + i) + height;
+                        scroll = std::max(0.0f, bottom - area.height());
+                    }
+                }
+            }
+            list.emplace("choices", area.size(), total, scroll);
+            list->follow = false;
+            rows = list->bounds;
+            rows.max.x -= px(10.0f);
+            top -= list->scroll;
+        }
+        if (rows.empty()) {
+            return;
+        }
+        mRevealTemplate = false;
+        for (const auto &row : TEMPLATES) {
+            std::string_view reason = row.needs;
+            if (row.option == project_template::GAME_2D || row.option == project_template::FIRST_PERSON) {
+                const auto *game = mCatalogue.find(project_flow::template_id(row.option));
+                reason = game == nullptr ? "Template not installed." : std::string_view(game->problem);
+            }
+            const bool chosen = mExample.empty() && mTemplate == row.option;
+            if (draw_template(row.key, row.name, row.note, reason, chosen, band(rows, top, height))) {
+                mNotice.clear();
+                mExample.clear();
+                mTemplate = row.option;
+                rebuild_rows();
+            }
+            top += step;
+        }
+        for (const auto &row : mExamples) {
+            const bool chosen = mExample == row.id;
+            if (draw_template(row.key, row.name, row.summary, row.problem, chosen, band(rows, top, height))) {
+                select_example(row.id);
+            }
+            top += step;
+        }
     }
 
     void new_project_form::draw_packs(const kit::rect &area) {
@@ -268,113 +485,87 @@ namespace conjure::editor::ui {
             (void) kit::tooltip(mProblem);
             return;
         }
-
         const auto &tokens = kit::require_kit().tokens();
         const f32 header = kit::view_px(25.0f, tokens);
         const f32 line = kit::view_px(22.0f, tokens);
-        const f32 indent = kit::view_px(28.0f, tokens);
-        const auto needs = mCatalogue.required_by(project_flow::template_id(mTemplate), mPicked);
-        const auto packs = std::span<const starter::item>(mCatalogue.entries);
         f32 height = 0.0f;
-        std::string_view previous = {};
-        for (const auto &item : packs) {
-            if (item.pack.empty()) {
-                break;
+        f32 restore = mResetScroll ? 0.0f : -1.0f;
+        for (const auto &row : mRows) {
+            if (!mRevealGroup.empty() && row.group == mRevealGroup) {
+                restore = height;
             }
-            if (item.pack != previous) {
-                previous = item.pack;
-                height += header;
-            }
-            if (mOpen.contains(item.pack)) {
-                height += line;
-            }
+            height += row.group.empty() ? line : header;
         }
-
         auto cursor = kit::save_layout_state();
         cursor.cursor = area.min;
         kit::restore_layout_state(cursor);
-        kit::detail::action_list view("items", area.size(), height, mResetScroll ? 0.0f : -1.0f);
+        kit::detail::action_list view("items", area.size(), height, restore);
         view.follow = false;
         if (view.bounds.empty()) {
             return;
         }
         mResetScroll = false;
+        mRevealGroup.clear();
+        const auto items = std::span<const starter::item>(mCatalogue.entries);
+        bool changed = false;
         f32 y = -view.scroll;
-        usize first = 0;
-        while (first < packs.size() && !packs[first].pack.empty()) {
-            const auto &name = packs[first].pack;
-            const kit::id_scope id(name);
-            const bool open = mOpen.contains(name);
-            usize end = first + 1;
-            while (end < packs.size() && packs[end].pack == name) {
-                ++end;
-            }
-            const starter_pack pack(packs.subspan(first, end - first), mPicked, needs);
-            first = end;
-            auto row = band(view.bounds, y, header);
-            y += header;
-            if (row.max.y > view.bounds.min.y && row.min.y < view.bounds.max.y) {
-                const f32 left = std::min(row.max.x, row.min.x + kit::view_px(22.0f, tokens));
-                const f32 right = std::max(left, row.max.x - kit::view_px(58.0f, tokens));
-                if (expand_pack({row.min, {left, row.max.y}}, open)) {
-                    if (open) {
-                        mOpen.erase(name);
-                    } else {
-                        mOpen.insert(name);
-                    }
-                }
-                const usize total = pack.items.size();
-                const bool partly = pack.checked > 0 && pack.checked < total;
-                const kit::checkbox_props props = {
-                  .label = name,
-                  .checked = pack.checked == total,
-                  .labelColour = kit::colour_token::STRONG,
-                  .partly = partly,
-                };
-                {
-                    const kit::disabled_scope off(!pack.canAdd && !pack.canRemove);
-                    const kit::rect tick{{left, row.min.y}, {right, row.max.y}};
-                    if (kit::checkbox("pack", props, tick)) {
-                        pack.toggle(mPicked, needs);
-                    }
-                }
-                const auto count = partly ? std::format("{} of {}", pack.checked, total) :
-                  std::format("{}{}", pack.checked == 0 ? "" : "all ", total);
-                row.min.x = right;
-                row.max.x = std::max(right, row.max.x - kit::view_px(12.0f, tokens));   // clear of the scrollbar
-                kit::label(
-                  {.text = count, .role = kit::type_role::CAPTION, .colour = kit::colour_token::MUTED,
-                   .align = kit::text_align::RIGHT},
-                  row
-                );
-            }
-            if (!open) {
+        for (const auto &row : mRows) {
+            const bool leaf = row.group.empty();
+            auto box = band(view.bounds, y, leaf ? line : header);
+            y += box.height();
+            if (box.max.y <= view.bounds.min.y || box.min.y >= view.bounds.max.y) {
                 continue;
             }
-            for (const auto &item : pack.items) {
-                auto box = band(view.bounds, y, line);
-                y += line;
-                if (box.max.y <= view.bounds.min.y || box.min.y >= view.bounds.max.y) {
-                    continue;
+            const auto &item = items[row.first];
+            const kit::id_scope id(leaf ? item.pack : row.group);
+            const f32 level = static_cast<f32>(leaf ? row.depth - 1 : row.depth);
+            box.min.x = std::min(box.max.x, box.min.x + kit::view_px(16.0f * level, tokens));
+            if (leaf) {
+                box.min.x = std::min(box.max.x, box.min.x + kit::view_px(28.0f, tokens));
+                if (row.depth > 1) {
+                    box.max.x = std::max(box.min.x, box.max.x - kit::view_px(12.0f, tokens));
                 }
-                box.min.x = std::min(box.max.x, box.min.x + indent);
-                const auto owner = needs.find(item.id);
-                const bool locked = owner != needs.end();
-                const bool picked = mPicked.contains(item.id);
-                const kit::disabled_scope off(locked || !item.problem.empty());
-                if (kit::checkbox(item.id, {.label = item.name, .checked = locked || picked}, box)) {
-                    if (picked) {
-                        mPicked.erase(item.id);
+            } else {
+                const f32 left = std::min(box.max.x, box.min.x + kit::view_px(22.0f, tokens));
+                const bool open = mOpen.contains(row.group);
+                if (expand_pack({box.min, {left, box.max.y}}, open)) {
+                    if (open) {
+                        mOpen.erase(row.group);
                     } else {
-                        mPicked.insert(item.id);
+                        mOpen.insert(row.group);
                     }
+                    changed = true;
                 }
-                if (locked) {
-                    (void) kit::tooltip("Needed by " + owner->second);
-                } else if (!item.problem.empty()) {
-                    (void) kit::tooltip(item.problem);
+                box.min.x = left;
+                const f32 right = std::max(left, box.max.x - kit::view_px(12.0f, tokens));
+                if (!row.count.empty()) {
+                    box.max.x = std::max(left, box.max.x - kit::view_px(58.0f, tokens));
+                    kit::label(
+                      {.text = row.count, .role = kit::type_role::CAPTION, .colour = kit::colour_token::MUTED,
+                       .align = kit::text_align::RIGHT},
+                      kit::rect{{box.max.x, box.min.y}, {right, box.max.y}}
+                    );
+                } else {
+                    box.max.x = right;
                 }
             }
+            const kit::disabled_scope off(!row.enabled);
+            kit::checkbox_props props = {.label = row.title, .checked = row.checked};
+            if (!leaf) {
+                props.labelColour = kit::colour_token::STRONG;
+                props.partly = row.partly;
+            }
+            if (kit::checkbox(leaf ? std::string_view(item.id) : "pack", props, box)) {
+                const starter_pack pack(items.subspan(row.first, row.length), mPicked, mNeeds);
+                pack.toggle(mPicked, mNeeds);
+                changed = true;
+            }
+            if (!row.reason.empty()) {
+                (void) kit::tooltip(row.reason);
+            }
+        }
+        if (changed) {
+            rebuild_rows();
         }
     }
 
@@ -392,20 +583,18 @@ namespace conjure::editor::ui {
         return folder;
     }
 
-    void new_project_form::draw_template(project_flow::project_template option, const kit::rect &area) {
-        const template_row &row = row_of(option);
-        std::string_view reason = row.needs;
-        if (option == project_template::GAME_2D || option == project_template::FIRST_PERSON) {
-            const auto *game = mCatalogue.find(project_flow::template_id(option));
-            reason = game == nullptr ? "Template not installed." : std::string_view(game->problem);
-        }
+    bool new_project_form::draw_template(
+      std::string_view key,
+      std::string_view title,
+      std::string_view note,
+      std::string_view reason,
+      bool chosen,
+      const kit::rect &area
+    ) {
         const kit::disabled_scope unavailable(!reason.empty());
-        kit::widget_scope item(row.key, area, {.kind = kit::widget_kind::LIST_ROW});
+        kit::widget_scope item(key, area, {.kind = kit::widget_kind::LIST_ROW});
         kit::detail::pointer_cursor(item);
-        if (item.pressed()) {
-            mTemplate = option;
-        }
-        const bool chosen = mTemplate == option;
+        chosen = chosen || item.pressed();
         const bool off = item.disabled();
         constexpr kit::detail::state_fills CHOSEN_FILLS = {
             kit::colour_token::ACCENT_SOFT, kit::colour_token::SELECTED_HOVERED, kit::colour_token::SELECTED_HELD,
@@ -440,16 +629,17 @@ namespace conjure::editor::ui {
               kit::type_role::CONTROL,
               {math::vec2(left, top), math::vec2(right, middle)},
               nameInk,
-              row.name
+              title
             );
             paint.text_in(
               kit::type_role::CAPTION,
               {math::vec2(left, middle), math::vec2(right, top + lines)},
               noteInk,
-              reason.empty() ? row.note : reason
+              reason.empty() ? note : reason
             );
             kit::detail::focus_ring(paint, item.look(), area, radius);
             (void) kit::tooltip(reason);
         }
+        return item.pressed();
     }
 }

@@ -281,13 +281,13 @@ namespace conjure::editor::ui::project_flow {
       editor_context &context,
       const std::filesystem::path &folder,
       std::string_view name,
-      project_template start,
+      std::string_view start,
       std::span<const std::string> starterItems
     ) {
         auto args = core::json::object({
           {"path", support::utf8_from_path(folder / "")},
           {"name", core::str::trim(name)},
-          {"template", template_id(start)},
+          {"template", start},
         });
         if (!starterItems.empty()) {
             auto selected = core::json::document::array();

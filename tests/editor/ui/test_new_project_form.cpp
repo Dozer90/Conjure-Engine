@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/temp_directory.h"
 
 #include "editor_test_support.h"
@@ -116,10 +117,49 @@ namespace {
                 return submitted;
             }
 
+            // A complete example beside an ordinary pack. The service's labels die before the first draw.
+            void install(bool present = true) {
+                starter::catalogue catalogue = {};
+                auto &items = catalogue.entries;
+                items.push_back({.id = "scripts.other", .name = "Other", .pack = "Scripts"});
+                std::vector<example_pack> examples = {};
+                if (present) {
+                    examples.push_back({
+                      .id = "grid-sweeper", .name = "Grid Sweeper", .summary = "A drone puzzle in three flights",
+                      .state = example_state::INSTALLED
+                    });
+                    items.push_back({.id = "grid-sweeper", .name = "Grid Sweeper",
+                      .needs = {"grid.dishes", "grid.relay", "grid.cell"}});
+                    items.push_back({.id = "grid.dishes", .name = "Dishes", .pack = "Grid Sweeper",
+                      .subgroups = {"Pictures"}});
+                    items.push_back({.id = "grid.relay", .name = "Relay", .pack = "Grid Sweeper",
+                      .subgroups = {"Pictures"}});
+                    items.push_back({.id = "grid.cell", .name = "Cell", .pack = "Grid Sweeper",
+                      .needs = {"grid.relay"}, .subgroups = {"Prefabs"}});
+                }
+                form.set_catalogue(std::move(catalogue), examples);
+                (void) draw();
+                (void) draw();
+            }
+
+            [[nodiscard]] const kit::record_item &label(std::string_view name) {
+                for (const auto &row : frame.kit().record().items()) {
+                    if (text(row) == name) {
+                        return row;
+                    }
+                }
+                FAIL("Missing row " << name);
+                return item("starter");
+            }
+
+            void click(u32 id) {
+                ImGui::ActivateItemByID(id);
+                (void) draw();
+                (void) draw();
+            }
+
             void click(std::string_view key) {
-                ImGui::ActivateItemByID(item(key).id);
-                (void) draw();
-                (void) draw();
+                click(item(key).id);
             }
     };
 }
@@ -242,5 +282,82 @@ TEST_SUITE("editor/ui/new_project_form") {
         shown.type(new_project_form::NAME_KEY, " ");
         (void) shown.enter();
         CHECK(faint_ink() == 0.0f);
+    }
+
+    TEST_CASE("new_project_form - #541 an example locks its tree and switching back restores individual ticks") {
+        shown_form shown;
+        shown.install();
+        shown.click(new_project_form::EMPTY_KEY);
+        shown.click("template_grid-sweeper");
+        REQUIRE(shown.form.template_id() == "grid-sweeper");
+        CHECK(shown.text(shown.item("template_grid-sweeper")) == "Grid Sweeper A drone puzzle in three flights");
+        CHECK(shown.item("template_grid-sweeper").bounds.min.y > shown.item("template_first_person").bounds.min.y);
+        CHECK(shown.item("template_grid-sweeper").bounds.max.y <= shown.item("templates").bounds.max.y);
+        CHECK(shown.item("grid.dishes").bounds.min.x > shown.label("Pictures").bounds.min.x);
+        CHECK(shown.label("Pictures").bounds.min.x > shown.label("Grid Sweeper").bounds.min.x);
+        CHECK(shown.label("all 3").bounds.min.x > shown.label("Grid Sweeper").bounds.max.x - 1.0f);
+        for (const auto *key : {"grid.dishes", "grid.relay", "grid.cell"}) {
+            CHECK(shown.item(key).has(kit::item_state_flags::DISABLED));
+            CHECK(shown.item(key).fill == kit::colour_token::CONTROL);
+        }
+        CHECK(shown.label("Pictures").has(kit::item_state_flags::DISABLED));
+        CHECK(shown.form.starter_items().empty());
+        shown.click(new_project_form::EMPTY_KEY);
+        shown.click("grid.dishes");
+        CHECK(shown.form.starter_items() == std::vector<std::string>{"grid.dishes"});
+        CHECK(shown.label("1 of 3").bounds.min.y < shown.label("1 of 2").bounds.min.y);
+        CHECK_FALSE(shown.label("Pictures").has(kit::item_state_flags::DISABLED));
+        shown.click("template_grid-sweeper");
+        shown.click("grid.relay");
+        shown.click(new_project_form::EMPTY_KEY);
+        CHECK(shown.form.starter_items() == std::vector<std::string>{"grid.dishes"});
+        CHECK(shown.item("grid.relay").fill == kit::colour_token::SUNKEN);
+        shown.click("grid.cell");
+        CHECK(shown.item("grid.relay").has(kit::item_state_flags::DISABLED));
+        CHECK(shown.item("grid.relay").fill == kit::colour_token::CONTROL);
+        shown.click("grid.cell");
+        CHECK_FALSE(shown.item("grid.relay").has(kit::item_state_flags::DISABLED));
+        shown.click(shown.label("Pictures").id);
+        CHECK(shown.form.starter_items() == std::vector<std::string>{"grid.dishes", "grid.relay"});
+        shown.click(shown.label("Grid Sweeper").id);
+        CHECK(shown.form.starter_items().size() == 3);
+        shown.click(shown.label("Grid Sweeper").id);
+        CHECK(shown.form.starter_items().empty());
+    }
+
+    TEST_CASE("new_project_form - #541 losing the example removes its ticks but keeps unrelated choices and fields") {
+        shown_form shown;
+        shown.install();
+        shown.click("scripts.other");
+        shown.click("template_grid-sweeper");
+        shown.click(new_project_form::EMPTY_KEY);
+        shown.click("grid.dishes");
+        shown.click("template_grid-sweeper");
+        REQUIRE(shown.form.starter_items().size() == 2);
+        shown.type(new_project_form::NAME_KEY, "Keep This Name");
+        (void) shown.enter();
+        const auto location = shown.form.location();
+        shown.install(false);
+        (void) shown.draw();
+        CHECK(shown.form.template_id() == project_flow::template_id(project_template::SIMPLE));
+        CHECK(shown.form.starter_items() == std::vector<std::string>{"scripts.other"});
+        CHECK(shown.form.name() == "Keep This Name");
+        CHECK(shown.form.location() == location);
+        CHECK(shown.frame.kit().record().find("template_grid-sweeper") == nullptr);
+        CHECK(shown.frame.kit().record().find("grid.dishes") == nullptr);
+        const auto message = editor::support::NEEDS_SHAPES.empty() ? "Example removed. Switched to Simple." :
+          "Example removed. Switched to Empty.";
+        CHECK(shown.label(message).bounds.min.y > shown.item("##folder").bounds.max.y);
+    }
+
+    TEST_CASE("new_project_form - #541 the selected example and its requirements allocate nothing at rest") {
+        shown_form shown;
+        shown.install();
+        shown.form.select_example("grid-sweeper");
+        for (usize i = 0; i < 5; ++i) {
+            (void) shown.draw();
+        }
+        REQUIRE(shown.item("grid.cell").has(kit::item_state_flags::DISABLED));
+        CONJURE_CHECK_NO_ALLOCATIONS((void) shown.draw());
     }
 }

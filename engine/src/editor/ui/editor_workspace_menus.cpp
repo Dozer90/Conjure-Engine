@@ -544,7 +544,7 @@ namespace conjure::editor::ui {
             return core::make_error(core::error_code::INVALID_STATE, "Stop playing before you make another project.");
         }
         pending_action action(pending_kind::CREATE_PROJECT);
-        action.projectTemplate = mNewProject->chosen_template();
+        action.projectTemplate = mNewProject->template_id();
         action.starterItems = mNewProject->starter_items();
         action.path = support::utf8_from_path(resolved.value());
         action.name = std::string(core::str::trim(name));
@@ -1724,6 +1724,7 @@ namespace conjure::editor::ui {
             case dialog_kind::NEW_PROJECT: {
                 question.add_widgets([&] {
                     // Enter in a field also presses Create, so what draw() says about it is not needed.
+                    mNewProject->refresh(context);
                     (void) mNewProject->draw(kit::layout_cursor(), kit::available_width(), appearing);
                 });
                 question.add_problem(mDialogProblem);

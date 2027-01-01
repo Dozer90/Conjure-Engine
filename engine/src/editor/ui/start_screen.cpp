@@ -435,7 +435,7 @@ namespace conjure::editor::ui {
         }
         return keep_problem(
           project_flow::create_project(
-            context, resolved.value(), name, mNewProject->chosen_template(), mNewProject->starter_items()
+            context, resolved.value(), name, mNewProject->template_id(), mNewProject->starter_items()
           ),
           mNewProblem
         );
@@ -691,6 +691,7 @@ namespace conjure::editor::ui {
     void start_screen::draw_new(editor_context &context, const kit::rect &area) {
         const kit::kit_context &kit = kit::require_kit();
         const kit::token_set &tokens = kit.tokens();
+        mNewProject->refresh(context);
         bool create = mNewProject->draw(area.min, area.width(), false);
         // Where the form ended: the layout goes on a row's gap below it.
         const f32 bottom = kit::layout_cursor().y - tokens.px(kit::metric::GAP_ROW);
