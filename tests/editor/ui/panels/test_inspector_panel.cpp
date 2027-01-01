@@ -3036,9 +3036,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(revert->bounds.width() == doctest::Approx(apply->bounds.width()));
         CHECK(revert->bounds.min.x == doctest::Approx(banner->bounds.min.x));
         CHECK(apply->bounds.max.x == doctest::Approx(banner->bounds.max.x));
-        // Nothing to revert: disabled.
+        // An untouched copy has nothing to revert or apply.
         CHECK(revert->has(kit::item_state_flags::DISABLED));
-        CHECK_FALSE(apply->has(kit::item_state_flags::DISABLED));
+        CHECK(apply->has(kit::item_state_flags::DISABLED));
 
         (void) editor.ok("entity.rename", core::json::object({{"entity", root}, {"name", "Renamed cell"}}));
         const std::filesystem::path file = editor.project_directory() / "assets" / "prefabs" / "cell.prefab.json";
@@ -3046,6 +3046,54 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(before.find("Renamed cell") == std::string::npos);
         activate(editor, panel, scope, apply->id);
         CHECK(editor_test::read_text_file(file).find("Renamed cell") != std::string::npos);
+    }
+
+    TEST_CASE("inspector_panel - Apply ignores placement but accepts root name rotation and scale") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Wheel");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "wheel"}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        select(editor, root);
+        const auto check = [&](bool enabled) {
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const auto &apply = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::APPLY_PREFAB_KEY));
+            CHECK(apply.has(kit::item_state_flags::DISABLED) == !enabled);
+            const auto &revert = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::REVERT_PREFAB_KEY));
+            CHECK(revert.has(kit::item_state_flags::DISABLED));
+        };
+        check(false);
+        const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::APPLY_PREFAB_KEY));
+        scope.set_mouse(button.bounds.centre(), false);
+        for (int frame = 0; frame < 60; ++frame) {
+            draw(editor, panel, scope);
+        }
+        CHECK(std::ranges::any_of(record().items(), [](const auto &row) {
+            return text_of(row) == "Nothing to apply: the instance is as its prefab has it";
+        }));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", root}, {"position", core::json::array({4, 1, 3})},
+        }));
+        check(false);
+        SUBCASE("scale") {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", root}, {"scale", core::json::array({2, 3, 4})},
+            }));
+        }
+        SUBCASE("rotation") {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", root}, {"rotation", core::json::array({0, 0, 1, 0})},
+            }));
+        }
+        SUBCASE("name") {
+            (void) editor.ok("entity.rename", core::json::object({{"entity", root}, {"name", "Front"}}));
+        }
+        check(true);
+        (void) editor.ok("history.undo");
+        check(false);
     }
 
     TEST_CASE("inspector_panel - an Apply too large to undo asks, and nothing is said below its button") {
@@ -3124,6 +3172,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             activate(editor, panel, scope, apply->id);
         };
         // A wheel inside a car's copy is applied like any other: no line.
+        (void) editor.ok("component.add", core::json::object({{"entity", inCar}, {"type", "sprite"}}));
         select(editor, inCar);
         draw(editor, panel, scope);
         draw(editor, panel, scope);
@@ -8930,6 +8979,11 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         fixture.finish_rebuild();
         draw(editor, panel, scope);
         CHECK_FALSE(logs.contains(core::log_level::WARN, "Cannot compare overrides"));
+        const auto &untouched = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::APPLY_PREFAB_KEY));
+        CHECK(untouched.has(kit::item_state_flags::DISABLED));
+        (void) editor.ok("component.add", core::json::object({{"entity", fixture.root}, {"type", "sprite"}}));
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
         const auto &ready = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::APPLY_PREFAB_KEY));
         CHECK_FALSE(ready.has(kit::item_state_flags::DISABLED));
     }

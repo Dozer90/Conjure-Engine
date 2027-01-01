@@ -35,6 +35,7 @@
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/reflect/type_info.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/ecs/entity_archive.h"
 #include "conjure/ecs/observer.h"
 #include "conjure/engine/main_camera.h"
 #include "conjure/scene/components.h"
@@ -72,6 +73,7 @@
 #include <atomic>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <functional>
 #include <initializer_list>
@@ -958,6 +960,32 @@ namespace conjure::editor::ui {
             (void) pointer;
             return true;
 #endif
+        }
+
+        // Revert keeps the root's name and local transform. Apply can take the name, rotation
+        // and scale too. Placing a copy elsewhere in the scene is not a reason to write the file.
+        [[nodiscard]] bool changed_prefab_root(
+          const scene::scene &level, ecs::entity root, const scene::prefab_asset *source
+        ) {
+            if (source == nullptr || !source->archive || source->archive->entity_count() == 0) {
+                return true;   // an unloaded prefab can still be loaded by Apply
+            }
+            scene::name name = {};
+            const auto title = source->archive->component_bytes(0, level.ids().name);
+            if (title.size() == sizeof(name)) {
+                std::memcpy(&name, title.data(), sizeof(name));
+            }
+            if (level.name_of(root) != name.value) {
+                return true;
+            }
+            scene::local_transform pose = {};
+            const auto local = source->archive->component_bytes(0, level.ids().localTransform);
+            if (local.size() == sizeof(pose)) {
+                std::memcpy(&pose, local.data(), sizeof(pose));
+            }
+            const auto placed = level.local_transform_of(root).value_or(math::transform{});
+            return placed.scale != pose.scale ||
+              (placed.rotation != pose.rotation && placed.rotation != -pose.rotation);
         }
 
         /// <summary>
@@ -1969,13 +1997,16 @@ namespace conjure::editor::ui {
         const bool createdInPlay = !mSelection && playing && snapshot != nullptr && !snapshot->contains(guid);
         std::string prefabPath = {};
         bool prefabIncomplete = false;
+        bool rootChanged = false;
         if (!mSelection && !entity.is_null() && scene.world().has_raw(entity, scene.ids().prefabInstance)) {
             if (const scene::prefab_instance *instance = scene.world().get<const scene::prefab_instance>(entity);
                 instance != nullptr) {
                 prefabPath = prefab_text(context, instance->prefab.id());
                 const assets::asset_slot *slot = instance->prefab.slot();
                 prefabIncomplete = slot != nullptr && slot->componentValuesStripped.load(std::memory_order_acquire);
-                if (prefabIncomplete && instance->prefab.state() == assets::asset_state::LOADED) {
+                if (!prefabIncomplete) {
+                    rootChanged = changed_prefab_root(scene, entity, instance->prefab.get());
+                } else if (instance->prefab.state() == assets::asset_state::LOADED) {
                     // The reread failed. Let diff explain the missing count once, even on a cache hit.
                     const scene::prefab_asset *source = instance->prefab.get();
                     if (source != nullptr && !source->warnedAboutOverrides) {
@@ -2145,9 +2176,9 @@ namespace conjure::editor::ui {
             const kit::id_scope prefabOwner(mActionScope);
             const bool insideSource = context.editing_prefab() != nullptr;
             const kit::disabled_scope incomplete(insideSource || prefabIncomplete || mSelection != nullptr);
+            const bool nothing = overrides.has_value() && *overrides == 0;
             {
                 // An unloaded prefab can still be loaded by prefab.revert. An incomplete copy cannot be used.
-                const bool nothing = overrides.has_value() && *overrides == 0;
                 const kit::disabled_scope none(nothing);
                 const kit::button_props revert = {
                   .label = "Revert",
@@ -2165,12 +2196,15 @@ namespace conjure::editor::ui {
                             "Put the instance back as its prefab has it, dropping its overrides"
                 );
             }
+            const bool nothingToApply = nothing && !rootChanged;
+            const kit::disabled_scope noChanges(nothingToApply);
             const kit::button_props apply = {.label = "Apply", .height = kit::control_height::SMALL, .fill = true};
             if (kit::button(APPLY_PREFAB_KEY, apply, applySlot)) {
                 apply_prefab(context, guid);
             }
             (void) kit::tooltip(insideSource ? "Open this prefab to edit it." :
               mSelection ? SINGLE_OBJECT_HINT : prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
+              nothingToApply ? "Nothing to apply: the instance is as its prefab has it" :
               "Write this instance's changes back into its prefab");
         }
         if (problemHeight > 0.0f) {
