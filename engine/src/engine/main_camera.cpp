@@ -12,6 +12,7 @@
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/components.h"
+    #include "renderer/render_order.h"
 #endif
 
 #include <span>
@@ -56,8 +57,8 @@ ecs::entity conjure::engine::find_main_camera(const ecs::world &world, u32 &exam
                 ++examined;
                 const renderer::camera_component &camera = cameras[row];
                 // Strictly better only: an equal candidate later in world order never replaces an earlier one.
-                const bool better = best.is_null() || (camera.isMain && !bestIsMain)
-                  || (camera.isMain == bestIsMain && camera.priority > bestPriority);
+                const bool better = best.is_null() ||
+                  renderer::prefer_camera(camera.isMain, camera.priority, bestIsMain, bestPriority);
                 if (!better) {
                     continue;
                 }

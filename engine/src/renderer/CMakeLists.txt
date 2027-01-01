@@ -53,6 +53,7 @@ set(CONJURE_RENDERER_SOURCES
     particle_batch.h
     ribbon_batch.cpp
     ribbon_batch.h
+    render_order.h
     culling.cpp
     culling.h
     debug_draw.cpp

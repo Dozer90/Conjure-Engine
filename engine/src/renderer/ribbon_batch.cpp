@@ -1,4 +1,5 @@
 #include "renderer/ribbon_batch.h"
+#include "renderer/render_order.h"
 
 #include "renderer/passes/passes.h"
 
@@ -279,7 +280,7 @@ void ribbon_batch::merge(
         const u32 end = first + run.indexCount;
         for (u32 index = first; index < end && next != mRuns.end(); index += 6) {
             const auto &item = scene.sprites[sprites.source_indices()[indices[index] / 4]];
-            if (std::tie(next->layer, next->order) >= std::tie(item.layer, item.order)) {
+            if (!ribbon_before_sprite(next->layer, next->order, item.layer, item.order)) {
                 continue;
             }
             if (index != first) {
@@ -288,7 +289,8 @@ void ribbon_batch::merge(
             }
             do {
                 emit();
-            } while (next != mRuns.end() && std::tie(next->layer, next->order) < std::tie(item.layer, item.order));
+            } while (next != mRuns.end() &&
+              ribbon_before_sprite(next->layer, next->order, item.layer, item.order));
         }
         if (end != first) {
             add({run.space, run.texture, first, end - first});

@@ -1,4 +1,5 @@
 #include "conjure/renderer/components.h"
+#include "renderer/render_order.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/core/error.h"
@@ -68,46 +69,6 @@ namespace {
         const math::vec3 rotated = math::vec3(matrix * math::vec4(local, 0.0f));
         const f32 length = glm::length(rotated);
         return length > 1.0e-6f ? rotated / length : local;
-    }
-
-    /// <summary>
-    /// Whether a scene component competes for a group.
-    /// </summary>
-    [[nodiscard]] bool overrides_group(const render_settings_component &component, usize group) noexcept {
-        switch (static_cast<render_settings_group>(group)) {
-            case render_settings_group::POST_PROCESS: {
-                return component.overridePostProcess;
-            }
-            case render_settings_group::SHADOWS: {
-                return component.overrideShadows;
-            }
-            case render_settings_group::SSAO: {
-                return component.overrideSsao;
-            }
-            case render_settings_group::ANTI_ALIASING: {
-                return component.overrideAntiAliasing;
-            }
-            case render_settings_group::COUNT: {
-                return false;
-            }
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// The tie-break between two candidates of equal priority: the lower guid first, candidates without a
-    /// guid after every candidate that has one, then the lower entity index.
-    /// </summary>
-    [[nodiscard]] bool wins_tie(const scene_settings_candidate &left, const scene_settings_candidate &right) noexcept {
-        const bool leftHasGuid = !left.guid.is_null();
-        const bool rightHasGuid = !right.guid.is_null();
-        if (leftHasGuid != rightHasGuid) {
-            return leftHasGuid;
-        }
-        if (leftHasGuid && left.guid != right.guid) {
-            return left.guid < right.guid;
-        }
-        return left.entityIndex < right.entityIndex;
     }
 
     /// <summary>

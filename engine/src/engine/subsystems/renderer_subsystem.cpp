@@ -3,6 +3,7 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
 #include "engine/subsystems/renderer_components.h"
+#include "renderer/render_order.h"
 #include "engine/subsystems/rhi_subsystem.h"
 #include "engine/volume_settings.h"
 
@@ -1209,7 +1210,7 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
           item.entityGeneration = entity.generation;
           item.texture = instance.find_texture(sprite.texture.id());
           const u64 hash = sprite.texture.id().hash();
-          item.textureKey = static_cast<u32>(hash ^ (hash >> 32)) & 0x7FFF'FFFFu;
+          item.textureKey = renderer::sprite_texture_key(hash);
           item.worldFromLocal = transform.matrix;
           item.uvRect = sprite.uvRect;
           if (animation != nullptr) {
