@@ -3718,10 +3718,10 @@ namespace conjure::editor::ui {
                 }
                 detail += row.registered;
             }
-            std::string reason = {};
+            std::string refusal = {};
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             if (row.script) {
-                reason = mAddScripts->duplicate(context, *row.script);
+                refusal = mAddScripts->duplicate(context, *row.script);
             }
 #endif
             const kit::menu_item_props choice = {
@@ -3729,13 +3729,13 @@ namespace conjure::editor::ui {
               .detail = detail,
               .icon = row.script ? "component.script" :
                 row.registered == "conjure.renderer.post_process_volume" ? icon_of(row.registered) : "",
-              .enabled = reason.empty(),
+              .enabled = refusal.empty(),
               .nested = !searching,
               .suggested = &row == suggestion,
             };
             const bool picked = kit::menu_item(row.registered, choice);
             if (!choice.enabled) {
-                (void) kit::tooltip(reason);
+                (void) kit::tooltip(refusal);
                 continue;
             }
             if (picked || (choice.suggested && edit.submitted)) {
