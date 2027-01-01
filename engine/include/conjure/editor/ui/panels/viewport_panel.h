@@ -71,6 +71,10 @@
 // device), and nothing is shown. Without a current kit context (no editor layer) the panel draws nothing and counts as
 // hidden.
 
+namespace conjure::renderer {
+    struct render_view;
+}
+
 namespace conjure::editor {
     class convex_hull_cache;
     class scene_view_items;
@@ -358,6 +362,11 @@ namespace conjure::editor::ui {
             void pick_at(editor_context &context, const math::vec2 &viewportUv, bool additive);
 
         private:
+            void draw_scene_tools(editor_context &context, const kit::rect &picture);
+            void clear_picture_input(editor_context &context);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            void prepare_outline(editor_context &context, renderer::render_view &view);
+#endif
             void draw_options_strip(editor_context &context, kit::rect &strip);
             void draw_shading_menu(editor_context &context);
             void draw_view_options(editor_context &context, const kit::rect &disc, bool twoD);

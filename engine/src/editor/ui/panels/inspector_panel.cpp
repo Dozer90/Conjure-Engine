@@ -1635,7 +1635,11 @@ namespace conjure::editor::ui {
         if (context.has_scene() && context.selection().scene_selected()) {
             forget_markers();
             forget_apply();
-            draw_scene(context);
+            if (context.editing_prefab()) {
+                show_nothing("Return to the scene to change its settings.");
+            } else {
+                draw_scene(context);
+            }
             return;
         }
         mSceneEdit = {};
@@ -2154,8 +2158,8 @@ namespace conjure::editor::ui {
                     support::fire_command(context, "prefab.revert", core::json::object({{"entity", guidText}}));
                 }
                 (void) kit::tooltip(
+                  insideSource ? "Return to the scene to revert this copy." :
                   mSelection ? SINGLE_OBJECT_HINT :
-                  insideSource ? "Return to the scene to revert an instance." :
                   prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
                   nothing ? "Nothing to revert: the instance is as its prefab has it" :
                             "Put the instance back as its prefab has it, dropping its overrides"
@@ -2165,7 +2169,7 @@ namespace conjure::editor::ui {
             if (kit::button(APPLY_PREFAB_KEY, apply, applySlot)) {
                 apply_prefab(context, guid);
             }
-            (void) kit::tooltip(insideSource ? "Open this prefab to edit its source." :
+            (void) kit::tooltip(insideSource ? "Open this prefab to edit it." :
               mSelection ? SINGLE_OBJECT_HINT : prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
               "Write this instance's changes back into its prefab");
         }

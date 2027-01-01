@@ -20,6 +20,8 @@ namespace conjure::editor::ui::entity_menu {
     // True only when the command has finished and its new objects are selected.
     [[nodiscard]] bool create(editor_context &context, core::uuid parent = {}, math::vec3 position = math::vec3(0.0f));
     [[nodiscard]] bool create_and_select(editor_context &context, core::json::document args);
+    // The root is the document itself. Copy and Rename are fine, replacing or removing it is not.
+    [[nodiscard]] bool includes_root(editor_context &context);
     [[nodiscard]] bool duplicate(editor_context &context);
     // Apply a selection edit only when all steps succeed and fit together in the history. False when they did not, and
     // without a step. Most callers have nothing to add, and the log has said why.

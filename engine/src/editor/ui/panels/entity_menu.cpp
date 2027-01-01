@@ -3,6 +3,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/component_access.h"
+#include "editor/core/prefab_view.h"
 #include "editor/core/view_placement.h"
 #include "editor/ui/object_clipboard.h"
 #include "editor/ui/ui_common.h"
@@ -414,7 +415,15 @@ namespace conjure::editor::ui::entity_menu {
         return true;
     }
 
+    bool includes_root(editor_context &context) {
+        const auto *draft = context.editing_prefab();
+        return draft && context.selection().contains(context.scene().guid_of(draft->root).value());
+    }
+
     bool duplicate(editor_context &context) {
+        if (includes_root(context)) {
+            return false;
+        }
         const auto selected = selected_roots(context);
         if (selected.empty()) {
             return false;
@@ -458,6 +467,9 @@ namespace conjure::editor::ui::entity_menu {
     }
 
     void destroy_selection(editor_context &context, core::uuid menuTarget) {
+        if (includes_root(context)) {
+            return;
+        }
         // Keep the menu's fallback for an empty selection. If a game removed the entire selection, never
         // redirect the delete to a different entity. One dead guid would also reject a whole mixed selection.
         selection_set &selection = context.selection();
@@ -555,10 +567,12 @@ namespace conjure::editor::ui::entity_menu {
         }
         const std::string guid = target.to_string();
         menu_result result = {};
+        const bool protectedRoot = includes_root(context) ||
+          (context.editing_prefab() && entity == context.editing_prefab()->root);
         {
             const kit::menu menu("create", {.label = "Create"});
             if (menu.open()) {
-                if (kit::menu_item("create_parent", {.label = "Parent"})) {
+                if (kit::menu_item("create_parent", {.label = "Parent", .enabled = !protectedRoot})) {
                     result.created = create_parent(context);
                 }
                 if (kit::menu_item("create_child", {.label = "Child"})) {
@@ -572,7 +586,7 @@ namespace conjure::editor::ui::entity_menu {
         if (entity == camera) {
             result.paste = object_clipboard::draw_menu(context, clipboard, target);
         }
-        if (kit::menu_item("duplicate", {.label = "Duplicate", .shortcut = "Ctrl+D"})) {
+        if (kit::menu_item("duplicate", {.label = "Duplicate", .shortcut = "Ctrl+D", .enabled = !protectedRoot})) {
             result.created = duplicate(context);
         }
         result.rename = kit::menu_item("rename", {.label = "Rename", .shortcut = "F2"});
@@ -590,7 +604,9 @@ namespace conjure::editor::ui::entity_menu {
             );
         }
         kit::menu_separator();
-        if (kit::menu_item("delete", {.label = "Delete", .shortcut = "Del", .emphasis = kit::tone::ERR})) {
+        if (kit::menu_item("delete", {
+            .label = "Delete", .shortcut = "Del", .emphasis = kit::tone::ERR, .enabled = !protectedRoot
+        })) {
             destroy_selection(context, target);
         }
         return result;

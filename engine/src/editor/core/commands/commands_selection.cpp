@@ -122,16 +122,17 @@ namespace conjure::editor::support {
                 }
             }
             scene_view_items items = {};
-            items.collect(context, false, precise);
+            items.collect(context, false, precise, true, false, context.editing_prefab());
             const box_view view = box_view_of(context.camera(), aspect, height);
             items.project(view.clipFromWorld, context.debug_draw().icons,
               context.current_view_mode() == editor_context::view_mode::TWO_D, view.range,
-              icon_scale_for(context, static_cast<f32>(height), context.viewport_scale()));
+              icon_scale_for(context, static_cast<f32>(height), context.viewport_scale(), context.editing_prefab()));
             if (precise) {
                 candidates = items.candidates(items.targets().size());
                 box_frame_cache frames = {};
                 const box_precision query = {view, area, height, context.assets(), &frames,
-                  context.engine_context().jobs, context.engine_context().spritePlaybacks};
+                  context.engine_context().jobs,
+                  context.editing_prefab() ? nullptr : context.engine_context().spritePlaybacks};
                 taken = query.select(context.scene(), items.targets(), items.marks());
             } else {
                 const auto ordinary = gather_box_candidates(context.scene());

@@ -1579,6 +1579,122 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(context.undo().size() == steps);
     }
 
+    TEST_CASE("editor_workspace - prefab menus create below the root and keep project tools out of local Undo") {
+        editor_test::headless_editor editor = {};
+        const auto base = editor.create_entity("Lamp");
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", base}, {"path", "Lamp"}}));
+        auto &context = editor.context();
+        const auto count = context.undo().size();
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        draw_frame(editor, workspace, scope);
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Edit", "Delete selection"));
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Edit", "Scene Settings"));
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Entity", "Create prefab..."));
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Entity", "Duplicate"));
+        click_menu(editor, workspace, scope, "Edit", "Create entity");
+        REQUIRE(view.scene.tree().children_of(view.root).size() == 1);
+        const auto child = view.selection.primary();
+        click_menu(editor, workspace, scope, "Entity", "Create child");
+        CHECK(view.scene.tree().parent_of(view.selected) == view.scene.find_guid(child));
+        click_menu(editor, workspace, scope, "Edit", "Delete selection");
+        CHECK(view.world.entity_count() == 2);
+        click_menu(editor, workspace, scope, "Edit", "Undo");
+        CHECK(view.world.entity_count() == 3);
+        click_menu(editor, workspace, scope, "Edit", "Redo");
+        CHECK(view.world.entity_count() == 2);
+        CHECK(context.world().entity_count() == 1);
+        CHECK(context.undo().size() == count);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - box and control pick, duplicate, focus and delete in the prefab picture") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Pair");
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "Pair"}}));
+        select_only(editor, root);
+        auto &context = editor.context();
+        const auto count = context.undo().size();
+        const auto eye = context.camera().position();
+        context.set_viewport_height(333);
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        frame();
+        const auto height = context.viewport_height();
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        {
+            const prefab_target target(context, view.address());
+            REQUIRE(static_cast<bool>(target));
+            for (const int x : {-2, 2}) {
+                CONJURE_REQUIRE_OK(support::run_status(context, "entity.create", core::json::object({
+                  {"kind", "point"}, {"position", core::json::array({x, 0, 0})}
+                })));
+            }
+        }
+        view.camera.set_look_at(math::vec3(0, 0, 10), math::vec3(0.0f));
+        view.camera.set_orthographic(true);
+        view.camera.set_orthographic_height(12.0f);
+        frame();
+        frame();
+        const auto &record = uiKit.kit().record();
+        const auto pointer = [&](math::vec2 point, bool down) {
+            scope.set_mouse(point, down);
+            frame();
+        };
+        const auto selectTool = CONJURE_REQUIRE_NOT_NULL(record.find(toolbar_panel::TOOL_KEYS[0])).bounds.centre();
+        pointer(selectTool, false);
+        pointer(selectTool, true);
+        pointer(selectTool, false);
+        const auto picture = CONJURE_REQUIRE_NOT_NULL(record.find(viewport_panel::SURFACE_KEY)).bounds;
+        const auto centre = picture.centre();
+        const auto span = math::vec2(4.0f, 2.0f) * (picture.height() / 12.0f);
+        REQUIRE(picture.contains(centre - span));
+        pointer(centre - span, false);
+        pointer(centre - span, true);
+        pointer(centre + span, true);
+        pointer(centre + span, false);
+        const auto lamps = view.scene.tree().children_of(view.root);
+        REQUIRE(lamps.size() == 2);
+        CHECK(view.selection.contains(lamps[0]));
+        CHECK(view.selection.contains(lamps[1]));
+        const auto right = centre + math::vec2(picture.height() / 6.0f, 0.0f);
+        pointer(right, false);
+        pointer(right, true);
+        pointer(right, false);
+        REQUIRE(view.selection.size() == 1);
+        auto &io = ImGui::GetIO();
+        io.AddKeyEvent(shortcut_modifier(), true);
+        const auto left = centre - (right - centre);
+        pointer(left, false);
+        pointer(left, true);
+        pointer(left, false);
+        REQUIRE(view.selection.size() == 2);
+        press_key(editor, workspace, scope, ImGuiKey_D);
+        io.AddKeyEvent(shortcut_modifier(), false);
+        frame();
+        REQUIRE(view.world.entity_count() == 5);
+        const auto previous = view.camera.position();
+        press_key(editor, workspace, scope, ImGuiKey_F);
+        CHECK(view.camera.position() != previous);
+        press_key(editor, workspace, scope, ImGuiKey_Delete);
+        CHECK(view.world.entity_count() == 3);
+        CHECK(context.viewport_height() == height);
+        CHECK(context.camera().position() == eye);
+        CHECK(context.selection().primary().to_string() == root);
+        CHECK(context.undo().size() == count);
+    }
+#endif
+
     TEST_CASE("editor_workspace - the nested arrow and Back keep each prefab's selection and view controls") {
         editor_test::headless_editor editor = {};
         const auto wheel = editor.create_entity("Wheel");

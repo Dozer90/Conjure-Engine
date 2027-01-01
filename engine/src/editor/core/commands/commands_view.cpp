@@ -189,6 +189,9 @@ namespace conjure::editor::support {
             pickContext.jobs = context.engine_context().jobs;
             pickContext.maxDistance = maxDistance;
             if (mode == pick_mode::PHYSICS) {
+                if (context.editing_prefab()) {
+                    return not_available("Return to the scene to pick physics bodies.");
+                }
                 CONJURE_TRY_ASSIGN(pickContext.physics, context.query_physics());
                 if (pickContext.physics == nullptr) {
                     return not_available("mode \"physics\" needs the physics world");

@@ -1236,33 +1236,27 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::draw_edit_menu(editor_context &context) {
-        const bool undoFrozen = context.undo().frozen();
-        const auto *properties = dynamic_cast<asset_properties_panel *>(find_panel(mPropertiesFocus));
-        const bool localUndo = properties != nullptr && properties->can_undo_waiting(context);
-        const bool canUndo = localUndo || mListsFocused || (context.undo().can_undo_locally() && !undoFrozen);
-        const bool canRedo = context.undo().can_redo_locally() && !undoFrozen;
-        const bool hasScene = context.has_scene();
-        const bool canDelete = hasScene && !context.selection().empty();
-        // The user's preferences (3.15) are no project's, so they stay available on the start screen, and with them the
-        // title.
-        const bool anyItem = any_enabled({canUndo, canRedo, hasScene, canDelete, true});
-        const kit::menu menu("Edit", {.label = "Edit", .enabled = anyItem});
+        // Preferences keep the menu available even with no project open.
+        const kit::menu menu("Edit", {.label = "Edit"});
         if (!menu.open()) {
             return;
         }
-        if (const auto *view = context.viewed_prefab(); view && view->writable) {
-            const prefab_target target(context, view->address());
-            if (item("Undo", "Ctrl+Z", target && view->history.can_undo_locally())) {
-                fire_menu_item(context, UNDO_ITEM);
-            }
-            if (item("Redo", "Ctrl+Y", target && view->history.can_redo_locally())) {
-                fire_menu_item(context, REDO_ITEM);
-            }
-            return;
-        }
-        const kit::disabled_scope readOnly(prefab_menu_notice(context));
+        const auto *view = context.viewed_prefab();
+        const prefab_target target(context, view ? view->address() : prefab_address{});
+        const kit::disabled_scope readOnly(!target && prefab_menu_notice(context));
+        const bool undoFrozen = context.undo().frozen();
+        const auto *properties = dynamic_cast<asset_properties_panel *>(find_panel(mPropertiesFocus));
+        const bool localUndo = !view && (mListsFocused || (properties && properties->can_undo_waiting(context)));
+        const bool canUndo = localUndo || (context.undo().can_undo_locally() && !undoFrozen);
+        const bool canRedo = context.undo().can_redo_locally() && !undoFrozen;
+        const bool hasScene = context.has_scene();
+        const bool canDelete = hasScene && !context.selection().empty() && !entity_menu::includes_root(context);
         if (item("Undo", "Ctrl+Z", canUndo)) {
-            undo_from_workspace(context);
+            if (target) {
+                fire_menu_item(context, UNDO_ITEM);
+            } else {
+                undo_from_workspace(context);
+            }
         }
         if (item("Redo", "Ctrl+Y", canRedo)) {
             fire_menu_item(context, REDO_ITEM);
@@ -1279,8 +1273,13 @@ namespace conjure::editor::ui {
             destroy_selection(context);
         }
         kit::menu_separator();
-        if (item("Preferences...")) {
+        if (item("Preferences...", {}, !view)) {
             (void) show_panel(preferences_panel::REGISTRY_NAME);
+        }
+        if (target) {
+            (void) kit::tooltip("Return to the scene to change preferences.");
+            (void) item("Scene Settings", {}, false);
+            (void) kit::tooltip("Return to the scene to change its settings.");
         }
     }
 
@@ -1324,14 +1323,15 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::draw_entity_menu(editor_context &context) {
-        // Every item acts on the scene: without one, the menu is disabled (Attach script and Create prefab included).
-        const bool hasScene = context.has_scene();
-        const bool selected = hasScene && !context.selection().empty();
-        const kit::menu menu("Entity", {.label = "Entity", .enabled = any_enabled({hasScene, selected})});
+        const auto *view = context.viewed_prefab();
+        const bool hasScene = view || context.has_scene();
+        const kit::menu menu("Entity", {.label = "Entity", .enabled = hasScene});
         if (!menu.open()) {
             return;
         }
-        const kit::disabled_scope readOnly(prefab_menu_notice(context));
+        const prefab_target target(context, view ? view->address() : prefab_address{});
+        const kit::disabled_scope readOnly(!target && prefab_menu_notice(context));
+        const bool selected = hasScene && !context.selection().empty() && !entity_menu::includes_root(context);
         const core::uuid primary = context.selection().primary();
         if (kit::menu_item("Create empty", {.label = "Create Empty", .enabled = hasScene}) &&
             entity_menu::create(context)) {
@@ -1373,12 +1373,16 @@ namespace conjure::editor::ui {
         const bool playing = state == play_state::PLAYING;
         const bool paused = state == play_state::PAUSED;
         const bool stoppable = state != play_state::EDITING;
-        const bool anyItem = any_enabled({play != nullptr, playing, paused, stoppable});
+        const bool anyItem = context.viewed_prefab() || any_enabled({play != nullptr, playing, paused, stoppable});
         const kit::menu menu("Play", {.label = "Play", .enabled = anyItem});
         if (!menu.open()) {
             return;
         }
-        const kit::disabled_scope readOnly(prefab_menu_notice(context));
+        if (context.viewed_prefab()) {
+            (void) kit::menu_item("prefab_reason", {.label = "Choose Back to play the scene.", .enabled = false});
+            kit::menu_separator();
+        }
+        const kit::disabled_scope readOnly(context.viewed_prefab() != nullptr);
         if (item("Play", "F5", play != nullptr) && play != nullptr) {
             fire_menu_item(context, *play);
         }

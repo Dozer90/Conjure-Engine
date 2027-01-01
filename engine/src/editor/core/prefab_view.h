@@ -59,6 +59,9 @@ namespace conjure::editor {
         scene::transform_system transforms;
         ecs::scheduler scheduler;
         editor_camera camera = {};
+        f32 aspect = editor_context::DEFAULT_VIEWPORT_ASPECT;
+        u32 height = 720;
+        f32 scale = 1.0f;
         editor_context::view_mode mode = editor_context::view_mode::THREE_D;
         editor_context::shading_mode shading = editor_context::shading_mode::LIT;
         editor_context::debug_draw_flags flags = {};

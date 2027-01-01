@@ -309,9 +309,12 @@ namespace conjure::editor::ui {
         // request at a time.
         const bool waiting = mPrefabRequest != nullptr && mPrefabRequest->waiting();
         const bool canCreatePrefab = hasPrimary && context.play().is_editing() && context.asset_database() != nullptr &&
-          context.assets() != nullptr && !waiting;
+          context.assets() != nullptr && !waiting && !context.editing_prefab();
         if (kit::menu_item("Create prefab...", {.label = "Create Prefab...", .enabled = canCreatePrefab})) {
             open_dialog(context, dialog_kind::CREATE_PREFAB);
+        }
+        if (context.editing_prefab()) {
+            (void) kit::tooltip("Return to the scene to create a prefab from a part.");
         }
     }
 

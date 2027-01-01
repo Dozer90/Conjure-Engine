@@ -81,6 +81,7 @@ namespace conjure::editor::ui {
             void request_save() { mSave = true; }
             void request_exit() { mLeaveAll = true; }
             [[nodiscard]] bool exiting() const { return mLeaveAll; }
+            void reveal_created(editor_context &context);
             void release(editor_context &context);
 
         private:

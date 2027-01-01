@@ -1239,6 +1239,10 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::reveal_created(editor_context &context) {
+        if (context.editing_prefab() && mPrefabScreen) {
+            mPrefabScreen->reveal_created(context);
+            return;
+        }
         if (context.has_scene() && !context.selection().empty()) {
             if (auto *tree = dynamic_cast<hierarchy_panel *>(find_panel("hierarchy"))) {
                 tree->reveal_created(context);

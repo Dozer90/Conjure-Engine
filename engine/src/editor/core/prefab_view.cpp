@@ -94,6 +94,8 @@ namespace conjure::editor {
         }
         if (mRevision != view.revision) {
             view.refresh();
+        } else {
+            view.selected = view.scene.find_guid(view.selection.primary());
         }
     }
 
@@ -110,6 +112,7 @@ namespace conjure::editor {
           "editor.batch", "editor.begin_transaction", "editor.end_transaction", "history.undo", "history.redo",
           "prefab.instantiate", "entity.copy", "entity.paste", "scene.restore_text",
           "script.attach", "script.list", "script.open", "script.relink",
+          "view.focus", "view.pick",
           "selection.set", "selection.get", "selection.box", "selection.clear",
           "entity.create", "entity.create_many", "entity.destroy", "entity.destroy_many", "entity.restore",
           "entity.duplicate", "entity.rename", "entity.set_parent", "entity.set_enabled", "entity.set_transform",

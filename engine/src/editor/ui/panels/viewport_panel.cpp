@@ -1198,14 +1198,7 @@ namespace conjure::editor::ui {
         if (context.current_view_mode() == editor_context::view_mode::TWO_D && context.debug_draw().grid) {
             view.flags |= renderer::view_flags::HIDE_SKYLIGHT_BACKGROUND;
         }
-        // The box preview replaces the selection even on the frame it crosses the drag threshold. Its
-        // candidates are gathered when the panel draws, too late to take the silhouettes out of this view.
-        bool preview = is_drawing_box();
-        if (mBox != nullptr && !preview) {
-            const std::optional<math::vec2> mouse = kit::mouse_position();
-            preview = mouse.has_value() && mBox->past_threshold(*mouse, mRectMin, mRectSize);
-        }
-        mSelection->prepare(context, view, preview, mItems->volumes());
+        prepare_outline(context, view);
         if (mShown) {
             if (!mParticles) {
                 mParticles = std::make_unique<viewport_particles>();
@@ -1272,6 +1265,41 @@ namespace conjure::editor::ui {
         if (texture != 0) {
             ++mPicturesDrawn;
         }
+        draw_scene_tools(context, picture);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    void viewport_panel::prepare_outline(editor_context &context, renderer::render_view &view) {
+        if (context.editing_prefab()) {
+            mSelection->set_style(kit::require_kit().tokens());
+        }
+        // The box preview replaces the selection even on the frame it crosses the drag threshold. Its
+        // candidates are gathered when the panel draws, too late to take the silhouettes out of this view.
+        bool preview = is_drawing_box();
+        if (mBox != nullptr && !preview) {
+            const std::optional<math::vec2> mouse = kit::mouse_position();
+            preview = mouse.has_value() && mBox->past_threshold(*mouse, mRectMin, mRectSize);
+        }
+        mSelection->prepare(context, view, preview, mItems->volumes());
+    }
+#endif
+
+    void viewport_panel::clear_picture_input(editor_context &context) {
+        end_navigation(context);
+        mBox.reset();
+        mRightPress.reset();
+        mMenuOpen = false;
+        mSceneKeys = false;
+        mSurfaceActive = false;
+        mRequestRename = false;
+        mRequestReveal = false;
+    }
+
+    void viewport_panel::draw_scene_tools(editor_context &context, const kit::rect &picture) {
+        const auto &tokens = kit::require_kit().tokens();
+        if (context.editing_prefab()) {
+            mNavigationKeys = mNavigation->flying;
+        }
         // Under the gizmo: the game camera's frame and the selection's outlines, a box's while one is drawn.
         const bool lightDrag = mLightHandles != nullptr && mLightHandles->is_dragging();
         const bool dragging = mBox != nullptr || mGizmo.is_dragging() || lightDrag;
@@ -1280,7 +1308,7 @@ namespace conjure::editor::ui {
           context.debug_draw().icons,
           context.current_view_mode() == editor_context::view_mode::TWO_D,
           view_range_of(context.camera()),
-          icon_scale_for(context, mRectSize.y, tokens.scale)
+          icon_scale_for(context, mRectSize.y, tokens.scale, context.editing_prefab())
         );
         const std::optional<math::vec2> click = update_box(context, picture);
         draw_scene_marks(context, picture);
@@ -1333,7 +1361,7 @@ namespace conjure::editor::ui {
         }
         mSurfaceActive = active;
         const bool gizmoBusy = gizmoUsed || mGizmo.is_over() || mGizmo.is_dragging();
-        const bool lightUsed = draw_light_handles(
+        const bool lightUsed = !context.editing_prefab() && draw_light_handles(
           context, picture, hovered && !gizmoBusy && !dragging && !menuWasOpen && !cameraDragging &&
             !mNavigationKeys && !kit::any_popup_open() && !kit::application_focus_lost()
         );
@@ -1453,7 +1481,9 @@ namespace conjure::editor::ui {
         const box_mode mode = held_box_mode();
         const selection_set &selection = context.selection();
         const u32 height = context.viewport_height();
-        const auto iconScale = icon_scale_for(context, mRectSize.y, kit::require_kit().tokens().scale);
+        const auto iconScale = icon_scale_for(
+          context, mRectSize.y, kit::require_kit().tokens().scale, context.editing_prefab()
+        );
         if (!changed && mBox->iconScale == iconScale && !mBox->refreshAfterUpdate &&
             (!precise || height == mBox->height) && mBox->icons == context.debug_draw().icons && view == mBox->view &&
             mBox->area == mBox->found && mode == mBox->mode && style == mBox->style &&
@@ -1479,7 +1509,8 @@ namespace conjure::editor::ui {
         mBox->active = selection.primary();
         const auto taken = precise ?
           box_precision{view, mBox->area, height, context.assets(), &mBox->frames,
-            context.engine_context().jobs, context.engine_context().spritePlaybacks}
+            context.engine_context().jobs,
+              context.editing_prefab() ? nullptr : context.engine_context().spritePlaybacks}
             .select(context.scene(), mItems->targets(), mItems->marks()) :
           box_select(mBox->candidates, view, mBox->area, style, mItems->marks());
         mBox->selection = selection_after_box(selection, taken, mode);
@@ -1494,18 +1525,19 @@ namespace conjure::editor::ui {
         // LateUpdate can move or remove an icon after the panel update in either mode.
         const auto &settings = context.user_settings();
         const bool precise = precise_intersect(settings.boxSelection, settings.preciseIntersect);
-        mItems->collect(context, true, precise, true, true);
+        mItems->collect(context, true, precise, true, true, context.editing_prefab());
         const box_view view = box_view_of(
           context.camera(), mRectSize.x / mRectSize.y, context.viewport_height()
         );
         mItems->project(view.clipFromWorld, context.debug_draw().icons,
           context.current_view_mode() == editor_context::view_mode::TWO_D, view.range,
-          icon_scale_for(context, mRectSize.y, kit::require_kit().tokens().scale));
+          icon_scale_for(context, mRectSize.y, kit::require_kit().tokens().scale, context.editing_prefab()));
         ++mBoxGathers;
         std::vector<core::uuid> taken = {};
         if (precise) {
             const box_precision query = {view, box->area, context.viewport_height(), context.assets(),
-              &box->frames, context.engine_context().jobs, context.engine_context().spritePlaybacks};
+              &box->frames, context.engine_context().jobs,
+              context.editing_prefab() ? nullptr : context.engine_context().spritePlaybacks};
             taken = query.select(context.scene(), mItems->targets(), mItems->marks());
         } else {
             taken = box_select(gather_box_candidates(context.scene()), view, box->area, settings.boxSelection,
@@ -1936,10 +1968,10 @@ namespace conjure::editor::ui {
             }
         }
         std::sort(mRinged.begin(), mRinged.end());
-        if (context.viewed_prefab()) {
-            return;     // The prefab picture supplies its own outline. Never draw the level camera here.
+        if (context.viewed_prefab() && !context.editing_prefab()) {
+            return;     // The read-only picture supplies its own outline.
         }
-        if (panel_flags(context).gizmos) {
+        if (!context.viewed_prefab() && panel_flags(context).gizmos) {
             draw_camera_frame(context, picture);
         }
 
@@ -2049,7 +2081,7 @@ namespace conjure::editor::ui {
     }
 
     bool viewport_panel::shows_selected(editor_context &context, const core::uuid &guid) const {
-        if (const auto *preview = context.viewed_prefab()) {
+        if (const auto *preview = context.viewed_prefab(); preview && !context.editing_prefab()) {
             return preview->selection.contains(guid);
         }
         return is_drawing_box() ?

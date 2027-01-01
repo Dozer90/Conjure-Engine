@@ -1091,7 +1091,26 @@ namespace conjure::editor {
         if (!std::isfinite(aspect) || aspect <= 0.0f) {
             return;
         }
-        mViewportAspect = aspect;
+        (mEditingPrefab ? mEditingPrefab->aspect : mViewportAspect) = aspect;
+    }
+
+    f32 editor_context::viewport_aspect() const noexcept {
+        return mEditingPrefab ? mEditingPrefab->aspect : mViewportAspect;
+    }
+
+    u32 editor_context::viewport_height() const noexcept {
+        return mEditingPrefab ? mEditingPrefab->height : mViewportHeight;
+    }
+
+    f32 editor_context::viewport_scale() const noexcept {
+        return mEditingPrefab ? mEditingPrefab->scale : mViewportScale;
+    }
+
+    void editor_context::set_viewport_height(u32 height, f32 scale) noexcept {
+        if (height != 0 && std::isfinite(scale) && scale > 0.0f) {
+            (mEditingPrefab ? mEditingPrefab->height : mViewportHeight) = height;
+            (mEditingPrefab ? mEditingPrefab->scale : mViewportScale) = scale;
+        }
     }
 
     /*---------------------------------------------------------------*/

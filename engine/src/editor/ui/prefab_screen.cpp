@@ -6,6 +6,7 @@
 #include "editor/core/scene_view_items.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/panels/inspector_selection.h"
 #include "editor/ui/scene_picture.h"
 #include "editor/ui/ui_common.h"
@@ -85,8 +86,8 @@ namespace conjure::editor::ui {
         }
         mDrawn = false;
         mOpen = {};
-        mBack = !mHadPopup && !kit::any_popup_open() && !kit::text_input_active() && !context.scene_flying() &&
-          kit::key_pressed(platform::key::ESCAPE);
+        mBack = !mViewport.mBox && !mHadPopup && !kit::any_popup_open() && !kit::text_input_active() &&
+          !context.scene_flying() && kit::key_pressed(platform::key::ESCAPE);
         return changed;
     }
 
@@ -145,8 +146,20 @@ namespace conjure::editor::ui {
         }
     }
 
+    void prefab_screen::reveal_created(editor_context &context) {
+        if (!mPages.empty() && mPages.back()->token == context.editing_prefab()->token) {
+            mPages.back()->tree.reveal_created(context);
+        }
+    }
+
     void prefab_screen::release(editor_context &context) {
-        mViewport.end_navigation(context);
+        const auto *front = context.viewed_prefab();
+        if (front && !mPages.empty() && mPages.back()->token == front->token && mViewport.gizmo().is_dragging()) {
+            if (const prefab_target target(context, front->address()); target) {
+                mViewport.gizmo().end_drag(context);
+            }
+        }
+        mViewport.clear_picture_input(context);
     }
 
     void prefab_screen::finish(editor_context &context) {
@@ -167,7 +180,9 @@ namespace conjure::editor::ui {
         const bool shortcut = kit::shortcut(platform::key::S, platform::key_modifier_flags::CONTROL, GLOBAL);
         const bool undo = kit::shortcut(platform::key::Z, platform::key_modifier_flags::CONTROL, GLOBAL);
         const bool redo = kit::shortcut(platform::key::Y, platform::key_modifier_flags::CONTROL, GLOBAL);
-        const bool keys = !mHadPopup && !context.scene_flying() && !kit::text_input_active();
+        const bool duplicate = kit::shortcut(platform::key::D, platform::key_modifier_flags::CONTROL, GLOBAL);
+        const bool focus = kit::shortcut(platform::key::F, platform::key_modifier_flags::NONE, GLOBAL);
+        const bool keys = !mHadPopup && !context.scene_flying() && !kit::text_input_active() && !mViewport.mBox;
         const bool requested = std::exchange(mSave, false);
         if (context.is_dragging() || view->history.has_transaction(0)) {
             return;
@@ -185,6 +200,14 @@ namespace conjure::editor::ui {
           (undo ? view->history.can_undo_locally() : view->history.can_redo_locally())) {
             if (const prefab_target target(context, view->address()); target) {
                 (void) support::run_status(context, undo ? "history.undo" : "history.redo", core::json::object({}));
+            }
+        } else if (view->writable && keys && (duplicate || focus)) {
+            if (const prefab_target target(context, view->address()); target) {
+                if (duplicate && entity_menu::duplicate(context)) {
+                    mPages.back()->tree.reveal_created(context);
+                } else if (focus) {
+                    support::fire_command(context, "view.focus", core::json::object({}));
+                }
             }
         } else if (!mOpen.is_null()) {
             request_prefab_view(context, mOpen);
@@ -537,36 +560,47 @@ namespace conjure::editor::ui {
         panel.mRectSize = size;
         panel.mPicture->set_rectangle(origin, size);
         const bool twoD = view.mode == editor_context::view_mode::TWO_D;
+        if (view.writable) {
+            context.set_viewport_aspect(size.x / size.y);
+            const auto height = panel.mPicture->pixel_size().y;
+            context.set_viewport_height(height, tokens.scale * (static_cast<f32>(height) / size.y));
+        }
         if (!view.writable && !view.selected.is_null() &&
           view.scene.find_guid(view.selection.primary()) != view.selected) {
             const auto guid = view.scene.guid_of(view.selected).value_or(core::uuid{});
             view.selection.set(std::array{guid});
             view.selection.rebuild(view.scene);
         }
-        panel.mItems->collect(context, true, false, true, true, &view);
-        panel.mItems->project(
-          picture_clip_from_world(eye, size.x / size.y), view.flags.icons, twoD, view_range_of(eye),
-          icon_scale_for(context, size.y, tokens.scale, &view)
-        );
+        panel.mItems->collect(context, true, panel.mBox != nullptr, true, true, &view);
+        if (!view.writable) {
+            panel.mItems->project(
+              picture_clip_from_world(eye, size.x / size.y), view.flags.icons, twoD, view_range_of(eye),
+              icon_scale_for(context, size.y, tokens.scale, &view)
+            );
+        }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         // An environment or Skylight covers the neutral background wherever it renders.
         auto camera = make_editor_camera_view(view.camera, {}, false);
         apply_debug_view(camera, view.shading);
         camera.flags |= renderer::view_flags::KEEP_COVERAGE_ALPHA;
-        const auto &ink = support::theme_roles(context).accent;
-        const core::rgba8 colour{ink.r, ink.g, ink.b, 255};
-        const f32 width = 2.0f * kit::require_kit().tokens().scale * kit::framebuffer_scale().x;
-        const renderer::outline_member selected{view.selected.index, 1, view.selected.generation};
-        if (!mOutline || mOutline->members.front() != selected || mOutline->width != width ||
-          mOutline->colour != colour) {
-            auto outline = std::make_shared<renderer::selection_outline>();
-            outline->colour = colour;
-            outline->width = width;
-            outline->members.push_back(selected);
-            mOutline = std::move(outline);
-        }
-        if (!view.selected.is_null()) {
-            camera.outline = mOutline;
+        if (view.writable) {
+            panel.prepare_outline(context, camera);
+        } else {
+            const auto &ink = support::theme_roles(context).accent;
+            const core::rgba8 colour{ink.r, ink.g, ink.b, 255};
+            const f32 width = 2.0f * kit::require_kit().tokens().scale * kit::framebuffer_scale().x;
+            const renderer::outline_member selected{view.selected.index, 1, view.selected.generation};
+            if (!mOutline || mOutline->members.front() != selected || mOutline->width != width ||
+              mOutline->colour != colour) {
+                auto outline = std::make_shared<renderer::selection_outline>();
+                outline->colour = colour;
+                outline->width = width;
+                outline->members.push_back(selected);
+                mOutline = std::move(outline);
+            }
+            if (!view.selected.is_null()) {
+                camera.outline = mOutline;
+            }
         }
         if (panel.mPicture->render(context.renderer(), camera)) {
             context.submit_prefab_view();
@@ -577,21 +611,33 @@ namespace conjure::editor::ui {
         (void) kit::picture(viewport_panel::PICTURE_KEY, {
           .texture = panel.mPicture->shown_texture(), .backdrop = kit::picture_backdrop::NONE,
         }, area);
+        if (view.writable) {
+            const auto before = view.selection.primary();
+            panel.draw_scene_tools(context, area);
+            auto &tree = mPages.back()->tree;
+            if (std::exchange(panel.mRequestRename, false)) {
+                tree.begin_rename(context, view.scene.find_guid(panel.mMenuTarget));
+            }
+            if (panel.mSceneKeys && !kit::text_input_active() && !view.selection.empty()) {
+                if (kit::key_chord_pressed(platform::key::DEL)) {
+                    entity_menu::destroy_selection(context);
+                } else if (kit::key_chord_pressed(platform::key::F2)) {
+                    tree.begin_rename(context, view.scene.find_guid(view.selection.primary()));
+                }
+            }
+            if (std::exchange(panel.mRequestReveal, false) || view.selection.primary() != before) {
+                tree.reveal_created(context);
+            }
+            return;
+        }
         panel.draw_scene_marks(context, area);
         panel.draw_selected_icons(context, area);
         const auto surface = kit::picture(viewport_panel::SURFACE_KEY, {
           .backdrop = kit::picture_backdrop::NONE, .input = kit::picture_input::SURFACE,
         }, area);
         const bool popup = kit::any_popup_open();
-        bool usingTool = false;
-        if (view.writable) {
-            if (!popup && !context.scene_flying()) {
-                panel.handle_tool_shortcuts();
-            }
-            usingTool = panel.draw_gizmo(context) || panel.gizmo().is_over() || panel.gizmo().is_dragging();
-        }
         using kit::mouse_button;
-        if (!popup && !usingTool && surface.hovered && kit::mouse_clicked(mouse_button::LEFT)) {
+        if (!popup && surface.hovered && kit::mouse_clicked(mouse_button::LEFT)) {
             kit::focus_window();
             if (!twoD && has_flag(kit::modifiers_held(), platform::key_modifier_flags::ALT)) {
                 panel.begin_orbit(context, false);

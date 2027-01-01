@@ -1651,9 +1651,7 @@ namespace conjure::editor {
             /// The width / height of the viewport the UI draws (DEFAULT_VIEWPORT_ASPECT until a viewport panel
             /// reports one): view.pick builds its ray with it when the request names no aspect.
             /// </summary>
-            [[nodiscard]] f32 viewport_aspect() const noexcept {
-                return mViewportAspect;
-            }
+            [[nodiscard]] f32 viewport_aspect() const noexcept;
 
             /// <summary>
             /// Records the viewport's width / height; a value that is not finite or not positive is ignored.
@@ -1663,26 +1661,17 @@ namespace conjure::editor {
             /// <summary>
             /// Last Scene picture height in framebuffer pixels. A headless editor starts at 720.
             /// </summary>
-            [[nodiscard]] u32 viewport_height() const noexcept {
-                return mViewportHeight;
-            }
+            [[nodiscard]] u32 viewport_height() const noexcept;
 
             /// <summary>
             /// UI scale in pixels of the last Scene picture, one before the first picture or headless.
             /// </summary>
-            [[nodiscard]] f32 viewport_scale() const noexcept {
-                return mViewportScale;
-            }
+            [[nodiscard]] f32 viewport_scale() const noexcept;
 
             /// <summary>
             /// Records the height and matching scale for box sampling, icon limits and screen-space pictures.
             /// </summary>
-            void set_viewport_height(u32 height, f32 scale = 1.0f) noexcept {
-                if (height != 0 && std::isfinite(scale) && scale > 0.0f) {
-                    mViewportHeight = height;
-                    mViewportScale = scale;
-                }
-            }
+            void set_viewport_height(u32 height, f32 scale = 1.0f) noexcept;
 
             void set_requests_per_frame(usize count) noexcept {
                 mRequestsPerFrame = count;

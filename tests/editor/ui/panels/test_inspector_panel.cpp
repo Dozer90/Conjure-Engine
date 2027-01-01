@@ -14,6 +14,7 @@
 
 #include "editor/core/component_access.h"
 #include "editor/core/prefab_view.h"
+#include "conjure/editor/command_dispatcher.h"
 #include "editor/core/property_help.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/typography.h"
@@ -1112,6 +1113,42 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
                 refresh();
             }
         };
+    }
+
+    TEST_CASE("inspector_panel - disabled nested actions explain how to change the copy or its source") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        auto &context = editor.context();
+        const auto create = [&](const char *name) {
+            const auto root = editor.create_entity(name);
+            const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", name}}));
+            return core::uuid::parse(made.root()["uuid"].as_string()).value();
+        };
+        const auto wheel = create("Wheel");
+        const auto car = create("Car");
+        CONJURE_REQUIRE_OK(context.open_prefab(car));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        const prefab_target target(context, view.address());
+        REQUIRE(static_cast<bool>(target));
+        const auto made = context.dispatcher().execute({"prefab.instantiate", core::json::object({
+          {"prefab", wheel.to_string()}
+        })});
+        CONJURE_REQUIRE_OK(made);
+        const auto guid = core::uuid::parse(made->root()["guids"][0].as_string()).value();
+        view.selection.set(std::array{guid});
+        view.selection.rebuild(view.scene);
+        rig.refresh();
+        const auto check = [&](std::string_view key, std::string_view reason) {
+            const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+            CHECK(button.has(kit::item_state_flags::DISABLED));
+            rig.scope.set_mouse(button.bounds.centre(), false);
+            for (int frame = 0; frame < 60; ++frame) {
+                draw(editor, rig.panel, rig.scope);
+            }
+            CHECK(std::ranges::any_of(record().items(), [&](const auto &row) { return text_of(row) == reason; }));
+        };
+        check(inspector_panel::REVERT_PREFAB_KEY, "Return to the scene to revert this copy.");
+        check(inspector_panel::APPLY_PREFAB_KEY, "Open this prefab to edit it.");
     }
 
     TEST_CASE("inspector_panel - paste component values and copy JSON in a source leave the level alone") {
