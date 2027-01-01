@@ -313,18 +313,20 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::update(editor_context &context) {
-        // Panel updates queue the Game picture and the previous frame's Scene camera.
-        if (context.viewed_prefab()) {
-            return;
+        const bool preview = context.viewed_prefab() != nullptr;
+        if (!preview) {
+            sync_module_panels(context);
         }
-        sync_module_panels(context);
         for (const auto &panel : mRetiringPictures) {
             panel->update(context);
             (void) mDockChrome.close(panel->chrome());
         }
         mRetiringPictures.clear();
+        // Leave level updates (including the Scene and Game cameras) alone while viewing a prefab.
         for (panel_instance &entry : mInstances) {
-            entry.panel->update(context);
+            if (!preview || entry.name.starts_with(asset_properties_panel::PICTURE_PREFIX)) {
+                entry.panel->update(context);
+            }
         }
         // A picture belongs to this session. Release its jobs and pages in update before retiring the tab.
         std::erase_if(mInstances, [this](const panel_instance &entry) {
@@ -455,7 +457,8 @@ namespace conjure::editor::ui {
             if (!mPrefabScreen) {
                 mPrefabScreen = std::make_unique<prefab_screen>();
             }
-            if (mPrefabScreen->begin(context)) {
+            const bool opening = mPrefabScreen->begin(context);
+            if (opening) {
                 // An asset's Properties may be in front of the Inspector when opened from Assets.
                 if (const auto *panel = find_panel("inspector"); panel && panel->is_open()) {
                     (void) bring_forward("inspector");
@@ -468,6 +471,12 @@ namespace conjure::editor::ui {
             hide_requested_panels();
             settle_default_tabs();
             settle_front_panel();
+            if (opening) {
+                // A focused picture can win the tab selection after SetNextWindowFocus. Select Scene
+                // in the dock too, retrying while the tab joins its bar, as for a panel opened from a menu.
+                (void) bring_forward("viewport");
+                settle_front_panel();
+            }
             draw_dialogs(context);
             draw_import_wait(context);
             draw_prompts();

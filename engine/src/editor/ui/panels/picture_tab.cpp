@@ -359,13 +359,15 @@ namespace conjure::editor::ui {
         const auto place = [&](f32 x, f32 width) {
             return kit::rect::at({area.min.x + x * scale, area.min.y + 4 * scale}, {width * scale, 24 * scale});
         };
-        const auto fit = mView.fitting ? kit::button_look::PRIMARY : kit::button_look::FRAMED;
-        if (kit::button("picture_fit", {.label = "Fit", .look = fit, .height = kit::control_height::SMALL},
+        const auto fit = mView.fitting ? kit::tone::ACCENT : kit::tone::NONE;
+        const auto real = !mView.fitting && mView.image.scale == 1.0f ? kit::tone::ACCENT : kit::tone::NONE;
+        if (kit::button("picture_fit", {.label = "Fit", .emphasis = fit, .height = kit::control_height::SMALL},
           place(8, 40))) {
             mView.fit();
         }
         (void) kit::tooltip("Fit the picture (F)");
-        if (kit::button("picture_real", {.label = "100 %", .height = kit::control_height::SMALL}, place(54, 60))) {
+        if (kit::button("picture_real", {.label = "100 %", .emphasis = real, .height = kit::control_height::SMALL},
+          place(54, 60))) {
             mView.zoom(1.0f, mView.canvas.centre());
         }
         (void) kit::tooltip("One screen pixel per picture pixel");

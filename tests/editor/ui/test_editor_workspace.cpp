@@ -2250,6 +2250,88 @@ TEST_SUITE("editor/ui/editor_workspace") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - opening a prefab fronts Scene and leaves the picture usable") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto root = editor.create_entity("Lamp");
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "lamp"}}));
+        core::image image(256, 256);
+        image.fill({50, 100, 150, 255});
+        CONJURE_REQUIRE_OK(image.save_png(editor.project_directory() / "assets" / "map.png"));
+        (void) editor.ok("asset.import", core::json::object({{"source", "map.png"}}));
+        const auto map = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://map.png");
+        REQUIRE(map.has_value());
+        const auto tab = "picture_" + map->to_string();
+        imgui_frame_scope scope(math::vec2(1920, 1280));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        const auto find = [&](std::string_view key) -> const kit::record_item & {
+            return CONJURE_REQUIRE_NOT_NULL(record.find(key));
+        };
+        frame();
+        frame();
+        std::optional<math::vec2> point = {};
+        REQUIRE(editor_test::step_until(frame, [&] {
+            for (const auto &item : record.items()) {
+                if (item.kind == kit::widget_kind::TABLE_ROW && record.text_of(item).starts_with("map.png")) {
+                    point = item.bounds.centre();
+                    return true;
+                }
+            }
+            return false;
+        }));
+        for (const bool down : {false, true, false, true, false}) {
+            scope.set_mouse(*point, down);
+            frame();
+        }
+        const auto loaded = [&] {
+            const auto *item = record.find("picture_canvas");
+            return shown_in_node(tab) && item && !record.text_of(*item).starts_with("Opening");
+        };
+        REQUIRE(editor_test::step_until(frame, loaded));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(panel_window(tab)).DockNode ==
+          CONJURE_REQUIRE_NOT_NULL(panel_window("viewport")).DockNode);
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        REQUIRE(editor_test::step_until(frame, [&] {
+            return shown_in_node("viewport") && record.find("prefab_back") != nullptr;
+        }));
+        REQUIRE(workspace.bring_forward(tab));
+        REQUIRE(editor_test::step_until(frame, loaded));
+        const auto centre = find("picture_canvas").bounds.centre();
+        const auto click = [&](std::string_view key) {
+            const auto at = find(key).bounds.centre();
+            for (const bool down : {false, true, false}) {
+                scope.set_mouse(at, down);
+                frame();
+            }
+            scope.set_mouse(centre, false);
+            frame();
+        };
+        CHECK(record.find("prefab_locked") != nullptr);
+        CHECK(find("picture_fit").fill == kit::colour_token::ACCENT_SOFT);
+        click("picture_real");
+        CHECK(find("picture_real").fill == kit::colour_token::ACCENT_SOFT);
+        CHECK(find("picture_fit").fill != kit::colour_token::ACCENT_SOFT);
+        ImGui::GetIO().AddMouseWheelEvent(0, 4);
+        frame();
+        CHECK(find("picture_real").fill != kit::colour_token::ACCENT_SOFT);
+        const std::string before(record.text_of(find("picture_canvas")));
+        REQUIRE_FALSE(before.empty());
+        scope.set_mouse(centre, true);
+        frame();
+        scope.set_mouse(centre + math::vec2(20, 0), true);
+        frame();
+        scope.set_mouse(centre, false);
+        frame();
+        CHECK(record.text_of(find("picture_canvas")) != before);
+        click("picture_fit");
+        CHECK(find("picture_fit").fill == kit::colour_token::ACCENT_SOFT);
+        CHECK(context.viewed_prefab() != nullptr);
+    }
+
     TEST_CASE("editor_workspace - picture tabs follow identity and share unapplied settings with Properties") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();

@@ -984,7 +984,8 @@ namespace conjure::editor::ui {
             mPanelToShow.clear();
         }
         // Asked before the panel draws: it may open another one, which moves the list 'entry' is in.
-        if (mPrefabScreen && entry.name != "assets" && entry.name != "console") {
+        if (mPrefabScreen && entry.name != "assets" && entry.name != "console" &&
+          !entry.name.starts_with(asset_properties_panel::PICTURE_PREFIX)) {
             if (!entry.panel->is_open()) {
                 return;
             }

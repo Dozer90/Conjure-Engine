@@ -13,6 +13,7 @@
 #include "editor/ui/panels/material_properties.h"
 #include "editor/ui/panels/picture_tab.h"
 #include "editor/ui/panels/sprite_sheet_window.h"
+#include "editor/ui/prefab_screen.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
@@ -27,6 +28,7 @@
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/platform/key.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/gltf_importer.h"
@@ -1180,6 +1182,14 @@ namespace conjure::editor::ui {
             data.canvas->clear(context);
             set_open(false);
         }
+        if (data.canvas && context.viewed_prefab()) {
+            // Let closed tabs release their pictures, but never apply a pending import in the preview.
+            if (!is_open()) {
+                data.cutting.discard();
+                data.keep_picture(context, {});
+            }
+            return;
+        }
         data.paint.update(context, is_open() ? shown() : assets::asset_id{});
         if (!is_open()) {
             data.cutting.discard();
@@ -1253,13 +1263,19 @@ namespace conjure::editor::ui {
         state &data = *mState;
         data.focused = kit::window_focused();
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        data.cutting.draw(context);
+        if (!context.viewed_prefab()) {
+            data.cutting.draw(context);
+        }
 #endif
         const auto *database = context.asset_database();
         const auto file = database != nullptr ? database->find(shown()) : std::nullopt;
         kit::rect body = shell.body();
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         if (data.canvas && file) {
+            if (context.viewed_prefab() && data.focused && !kit::text_input_active() &&
+              !kit::any_popup_open() && kit::key_pressed(platform::key::F, true)) {
+                data.canvas->fit();
+            }
             const auto attempt = database->last_import(file->id).attempt;
             body = data.canvas->draw(context, body, *file, attempt, data.shared->budget);
             if (body.empty()) {
@@ -1270,6 +1286,10 @@ namespace conjure::editor::ui {
             kit::restore_layout_state(layout);
         }
 #endif
+        if (context.viewed_prefab()) {
+            (void) kit::empty_state("prefab_locked", {.text = PREFAB_READ_ONLY}, body);
+            return;
+        }
         const f32 reserve = data.bar(context, body);
         if (!shell.begin_content(reserve)) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
