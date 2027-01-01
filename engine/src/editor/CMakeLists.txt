@@ -151,6 +151,7 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/play_placement.h
     core/project_lists.cpp
     core/project_lists.h
+    core/example_transfer.h
     core/starter_content.cpp
     core/starter_content.h
     core/play_edit_log.cpp
@@ -378,6 +379,21 @@ file(CONFIGURE
     NEWLINE_STYLE UNIX
 )
 target_include_directories(conjure_editor_core PRIVATE "${editorGeneratedSourceDirectory}")
+
+# Example downloads are editor-only. The WinHTTP backend includes OS headers in its own translation unit.
+if(WIN32)
+    set(exampleWindows "${PROJECT_SOURCE_DIR}/engine/src/platform/example_transfer_windows.cpp")
+    target_sources(conjure_editor_core PRIVATE "${exampleWindows}")
+    set_source_files_properties("${exampleWindows}" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+    target_link_libraries(conjure_editor_core PRIVATE winhttp)
+else()
+    target_sources(conjure_editor_core PRIVATE core/example_transfer_posix.cpp)
+    if(APPLE)
+        target_compile_definitions(conjure_editor_core PRIVATE CONJURE_EXAMPLE_CURL="libcurl.4.dylib")
+    else()
+        target_compile_definitions(conjure_editor_core PRIVATE CONJURE_EXAMPLE_CURL="libcurl.so.4")
+    endif()
+endif()
 
 # Starter content is editor data, outside engine://. Headless project.create and the editor tests use it too.
 set(editorStarterDir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/starter")
