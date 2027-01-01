@@ -836,6 +836,10 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/material_properties.h
     ui/panels/import_changes.cpp
     ui/panels/import_changes.h
+    ui/panels/model_preview.cpp
+    ui/panels/model_preview.h
+    ui/panels/model_tab.cpp
+    ui/panels/model_tab.h
     ui/panels/picture_tab.cpp
     ui/panels/picture_tab.h
     ui/panels/sound_preview.cpp
@@ -903,6 +907,9 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CONJURE_PLATFORM_GLFW)
 endif()
 if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
     list(APPEND CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::renderer)
+    if(CONJURE_WITH_PHYSICS AND TARGET conjure::physics)
+        list(APPEND CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::physics)
+    endif()
 endif()
 # The Assets panel reads the cooked headers. Sound tabs scan imported clips and play listening voices.
 if(CONJURE_WITH_AUDIO AND TARGET conjure::audio)

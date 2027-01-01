@@ -90,6 +90,7 @@
 namespace conjure::editor::ui {
     struct layout_menu_state;
     struct layout_snapshot;
+    struct model_turns;
     class new_project_form;
     class prefab_screen;
 
@@ -255,6 +256,7 @@ namespace conjure::editor::ui {
             std::unique_ptr<layout_menu_state> mLayouts{};
             std::unique_ptr<asset_picker> mAssetPicker{};
             std::vector<panel_instance> mInstances = {};
+            std::unique_ptr<model_turns> mModels = {};
             std::vector<std::unique_ptr<editor_panel>> mRetiringFiles = {};   // release file views at update
             std::shared_ptr<editor_context::pending_import_query> mPendingImportQuery = {};
             std::shared_ptr<editor_context::pending_list_query> mPendingListQuery = {};

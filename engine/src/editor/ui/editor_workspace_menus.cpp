@@ -581,6 +581,14 @@ namespace conjure::editor::ui {
     }
 
     void editor_workspace::take_asset_properties_request() {
+        // Keep the model in its tab. Its materials open in the ordinary Properties panel.
+        if (auto *properties = workspace_properties(*this)) {
+            const auto part = properties->take_material_request();
+            if (!part.is_null() && bring_forward(asset_properties_panel::REGISTRY_NAME)) {
+                properties->show(part, true);
+                return;
+            }
+        }
         auto *assets = dynamic_cast<asset_browser_panel *>(find_panel(asset_browser_panel::REGISTRY_NAME));
         if (assets == nullptr) {
             return;
@@ -590,9 +598,10 @@ namespace conjure::editor::ui {
             return;
         }
         const auto id = core::uuid::parse(request->uuid);
-        if (id && (request->picture || request->sound)) {
+        if (id && (request->picture || request->sound || request->model)) {
             using panel = asset_properties_panel;
-            const auto prefix = request->sound ? panel::SOUND_PREFIX : panel::PICTURE_PREFIX;
+            const auto prefix = request->model ? panel::MODEL_PREFIX :
+              request->sound ? panel::SOUND_PREFIX : panel::PICTURE_PREFIX;
             const auto name = std::format("{}{}", prefix, request->uuid);
             if (find_panel(name) == nullptr) {
                 // The ordinary Properties panel owns pending edits, even when closed. File tabs have
@@ -608,7 +617,8 @@ namespace conjure::editor::ui {
                     }
                     properties->set_open(false);
                 }
-                const auto kind = request->sound ? panel::preview_kind::SOUND : panel::preview_kind::PICTURE;
+                const auto kind = request->model ? panel::preview_kind::MODEL :
+                  request->sound ? panel::preview_kind::SOUND : panel::preview_kind::PICTURE;
                 auto tab = std::make_unique<panel>(*properties, *id, kind);
                 tab->set_registry_name(name);
                 tab->mSharedPicker = mAssetPicker.get();

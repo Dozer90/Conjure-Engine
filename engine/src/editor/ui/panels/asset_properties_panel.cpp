@@ -11,6 +11,7 @@
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/import_changes.h"
 #include "editor/ui/panels/material_properties.h"
+#include "editor/ui/panels/model_tab.h"
 #include "editor/ui/panels/picture_tab.h"
 #include "editor/ui/panels/sound_tab.h"
 #include "editor/ui/panels/sprite_sheet_window.h"
@@ -540,8 +541,12 @@ namespace conjure::editor::ui {
                     const auto &name = part.displayName.empty() ? part.subPath : part.displayName;
                     const kit::property_row row(section, part.subPath, {.label = name, .hint = part.subPath});
                     if (kit::button("part_" + part.id.to_string(), {.label = "View Material"}, row.line(0))) {
-                        shownPart = part.id;
-                        id = part.id;
+                        if (fileTab) {
+                            shared->materialRequest = part.id;
+                        } else {
+                            shownPart = part.id;
+                            id = part.id;
+                        }
                     }
                 }
             }
@@ -566,6 +571,7 @@ namespace conjure::editor::ui {
 #endif
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         std::unique_ptr<picture_tab> canvas = {};
+        std::unique_ptr<model_tab> geometry = {};
 #endif
         property_number number = {};
 
@@ -578,6 +584,7 @@ namespace conjure::editor::ui {
         // One edit history and one close question, even if both views are open at the same time.
         struct drafts {
             import_changes changes = {};
+            assets::asset_id materialRequest = {};
             std::unordered_map<assets::asset_id, pending_source> sources = {};
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             picture_uploads budget = {};
@@ -989,7 +996,7 @@ namespace conjure::editor::ui {
     asset_properties_panel::asset_properties_panel(
       asset_properties_panel &properties, assets::asset_id source, preview_kind kind
     ) :
-        editor_panel(kind == preview_kind::SOUND ? "Sound" : "Picture"),
+        editor_panel(kind == preview_kind::MODEL ? "Model" : kind == preview_kind::SOUND ? "Sound" : "Picture"),
         mState(std::make_unique<state>(properties.mState->shared)) {
         mState->fileTab = true;
         mState->id = source;
@@ -1000,6 +1007,10 @@ namespace conjure::editor::ui {
         }
 #endif
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (kind == preview_kind::MODEL) {
+            mState->geometry = std::make_unique<model_tab>();
+            return;
+        }
         mState->canvas = std::make_unique<picture_tab>();
 #endif
     }
@@ -1015,11 +1026,24 @@ namespace conjure::editor::ui {
             return mState->music() ? MUSIC_TILE_ICON : SOUND_TILE_ICON;
         }
 #endif
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (mState->geometry) {
+            return "tile.model";
+        }
+#endif
         return mState->requested.importerId == "conjure.renderer.environment" ? "tile.environment" : TEXTURE_TILE_ICON;
+    }
+
+    assets::asset_id asset_properties_panel::take_material_request() {
+        return std::exchange(mState->shared->materialRequest, assets::asset_id{});
     }
 
     bool asset_properties_panel::fit_picture() {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (mState->geometry && focused()) {
+            mState->geometry->fit();
+            return true;
+        }
         if (mState->canvas && focused()) {
             mState->canvas->fit();
             return true;
@@ -1194,6 +1218,23 @@ namespace conjure::editor::ui {
         return true;
     }
 
+    bool asset_properties_panel::dragging_model() const {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        return is_open() && mState->geometry && mState->geometry->dragging();
+#else
+        return false;
+#endif
+    }
+
+    bool asset_properties_panel::submit_model(editor_context &context) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        return is_open() && mState->geometry && mState->geometry->submit(context);
+#else
+        (void) context;
+        return false;
+#endif
+    }
+
     void asset_properties_panel::update(editor_context &context) {
         auto &data = *mState;
         if (!is_open()) {
@@ -1208,6 +1249,9 @@ namespace conjure::editor::ui {
         }
 #endif
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (data.geometry) {
+            data.geometry->update(context, is_open() ? shown() : assets::asset_id{});
+        }
         if (data.canvas && !is_open()) {
             data.canvas->clear(context);
         }
@@ -1304,11 +1348,19 @@ namespace conjure::editor::ui {
         const auto file = database != nullptr ? database->find(shown()) : std::nullopt;
         kit::rect body = shell.body();
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (file && context.viewed_prefab() && data.focused && !kit::text_input_active() &&
+          !kit::any_popup_open() && kit::key_pressed(platform::key::F, true)) {
+            (void) fit_picture();
+        }
+        if (data.geometry && file) {
+            const auto attempt = database->last_import(file->id).attempt;
+            // Only the applied mode counts. A previous import may have left a
+            // collision part behind for references in an existing scene.
+            const auto collision = data.base && data.requestedAttempt == attempt ?
+              data.base->root()["collision"].as_string() : std::string_view{};
+            body = data.geometry->draw(context, body, *file, attempt, collision);
+        }
         if (data.canvas && file) {
-            if (context.viewed_prefab() && data.focused && !kit::text_input_active() &&
-              !kit::any_popup_open() && kit::key_pressed(platform::key::F, true)) {
-                data.canvas->fit();
-            }
             const auto attempt = database->last_import(file->id).attempt;
             body = data.canvas->draw(context, body, *file, attempt, data.shared->budget);
         }

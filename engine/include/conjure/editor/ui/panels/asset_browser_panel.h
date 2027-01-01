@@ -56,7 +56,7 @@
 // - The pointer resting on a row shows its whole path and, for an asset, its uuid. A double click on a row, or Enter on
 //   the row the keyboard is on (kit::table_row::activated), opens its asset: a scene is asked of the workspace
 //   (take_open_scene_request), which opens it as File > Open scene does, asking first while the open scene has unsaved
-//   changes. A prefab opens for editing (a model's prefab read-only). Pictures and sounds open in their
+//   changes. A prefab opens for editing (a model's prefab read-only). Pictures, sounds and models open in their
 //   own tabs. A script opens by path (script.open).
 //   Other files request Properties. A selection follows in that tab only while it is open and unlocked.
 // - An asset's context menu (the right button released over it, which also selects it) starts with Properties.
@@ -105,6 +105,7 @@ namespace conjure::editor::ui {
         bool open = false;
         bool picture = false;
         bool sound = false;
+        bool model = false;
     };
 
     class asset_folder_list;

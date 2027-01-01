@@ -205,6 +205,9 @@ namespace conjure::editor::ui {
             usize mCameraLabelLength = 0;
             std::array<math::vec2, 4> mCameraFrameCorners = {};
             bool mCameraFrame = false;          // the game camera's frame was drawn in the last frame
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            bool mHoldPicture = false;          // a Model tab owns extraction this frame
+#endif
             bool mDrawnSinceUpdate = false;     // draw_contents ran since the last update()
             bool mShown = false;                // the window was visible in the last frame (decided in update())
             bool mSurfaceActive = false;        // the input surface held the mouse in the last frame

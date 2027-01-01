@@ -23,19 +23,30 @@ namespace conjure::editor::ui {
             static constexpr const char *REGISTRY_NAME = "asset_properties";
             static constexpr std::string_view PICTURE_PREFIX = "picture_";
             static constexpr std::string_view SOUND_PREFIX = "sound_";
+            static constexpr std::string_view MODEL_PREFIX = "model_";
 
             /// <summary>The view beside a file's shared Properties settings.</summary>
             enum class preview_kind : u8 {
                 PICTURE,
-                SOUND
+                SOUND,
+                MODEL
             };
 
             /// <summary>These file tabs belong to the current session and dock next to Scene.</summary>
             [[nodiscard]] static bool file_tab(std::string_view name) noexcept {
-                return name.starts_with(PICTURE_PREFIX) || name.starts_with(SOUND_PREFIX);
+                return name.starts_with(PICTURE_PREFIX) || name.starts_with(SOUND_PREFIX) ||
+                  name.starts_with(MODEL_PREFIX);
             }
 
         private:
+            friend class editor_workspace;
+
+            // Consume the model sidebar's View Material action after the panel loop.
+            [[nodiscard]] assets::asset_id take_material_request();
+
+            [[nodiscard]] bool dragging_model() const;
+            [[nodiscard]] bool submit_model(editor_context &context);
+
             struct state;
             std::unique_ptr<state> mState{};
 
@@ -53,7 +64,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] std::string_view icon() const noexcept override;
 
             /// <summary>
-            /// Handles F for a focused picture instead of framing an object in Scene.
+            /// Handles F for a focused picture or model instead of framing an object in Scene.
             /// </summary>
             bool fit_picture();
 

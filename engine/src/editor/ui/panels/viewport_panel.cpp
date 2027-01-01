@@ -1213,7 +1213,9 @@ namespace conjure::editor::ui {
             }
             mParticles->prepare(context, view);
         }
-        mPicture->render(context.renderer(), view);
+        if (!mHoldPicture) {
+            mPicture->render(context.renderer(), view);
+        }
 #endif
     }
 

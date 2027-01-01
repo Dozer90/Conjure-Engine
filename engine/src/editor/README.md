@@ -126,6 +126,21 @@ Each tab owns its seek position, loop flag, and listening gain. The editor ends 
 Play starts scripts and before releasing the engine. After Stop, listening waits until the last game
 voices have faded and the mixer gains are back.
 
+## Model Tabs
+
+A Model tab holds the imported model and its dependencies through the asset manager. It composes
+the node matrices in parent order in a private world. Only mesh instances, a ground plane, and
+a directional light enter that world. The model's own lights, cameras, and generated prefab stay out.
+The display uses the same scene picture and material bindings as Scene. The kit clips wireframe
+and collision edges to the last camera that drew the picture.
+
+The workspace gives one changed, visible tab the next available extraction through
+`application::preview_world`. Tabs take turns. Beside Scene or Game they wait at least one level
+frame and a thirtieth of a second between model pictures. The game keeps its input rectangle.
+A held view keeps its target, including any UI already drawn on it. A visible prefab shares the
+same turns after its first picture. A prefab drag, flight, or queued capture reserves the frame.
+Without a renderer the import settings and measurements remain available.
+
 ## Prefab Documents
 
 `prefab.open` returns a document number. The dispatcher routes commands carrying that number

@@ -103,6 +103,7 @@
 #include "conjure/modules/module_types.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+#include "gltf_test_builder.h"
 #include "conjure/renderer/components.h"
 #include "conjure/renderer/light.h"
 
@@ -2982,6 +2983,98 @@ TEST_SUITE("editor/ui/editor_workspace") {
 #endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - the model file tab owns its view and hands a material to Properties") {
+        using testing::gltf_builder::gltf_test_builder;
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        gltf_test_builder builder = {};
+        const auto paint = builder.add_material({.name = "Blue"});
+        builder.add_node({.mesh = builder.add_mesh(gltf_test_builder::cube(0.5f, paint))});
+        CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://box.gltf", builder.build_embedded()));
+        (void) editor.ok("asset.import", core::json::object({{"source", "box.gltf"}}));
+        const auto model = database.find_by_path("assets://box.gltf");
+        const auto part = database.find_by_path("assets://box.gltf#material/0");
+        REQUIRE(model.has_value());
+        REQUIRE(part.has_value());
+        const auto tab = "model_" + model->to_string();
+        const auto button = "part_" + part->to_string();
+
+        imgui_frame_scope scope(math::vec2(1920, 1280));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto &record = uiKit.kit().record();
+        const auto frame = [&] {
+            editor.pump();
+            draw_frame(editor, workspace, scope);
+        };
+        const auto open = [&] {
+            math::vec2 at = {};
+            REQUIRE(editor_test::step_until(frame, [&] {
+                for (const auto &item : record.items()) {
+                    if (item.kind == kit::widget_kind::TABLE_ROW && record.text_of(item).starts_with("box.gltf")) {
+                        at = item.bounds.centre();
+                        return true;
+                    }
+                }
+                return false;
+            }));
+            for (const bool down : {false, true, false, true, false}) {
+                scope.set_mouse(at, down);
+                frame();
+            }
+            REQUIRE(editor_test::step_until(frame, [&] {
+                const auto *canvas = record.find("model_canvas");
+                return shown_in_node(tab) && canvas && record.find(button) &&
+                  record.text_of(*canvas).find("12 triangles") != std::string_view::npos;
+            }));
+        };
+        open();
+        auto &panel = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_properties_panel *>(workspace.find_panel(tab)));
+        CHECK(panel.shown() == *model);
+        CHECK(panel.icon() == "tile.model");
+        CHECK(panel.title() == "box");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(panel_window(tab)).DockNode ==
+          CONJURE_REQUIRE_NOT_NULL(panel_window("viewport")).DockNode);
+        const auto count = workspace.instance_count();
+        const auto item = [&](std::string_view key) -> const kit::record_item & {
+            return CONJURE_REQUIRE_NOT_NULL(record.find(key));
+        };
+        const auto centre = item("model_canvas").bounds.centre();
+        scope.set_mouse(centre, false);
+        frame();
+        scope.set_mouse(centre, true);
+        frame();
+        scope.set_mouse(centre + math::vec2(32, 16), true);
+        frame();
+        scope.set_mouse(centre, false);
+        frame();
+        CHECK(item("model_fit").fill != kit::colour_token::ACCENT_SOFT);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_F, true);
+        frame();
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_F, false);
+        frame();
+        frame();
+        CHECK(item("model_fit").fill == kit::colour_token::ACCENT_SOFT);
+        open();
+        CHECK(workspace.instance_count() == count);
+        CHECK(workspace.find_panel(tab) == &panel);
+        auto &properties = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_properties_panel *>(workspace.find_panel("asset_properties"))
+        );
+        CHECK_FALSE(properties.is_open());
+        const auto at = item(button).bounds.centre();
+        for (const bool down : {false, true, false}) {
+            scope.set_mouse(at, down);
+            frame();
+        }
+        REQUIRE(properties.is_open());
+        CHECK(properties.shown() == *part);
+        CHECK(panel.shown() == *model);
+        CHECK_FALSE(context.filesystem().exists("assets://box.prefab.json"));
+    }
+
     TEST_CASE("editor_workspace - opening a prefab fronts Scene and leaves the picture usable") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();

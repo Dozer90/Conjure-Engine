@@ -1417,6 +1417,30 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(editor.context().undo().size() == steps);
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset_browser_panel - model activation opens its tab but the menu still asks for Properties") {
+        editor_test::headless_editor editor = {};
+        const auto id = editor_ui_test::register_elm(editor);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto row = [&] { return row_of(editor, panel, scope, "elm.gltf"); };
+        double_click(editor, panel, scope, row());
+        const auto opened = panel.take_properties_request();
+        REQUIRE(opened.has_value());
+        CHECK(opened->uuid == id);
+        CHECK(opened->open);
+        CHECK(opened->model);
+        click_asset_menu(editor, panel, scope, row(), asset_browser_panel::PROPERTIES_ITEM);
+        const auto menu = panel.take_properties_request();
+        REQUIRE(menu.has_value());
+        CHECK(menu->uuid == id);
+        CHECK(menu->open);
+        CHECK_FALSE(menu->model);
+    }
+#endif
+
     TEST_CASE("asset_browser_panel - a double click waits for the prefab in that scene and project only") {
         editor_test::headless_editor editor(editor_test::one_worker_options());
         make_prefab(editor);

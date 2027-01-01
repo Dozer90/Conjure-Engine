@@ -189,6 +189,7 @@ if(TARGET conjure::editor_ui)
         ui/panels/test_asset_browser_panel.cpp
         ui/panels/test_asset_properties_panel.cpp
         ui/panels/test_import_changes.cpp
+        ui/panels/test_model_tab.cpp
         ui/panels/test_picture_view.cpp
         ui/panels/test_sound_tab.cpp
         ui/panels/test_sprite_sheet_window.cpp
