@@ -515,6 +515,8 @@ namespace conjure::editor::ui {
         }
         const auto mouse = kit::mouse_position();
         const bool hover = mouse && canvas.contains(*mouse) && kit::window_hovered();
+        // The active canvas blocks window hover. Remember the pan before controls() handles the release.
+        const bool panning = mDragging;
         if (mInfo && mReason.empty()) {
             controls(hover);
         }
@@ -549,7 +551,7 @@ namespace conjure::editor::ui {
         if (backend != nullptr) {
             draw_pixels(context, file.id);
         }
-        overlay(hover, scope.record_index());
+        overlay(hover || (panning && scope.hovered()), scope.record_index());
         return sidebar;
     }
 }

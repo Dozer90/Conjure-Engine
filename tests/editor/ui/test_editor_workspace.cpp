@@ -2331,6 +2331,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         frame();
         scope.set_mouse(centre + math::vec2(20, 0), true);
         frame();
+        CHECK_FALSE(record.text_of(find("picture_canvas")).empty());
         scope.set_mouse(centre, false);
         frame();
         const std::string pixel(record.text_of(find("picture_canvas")));
