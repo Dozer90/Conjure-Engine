@@ -513,7 +513,9 @@ scene. After `play.stop`, Undo and Redo of an Apply made during Play leave the r
 For a connected prefab, Apply and the isolated source's Save share one file transaction. Both record
 the exact before and after contents, including any older files converted around the source. Only Apply
 can carry changes to the open scene's text. Save checks the asset id, source bytes, and model ownership
-again and advances the draft's baseline only when the transaction succeeds.
+again and advances the draft's baseline only when the transaction succeeds. Each open source keeps its
+own `draft_watch`. Start it before loading the document's assets. At a safe editing frame, `tick_draft`
+can apply one completed batch to that document even when another has already followed the same assets.
 
 After a code module change, a failed reread can leave a prefab resident without some component values
 (#376). The Inspector hides the override count even if it cached one at the same version. Revert and Apply

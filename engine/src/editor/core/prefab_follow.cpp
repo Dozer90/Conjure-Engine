@@ -135,6 +135,67 @@ namespace conjure::editor {
             return asset != nullptr && !asset->componentValuesStripped ? asset->tree : nullptr;
         }
 
+        [[nodiscard]] bool waiting_for_batch(const assets::asset_manager &assets, const scene::scene_text &kept) {
+            return std::ranges::any_of(kept.joinedWith, [&](const scene::joined_version &version) {
+                return is_on_its_way(assets.state_of(version.prefab));
+            });
+        }
+
+        enum class update : u8 { NONE, REBIND, FOLLOW };
+
+        // All copies in one document advance together. A reload of identical text replaces the handles
+        // without walking the entities. A failed reload still shows the last good version.
+        [[nodiscard]] update change_in(
+          const scene::scene_text &kept,
+          const scene::prefab_lookup &lookup,
+          bool typesChanged
+        ) {
+            if (typesChanged) {
+                return update::FOLLOW;
+            }
+            update result = update::NONE;
+            for (const scene::joined_version &version : kept.joinedWith) {
+                const auto now = lookup.find(lookup.user, version.prefab);
+                if (now == nullptr || now == version.tree) {
+                    continue;
+                }
+                if (version.bare || !version.tree || now->madeFrom == 0 || now->madeFrom != version.tree->madeFrom) {
+                    return update::FOLLOW;
+                }
+                result = update::REBIND;
+            }
+            return result;
+        }
+
+        void rebind(scene::scene_text &kept, const scene::prefab_lookup &lookup) {
+            for (scene::joined_version &version : kept.joinedWith) {
+                if (auto now = lookup.find(lookup.user, version.prefab)) {
+                    version.tree = std::move(now);
+                }
+            }
+        }
+
+        struct draft_versions {
+            const prefab_follow &owner;
+            const draft_watch &watch;
+
+            [[nodiscard]] static std::shared_ptr<const scene::joined_tree> find(
+              void *user,
+              const assets::asset_id &id
+            ) {
+                const auto &self = *static_cast<const draft_versions *>(user);
+                auto now = self.owner.published(id);
+                const auto found = self.watch.initial.find(id);
+                if (now && found != self.watch.initial.end()) {
+                    const auto &before = found->second;
+                    if (before.tree.lock() == now || (now->madeFrom != 0 && before.madeFrom == now->madeFrom)) {
+                        return before.disk.lock();    // also when a different copy changes
+                    }
+                }
+                return now;
+            }
+        };
+
     }
 
     void prefab_follow::attach(assets::asset_manager *assets) {
@@ -156,14 +217,17 @@ namespace conjure::editor {
             return;
         }
         // LOADED too: a file that was missing or did not read sends that, and not RELOADED, when it is repaired.
-        const std::weak_ptr<bool> arrived = mArrived;
+        const std::weak_ptr<arrivals> arrived = mArrived;
         const std::weak_ptr<played_prefabs> played = mPlayed;
         mSubscription = mAssets->subscribe([arrived, played](const assets::asset_event &event) {
-            const std::shared_ptr<bool> cell = arrived.lock();
+            const auto cell = arrived.lock();
             const bool here = event.kind == assets::asset_event_kind::LOADED ||
               event.kind == assets::asset_event_kind::RELOADED;
             if (cell != nullptr && here) {
-                *cell = true;
+                cell->level = true;
+                if (event.type == assets::asset_type_traits<scene::prefab_asset>::id()) {
+                    ++cell->publication;
+                }
             }
             const std::shared_ptr<played_prefabs> game = played.lock();
             if (game != nullptr && game->running && event.kind == assets::asset_event_kind::RELOADED &&
@@ -212,7 +276,7 @@ namespace conjure::editor {
     }
 
     void prefab_follow::tick(editor_context &context) {
-        if (!*mArrived && !mTypesChanged) {
+        if (!mArrived->level && !mTypesChanged) {
             return;
         }
         const std::shared_ptr<const scene::scene_text> kept = context.kept_scene_text();
@@ -228,15 +292,67 @@ namespace conjure::editor {
         if (context.is_dragging()) {
             return;
         }
-        for (const scene::joined_version &version : kept->joinedWith) {
-            if (is_on_its_way(mAssets->state_of(version.prefab))) {
-                return;     // the batch is not through: all copies follow at once
-            }
+        if (waiting_for_batch(*mAssets, *kept)) {
+            return;
         }
         const core::result<void> followed = follow(context);
         if (!followed.has_value()) {
             CONJURE_LOG_ERROR(LOG_EDITOR, "{}", followed.get_error().message());
         }
+    }
+
+    draft_watch prefab_follow::watch_draft(const scene::prefab_draft &draft) const {
+        draft_watch watch = {};
+        watch.publication = mArrived->publication;
+        watch.types = mArrived->types;
+        for (const auto &version : draft.kept.joinedWith) {
+            if (const auto before = published(version.prefab)) {
+                watch.initial[version.prefab] = {version.tree, before, before->madeFrom};
+            }
+        }
+        return watch;
+    }
+
+    core::result<bool> prefab_follow::tick_draft(
+      draft_watch &watch,
+      scene::prefab_draft &draft,
+      scene::scene &target,
+      scene_assets &held,
+      selection_set &selection
+    ) {
+        const bool typesChanged = watch.types != mArrived->types;
+        if (mAssets == nullptr || (!typesChanged && watch.publication == mArrived->publication) ||
+          waiting_for_batch(*mAssets, draft.kept)) {
+            return false;
+        }
+        watch.publication = mArrived->publication;
+        watch.types = mArrived->types;
+        draft_versions versions = {*this, watch};
+        const scene::prefab_lookup lookup = {.find = &draft_versions::find, .user = &versions};
+        const update action = change_in(draft.kept, lookup, typesChanged);
+        if (action != update::FOLLOW) {
+            if (action == update::REBIND) {
+                rebind(draft.kept, lookup);
+            }
+            return false;
+        }
+        CONJURE_TRY_ASSIGN(scene::brought_scene brought, scene::follow_scene(target, draft.kept, lookup, mAssets));
+        selection.remove(brought.destroyed);
+        selection.rebuild(target);
+        held.hold(brought.bound);
+        // Once a dependency has advanced, Undo can genuinely take it back to the version seen on open.
+        for (const auto &version : brought.kept.joinedWith) {
+            const auto found = watch.initial.find(version.prefab);
+            if (found != watch.initial.end() && found->second.disk.lock() != version.tree) {
+                watch.initial.erase(found);
+            }
+        }
+        // A private scene's title and settings belong to the editor, not to the prefab on disk.
+        brought.kept.file.name = std::move(draft.kept.file.name);
+        brought.kept.file.settings = core::json::document::object();
+        draft.kept = std::move(brought.kept);
+        ++mFollowed;
+        return true;
     }
 
     void prefab_follow::catch_up(editor_context &context) {
@@ -296,30 +412,12 @@ namespace conjure::editor {
             return core::result<void>::success();
         }
         const scene::prefab_lookup published = {.find = &find_complete, .user = mAssets};
-        bool changed = mTypesChanged;
-        bool loadedAgain = false;
-        for (const scene::joined_version &version : kept->joinedWith) {
-            // A prefab that publishes nothing at the moment leaves its copies as they are.
-            const std::shared_ptr<const scene::joined_tree> now = published.find(published.user, version.prefab);
-            if (now == nullptr || now == version.tree) {
-                continue;
-            }
-            // A prefab that was only loaded again says what the copies show already: they are that version.
-            const bool same = !version.bare && version.tree != nullptr && now->madeFrom != 0 &&
-              now->madeFrom == version.tree->madeFrom;
-            loadedAgain = loadedAgain || same;
-            changed = changed || !same;
-        }
+        const update action = change_in(*kept, published, mTypesChanged);
         forget();
-        if (!changed) {
-            if (loadedAgain) {
+        if (action != update::FOLLOW) {
+            if (action == update::REBIND) {
                 scene::scene_text shows = *kept;
-                for (scene::joined_version &version : shows.joinedWith) {
-                    std::shared_ptr<const scene::joined_tree> now = published.find(published.user, version.prefab);
-                    if (now != nullptr) {
-                        version.tree = std::move(now);
-                    }
-                }
+                rebind(shows, published);
                 context.keep_scene_text(std::make_shared<const scene::scene_text>(std::move(shows)));
             }
             return core::result<void>::success();
@@ -357,7 +455,7 @@ namespace conjure::editor {
             );
         }
         took(context, led.value());
-        *mArrived = true;       // they are not on today's prefabs now
+        mArrived->level = true;       // they are not on today's prefabs now
         return core::result<void>::success();
     }
 

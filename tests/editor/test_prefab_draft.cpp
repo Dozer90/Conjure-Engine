@@ -3,8 +3,10 @@
 #include "editor_test_support.h"
 
 #include "editor/core/commands/prefab_draft.h"
+#include "editor/core/prefab_follow.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/writer.h"
@@ -16,8 +18,10 @@
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
+#include "conjure/editor/scene_assets.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_serializer.h"
@@ -26,6 +30,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 using namespace conjure;
@@ -68,6 +73,9 @@ namespace prefab_draft_test {
     }
 
     struct document {
+        editor::scene_assets assets = {};
+        editor::selection_set selection = {};
+        editor::draft_watch watch = {};
         ecs::world world;
         scene::scene source;
         scene::prefab_draft draft = {};
@@ -79,10 +87,20 @@ namespace prefab_draft_test {
             auto opened = editor::support::open_prefab_draft(context, id);
             CONJURE_REQUIRE_OK(opened);
             draft = std::move(opened).value();
+            watch = context.prefab_following().watch_draft(draft);
             source.set_name(draft.kept.file.name);
-            CONJURE_REQUIRE_OK(source.instantiate_archive(
+            const auto made = source.instantiate_archive(
               draft.tree->archive, 1, {.guids = scene::guid_policy::KEEP}, std::span(&root, 1)
-            ));
+            );
+            CONJURE_REQUIRE_OK(made);
+            assets.attach(context.assets(), context.asset_database());
+            assets.hold(made.value().assetIds);
+        }
+
+        [[nodiscard]] bool follow(editor::prefab_follow &following) {
+            const auto result = following.tick_draft(watch, draft, source, assets, selection);
+            CONJURE_REQUIRE_OK(result);
+            return result.value();
         }
     };
 
@@ -110,6 +128,11 @@ namespace prefab_draft_test {
             CONJURE_REQUIRE_OK(wheel.source.set_name(wheel.root, core::string_id(name)));
         }
 
+        void add_rim() {
+            CONJURE_REQUIRE_OK(wheel.source.create_entity(core::string_id("Rim"), wheel.root));
+            (void) host.ok(SAVE);
+        }
+
         [[nodiscard]] std::string save(std::string_view name) {
             rename(name);
             (void) host.ok(SAVE);
@@ -130,6 +153,174 @@ namespace prefab_draft_test {
 
 TEST_SUITE("editor/prefab_draft") {
     using namespace prefab_draft_test;
+
+    TEST_CASE("prefab draft - a save updates 1000 open copies once with no history or dirty change from follow") {
+        wheel_editor edit;
+        constexpr u32 COUNT = 1'000;
+        scene::prefab_file level = {};
+        level.name = "Yard";
+        level.kind = scene::prefab_file_kind::SCENE;
+        for (u32 number = 1; number <= COUNT; ++number) {
+            auto &copy = level.instances.emplace_back();
+            copy.guid = core::uuid(2, number);
+            copy.prefab = edit.id;
+            copy.name = "Spare";
+            copy.place.order = number * scene::ORDER_STEP;
+        }
+        (void) edit.host.ok("scene.save");
+        (void) edit.host.ok("scene.close", core::json::object({{"discard", true}}));
+        const auto text = scene::write_prefab_file(level);
+        CONJURE_REQUIRE_OK(text);
+        const auto path = editor_test::test_scene_file(edit.host);
+        editor_test::write_file_with_folders(path, text.value());
+        (void) edit.host.ok("scene.open", core::json::object({{"path", editor_test::TEST_SCENE}, {"discard", true}}));
+        auto &yard = edit.context.scene();
+        const auto chosen = level.instances.front().guid;
+        const auto first = yard.find_guid(chosen);
+        REQUIRE(yard.roots().size() == COUNT);
+        REQUIRE(yard.tree().children_of(first).empty());
+        edit.context.selection().set(std::span(&chosen, 1));
+        edit.context.selection().rebuild(yard);
+        const auto &following = edit.context.prefab_following();
+        const auto followed = following.followed_count();
+        const auto steps = edit.context.undo().size();
+        REQUIRE_FALSE(edit.context.scene_dirty());
+        edit.add_rim();
+        REQUIRE(editor_test::pump_until(edit.host, [&] { return following.followed_count() > followed; }));
+        REQUIRE(yard.roots().size() == COUNT);
+        for (const auto &copy : yard.roots()) {
+            const auto children = yard.tree().children_of(copy.entity);
+            REQUIRE(children.size() == 1);
+            CHECK(yard.name_of(children.front()).view() == "Rim");
+            CHECK(yard.name_of(copy.entity).view() == "Spare");
+        }
+        edit.host.pump(3);
+        CHECK(following.followed_count() == followed + 1);
+        CHECK(edit.context.undo().size() == steps + 1);
+        CHECK_FALSE(edit.context.scene_dirty());
+        CHECK(editor_test::read_text_file(path) == text.value());
+        CHECK(yard.find_guid(chosen) == first);
+        CHECK(edit.context.selection().contains(first));
+    }
+
+    TEST_CASE("prefab draft - parked parents independently follow Save, Undo and Redo without a level") {
+        wheel_editor edit(false);
+        auto &following = edit.context.prefab_following();
+        const auto loaded = edit.context.assets()->load_blocking(edit.id, assets::blocking_load_warning::EXPECTED);
+        CONJURE_REQUIRE_OK(loaded);
+        document car(edit.context, import_file(edit.host, containing("Car", 20, edit.id)));
+        document van(edit.context, import_file(edit.host, containing("Van", 30, edit.id)));
+        const auto initial = car.draft.bytes;
+        const auto front = car.source.find_guid(core::uuid(1, 21));
+        const auto rear = van.source.find_guid(core::uuid(1, 31));
+        REQUIRE_FALSE(front.is_null());
+        REQUIRE_FALSE(rear.is_null());
+        const auto chosen = car.source.guid_of(front).value();
+        car.selection.set(std::span(&chosen, 1));
+        car.selection.rebuild(car.source);
+        CONJURE_REQUIRE_OK(car.source.set_name(front, core::string_id("Local")));
+        car.source.set_name("A different tab title");
+        const auto followed = following.followed_count();
+        const auto steps = edit.context.undo().size();
+        edit.add_rim();
+        REQUIRE(editor_test::pump_until(edit.host, [&] { return car.follow(following); }));
+        REQUIRE(car.source.tree().children_of(front).size() == 1);
+        const auto rim = car.source.tree().children_of(front).front();
+        const auto rimId = car.source.guid_of(rim).value();
+        car.selection.add(std::span(&rimId, 1));
+        car.selection.rebuild(car.source);
+        CHECK(car.source.name_of(rim).view() == "Rim");
+        CHECK(car.source.name_of(front).view() == "Local");
+        CHECK(car.draft.kept.file.name == "Car");
+        CHECK(car.draft.bytes == initial);
+        CHECK(van.source.tree().children_of(rear).empty());
+        CHECK_FALSE(car.follow(following));
+        CHECK(van.follow(following));
+        CHECK(van.source.tree().children_of(rear).size() == 1);
+        CHECK(following.followed_count() == followed + 2);
+        CHECK(edit.context.undo().size() == steps + 1);
+        (void) edit.host.ok("history.undo");
+        REQUIRE(editor_test::pump_until(edit.host, [&] { return car.follow(following); }));
+        CHECK(car.source.tree().children_of(front).empty());
+        CHECK_FALSE(car.selection.contains(rimId));
+        CHECK_FALSE(car.selection.contains(rim));
+        CHECK(car.selection.contains(chosen));
+        CHECK(car.selection.contains(front));
+        (void) edit.host.ok("history.redo");
+        REQUIRE(editor_test::pump_until(edit.host, [&] { return car.follow(following); }));
+        // Van skipped both ticks. Its wheel has returned to the version already showing.
+        CHECK_FALSE(van.follow(following));
+        CHECK(car.source.tree().children_of(front).size() == 1);
+        CHECK(car.source.name_of(front).view() == "Local");
+        CHECK(following.followed_count() == followed + 4);
+        CHECK(car.draft.bytes == initial);
+        const auto published = scene::published_prefabs(edit.context.assets());
+        const auto untouched = scene::write_prefab_draft(van.source, van.draft, published);
+        CONJURE_REQUIRE_OK(untouched);
+        CHECK(untouched.value().bytes == van.draft.bytes);
+        const auto edited = scene::write_prefab_draft(car.source, car.draft, published);
+        CONJURE_REQUIRE_OK(edited);
+        const auto &file = edited.value().kept.file;
+        CHECK(file.name == "Car");
+        REQUIRE(file.instances.size() == 1);
+        CHECK(file.instances.front().name == "Local");
+        CHECK(file.entities.size() == 1);
+        CHECK(file.changes.empty());
+        CHECK_FALSE(edit.context.has_scene());
+    }
+
+    TEST_CASE("prefab draft - unrelated publication cannot replace a fresh disk child with its older loaded copy") {
+        wheel_editor edit(false);
+        auto &following = edit.context.prefab_following();
+        const auto loaded = edit.context.assets()->load_blocking(edit.id, assets::blocking_load_warning::EXPECTED);
+        CONJURE_REQUIRE_OK(loaded);
+        const auto carId = import_file(edit.host, containing("Car", 20, edit.id));
+        const auto other = import_file(edit.host, part("Spare", 30));
+        auto updated = part("Wheel", 10);
+        auto &rim = updated.entities.emplace_back();
+        rim.guid = core::uuid(1, 11);
+        rim.place.parent.ids.push_back(core::uuid(1, 10));
+        rim.place.order = scene::ORDER_STEP;
+        rim.components = core::json::object({{"conjure.scene.name", core::json::object({{"value", "Rim"}})}});
+        const auto changed = scene::write_prefab_file(updated);
+        CONJURE_REQUIRE_OK(changed);
+        editor_test::write_file_with_folders(edit.path, changed.value());
+        document car(edit.context, carId);
+        const auto front = car.source.find_guid(core::uuid(1, 21));
+        REQUIRE(car.source.tree().children_of(front).size() == 1);
+        const auto count = following.followed_count();
+        const auto seen = car.watch.publication;
+        if (following.published(other)) {
+            edit.context.assets()->reload(other);
+        }
+        const auto spare = edit.context.assets()->load_blocking(other, assets::blocking_load_warning::EXPECTED);
+        CONJURE_REQUIRE_OK(spare);
+        edit.host.pump();
+        REQUIRE(following.published(other) != nullptr);
+        CHECK_FALSE(car.follow(following));
+        CHECK(car.watch.publication > seen);
+        CHECK(car.source.tree().children_of(front).size() == 1);
+        CHECK(following.followed_count() == count);
+    }
+
+    TEST_CASE("prefab draft - a disappeared source stays missing and the draft stays editable") {
+        wheel_editor edit;
+        edit.rename("Keep me");
+        const auto count = edit.context.undo().size();
+        const auto elsewhere = edit.host.project_directory() / "elsewhere.prefab.json";
+        std::error_code error = {};
+        std::filesystem::rename(edit.path, elsewhere, error);
+        REQUIRE_FALSE(error);
+        const auto response = edit.host.send(SAVE);
+        CHECK_FALSE(response.ok);
+        CHECK_FALSE(std::filesystem::exists(edit.path));
+        CHECK(editor_test::read_text_file(elsewhere) == edit.before);
+        CHECK(edit.wheel.draft.bytes == edit.before);
+        CHECK(edit.context.undo().size() == count);
+        CHECK(edit.wheel.source.name_of(edit.wheel.root).view() == "Keep me");
+        edit.rename("Still editing");
+        CHECK(edit.wheel.source.name_of(edit.wheel.root).view() == "Still editing");
+    }
 
     TEST_CASE("prefab draft - two saves without a level undo and redo the exact files independently") {
         wheel_editor edit(false);

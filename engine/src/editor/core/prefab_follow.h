@@ -5,6 +5,7 @@
 #include "conjure/core/types.h"
 #include "conjure/scene/prefab_nested.h"
 
+#include <map>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -12,6 +13,24 @@
 namespace conjure::editor {
 
     class editor_context;
+    class scene_assets;
+    class selection_set;
+
+    /// <summary>
+    /// One per open draft. A parked document can miss several frames, and another document processing
+    /// the same batch must not consume its notification. Only the two counters are checked on idle frames.
+    /// </summary>
+    struct draft_watch {
+        u64 publication = 0;
+        u64 types = 0;
+        // A draft opens from disk, possibly ahead of the published version. Ignore those older trees.
+        struct previous {
+            std::weak_ptr<const scene::joined_tree> disk = {};
+            std::weak_ptr<const scene::joined_tree> tree = {};
+            u64 madeFrom = 0;
+        };
+        std::map<assets::asset_id, previous> initial = {};
+    };
 
     /// <summary>
     /// What an undo step keeps of the scene's text for entities it took out of the scene (prefab_follow::carry). It
@@ -39,7 +58,12 @@ namespace conjure::editor {
             assets::asset_subscription mSubscription = {};
             // A prefab loaded or reloaded since the last look. The manager's callback holds it weakly: the
             // manager may outlive this, and this may outlive the manager.
-            std::shared_ptr<bool> mArrived = std::make_shared<bool>(false);
+            struct arrivals {
+                bool level = false;
+                u64 publication = 0;
+                u64 types = 0;
+            };
+            std::shared_ptr<arrivals> mArrived = std::make_shared<arrivals>();
             bool mTypesChanged = false;                    // see note_types_changed()
             // What is noted while the game plays: the prefabs that were read again (by the manager's callback),
             // and the ones whose file a step of the editor wrote (note_written).
@@ -73,7 +97,7 @@ namespace conjure::editor {
             /// Another scene is open: it was joined with the prefabs as they are, so nothing waits.
             /// </summary>
             void forget() noexcept {
-                *mArrived = false;
+                mArrived->level = false;
                 mTypesChanged = false;
             }
 
@@ -84,6 +108,7 @@ namespace conjure::editor {
             /// </summary>
             void note_types_changed() noexcept {
                 mTypesChanged = true;
+                ++mArrived->types;
             }
 
             /// <summary>
@@ -94,6 +119,24 @@ namespace conjure::editor {
             /// ERROR, and the copies stay as they are.
             /// </summary>
             void tick(editor_context &context);
+
+            /// <summary>
+            /// Start observing a draft immediately after opening it and before requesting its assets.
+            /// </summary>
+            [[nodiscard]] draft_watch watch_draft(const scene::prefab_draft &draft) const;
+
+            /// <summary>
+            /// Poll once per safe editing frame, also for parked parents. True when a complete batch changed
+            /// the private world. Keeps its surviving selections and the source's saved bytes. The caller owns
+            /// the document revision and dirty mark. No dependency on a level being open.
+            /// </summary>
+            [[nodiscard]] core::result<bool> tick_draft(
+              draft_watch &watch,
+              scene::prefab_draft &draft,
+              scene::scene &target,
+              scene_assets &held,
+              selection_set &selection
+            );
 
             /// <summary>
             /// tick() without its waiting: the open scene follows now when a copy shows another version than the
@@ -156,7 +199,7 @@ namespace conjure::editor {
             [[nodiscard]] std::shared_ptr<const scene::joined_tree> published(const assets::asset_id &prefab) const;
 
             /// <summary>
-            /// How often the open scenes of this editor have followed.
+            /// How often the open scenes and isolated documents of this editor have followed.
             /// </summary>
             [[nodiscard]] u64 followed_count() const noexcept {
                 return mFollowed;
