@@ -2746,8 +2746,9 @@ core::result<void> detail::check_copy_depth(
   std::span<const core::uuid> hidden
 ) {
     std::unordered_set<u32> known = {};
+    const std::set<core::uuid> excluded(hidden.begin(), hidden.end());
     for (u32 index = 0; index < file.instances.size(); ++index) {
-        if (std::ranges::find(hidden, file.instances[index].guid) != hidden.end()) {
+        if (excluded.contains(file.instances[index].guid)) {
             known.insert(index);
         }
     }

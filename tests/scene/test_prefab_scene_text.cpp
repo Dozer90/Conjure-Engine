@@ -3072,6 +3072,29 @@ TEST_SUITE("scene/prefab_scene_text") {
         CHECK(now.file.entities.size() == entities + 1);
     }
 
+    TEST_CASE("say_again - first waiting place wins and extra paths keep encounter order across repeated restores") {
+        scene::scene_text kept = {};
+        kept.unapplied = {at({90})};
+        kept.waiting.push_back({id(90), id(1), at({2}), 0});
+        kept.switches.push_back({at({90}), "speed:off"});
+        scene::scene_text said = {};
+        said.unapplied = {at({40}), at({90}), at({20}), at({40})};
+        said.waiting.push_back({id(40), id(1), at({3}), 0});
+        said.waiting.push_back({id(90), id(1), at({4}), 0});
+        said.waiting.push_back({id(40), id(1), at({5}), 0});
+        said.switches = {{at({40}), "speed:off"}, {at({90}), "speed:off"}, {at({90}), "link:off"}};
+        scene::say_again(kept, said);
+        scene::say_again(kept, said);
+        const std::vector<prefab_path> expected = {at({90}), at({40}), at({20})};
+        CHECK(kept.unapplied == expected);
+        REQUIRE(kept.waiting.size() == 2);
+        CHECK(kept.waiting[0].place == at({2}));
+        CHECK(kept.waiting[1].place == at({3}));
+        REQUIRE(kept.switches.size() == 3);
+        CHECK(kept.switches[0] == said.switches[1]);
+        CHECK(kept.switches[1] == said.switches[0]);
+        CHECK(kept.switches[2] == said.switches[2]);
+    }
     TEST_CASE("follow - a scene is led to the versions that entities which come back were made from, and all "
       "follow from there (#395)") {
         scene_fixture fixture = {};
