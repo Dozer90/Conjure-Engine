@@ -9,6 +9,7 @@
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/editor_ui_host.h"
 #include "conjure/editor/event_broadcaster.h"
+#include "conjure/editor/example_packs.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/project_trust.h"
 #include "conjure/editor/protocol/protocol_message.h"
@@ -452,6 +453,7 @@ namespace conjure::editor {
             std::unique_ptr<command_dispatcher> mDispatcher = nullptr;
             std::unique_ptr<play_controller> mPlay = nullptr;
             std::unique_ptr<screenshot_service> mScreenshots = nullptr;
+            mutable std::unique_ptr<example_packs> mExamples = nullptr;
             std::unique_ptr<editor_module_consumer> mModuleConsumer = nullptr;
             std::vector<protocol_request> mInbound = {};
             std::vector<u32> mLeftClients = {};         // closed, their held requests not all carried out
@@ -854,6 +856,10 @@ namespace conjure::editor {
 
             /*---------------------------------------------------------------*/
             // User configuration (docs/design/04_editor.md D12, 3.15)
+
+            /// <summary>The examples available to this editor, independent of the open project.</summary>
+            [[nodiscard]] const example_packs &examples() const;
+            [[nodiscard]] example_packs &examples();
 
             /// <summary>
             /// The per-user configuration folder (--user-config or platform::user_config_directory()), empty when

@@ -77,6 +77,7 @@ set(CONJURE_EDITOR_CORE_PUBLIC_HEADERS
     ${CONJURE_EDITOR_INCLUDE}/editor_ui_host.h
     ${CONJURE_EDITOR_INCLUDE}/entity_ref.h
     ${CONJURE_EDITOR_INCLUDE}/event_broadcaster.h
+    ${CONJURE_EDITOR_INCLUDE}/example_packs.h
     ${CONJURE_EDITOR_INCLUDE}/headless_runner.h
     ${CONJURE_EDITOR_INCLUDE}/kit_panel_desc.h
     ${CONJURE_EDITOR_INCLUDE}/log_category.h

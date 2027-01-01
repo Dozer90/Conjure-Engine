@@ -27,6 +27,8 @@ namespace conjure::editor::starter {
         std::vector<std::string> needs = {};
         std::string problem = {};
         sources files = {};
+        std::vector<std::string> subgroups = {}; // below pack, from the outermost group in
+        std::string mainScene = {};             // relative to assets, empty for the usual main scene
     };
 
     struct catalogue {
@@ -47,6 +49,12 @@ namespace conjure::editor::starter {
     /// Read the installed catalogue. A damaged item stays visible with the reason it cannot be copied.
     /// </summary>
     [[nodiscard]] core::result<catalogue> read(const std::filesystem::path &folder);
+
+    /// <summary>
+    /// The form's catalogue, including installed examples. Each example's pack and its subgroups are
+    /// contiguous, in display order. The complete project has the example's ID and an empty pack.
+    /// </summary>
+    [[nodiscard]] core::result<catalogue> read(const editor_context &context);
 
     /// <summary>
     /// Read a fresh selection, including any project descriptor, before project.create touches the destination.
