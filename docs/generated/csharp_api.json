@@ -3288,13 +3288,21 @@
           ]
         },
         {
-          "id": "F:Conjure.Components.CharacterControllerData.Pad2",
+          "id": "F:Conjure.Components.CharacterControllerData.SlideOnMovingGround",
           "kind": "field",
-          "name": "Pad2",
+          "name": "SlideOnMovingGround",
           "access": "public",
           "declaration": [
-            "public byte Pad2"
-          ]
+            "public ",
+            {
+              "ref": "T:Conjure.Components.NativeBool",
+              "text": "NativeBool"
+            },
+            " SlideOnMovingGround"
+          ],
+          "doc": {
+            "summary": "Let friction limit how fast the character picks up or loses the ground's sideways speed."
+          }
         },
         {
           "id": "F:Conjure.Components.CharacterControllerData.Pad3",
@@ -3341,6 +3349,18 @@
             },
             " GroundEntity"
           ]
+        },
+        {
+          "id": "F:Conjure.Components.CharacterControllerData.CounterSlide",
+          "kind": "field",
+          "name": "CounterSlide",
+          "access": "public",
+          "declaration": [
+            "public float CounterSlide"
+          ],
+          "doc": {
+            "summary": "How much walking works against a slide: 0 leaves the slide alone, 1 stops it at once."
+          }
         },
         {
           "id": "P:Conjure.Components.CharacterControllerData.Default",

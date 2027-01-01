@@ -69,7 +69,6 @@ F:Conjure.Components.CharacterControllerData.Height
 F:Conjure.Components.CharacterControllerData.Layer
 F:Conjure.Components.CharacterControllerData.Mass
 F:Conjure.Components.CharacterControllerData.MaxStrength
-F:Conjure.Components.CharacterControllerData.Pad2
 F:Conjure.Components.CharacterControllerData.Pad3
 F:Conjure.Components.CharacterControllerData.Pad4
 F:Conjure.Components.CharacterControllerData.Padding

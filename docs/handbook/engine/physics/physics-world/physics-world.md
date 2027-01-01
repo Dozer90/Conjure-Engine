@@ -176,7 +176,7 @@ class CONJURE_API physics_world
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;velocity);</code></pre></div>
 
-<p>Sets the desired velocity of a character for the next step (it replaces the component&#x27;s velocity for that step; the pull then writes the achieved velocity back). Like the component&#x27;s velocity it is the character&#x27;s own: the step adds the horizontal velocity of the ground that carries the character (<code><a href="../character-controller/character-controller.html">character_controller</a>.h</code>). <code>NOT_A_CHARACTER</code>, in place of <code>NO_BODY</code> and <code>WRONG_BODY_KIND</code>, when the entity has no body and is not pending or has a body that is no character; the other refusals are those of the body commands, in their order.</p>
+<p>Sets the desired velocity of a character for the next step (it replaces the component&#x27;s velocity for that step; the pull then writes the achieved velocity back). Like the component&#x27;s velocity it is the character&#x27;s own. The step adds the horizontal speed gained from the ground, limited by friction when sliding (<code><a href="../character-controller/character-controller.html">character_controller</a>.h</code>). <code>NOT_A_CHARACTER</code>, in place of <code>NO_BODY</code> and <code>WRONG_BODY_KIND</code>, when the entity has no body and is not pending or has a body that is no character; the other refusals are those of the body commands, in their order.</p>
 
 #### `character_try_jump` {#function-character-try-jump}
 
@@ -184,7 +184,7 @@ class CONJURE_API physics_world
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <a href="../../core/types.html#symbol-f32">f32</a> speed) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Requests an upward speed in m/s for the next character sweep. Owner thread only. Returns <code>false</code> for a non-positive or non-finite speed, a duplicate, or no live, grounded character. A <code>true</code> result reserves the request. Losing support, dropping through, switching off, or teleporting cancels it. Steering still comes from <code>character_move</code> or the component. Platform speed is added at take-off according to rideMovingGround and whenLeavingAPlatform.</p>
+<p>Requests an upward speed in m/s for the next character sweep. Owner thread only. Returns <code>false</code> for a non-positive or non-finite speed, a duplicate, or no live, grounded character. A <code>true</code> result reserves the request. Losing support, dropping through, switching off, or teleporting cancels it. Steering still comes from <code>character_move</code> or the component. Platform speed at take-off depends on riding, sliding and whenLeavingAPlatform.</p>
 
 #### `collect_contact_events` {#function-collect-contact-events}
 
