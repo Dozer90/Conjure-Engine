@@ -5,6 +5,7 @@
 #include "editor/core/commands/prefab_files.h"
 #include "editor/core/component_access.h"
 #include "editor/core/object_commands.h"
+#include "editor/core/prefab_changes.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
 #include "editor/core/undo_payload_store.h"
@@ -3588,6 +3589,14 @@ namespace conjure::editor::support {
             return run_completion(invocation, std::move(completion));
         }
 
+        core::result<command_outcome> inspect_prefab_copy(command_invocation &invocation) {
+            CONJURE_TRY_ASSIGN(const ecs::entity root, resolve_entity(invocation, invocation.args["entity"]));
+            CONJURE_TRY_ASSIGN(const auto list, changes::inspect(invocation.context, root));
+            command_outcome outcome = {};
+            outcome.result = list.describe();
+            return outcome;
+        }
+
         core::result<command_outcome> prefab_apply(command_invocation &invocation) {
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
@@ -4250,6 +4259,22 @@ namespace conjure::editor::support {
             command_flags::MUTATES | command_flags::REQUIRES_SCENE | command_flags::ASYNC |
               command_flags::SYNC_IN_BATCH,
             &prefab_instantiate
+          )
+        );
+        add_command(
+          registry,
+          make_command(
+            "prefab.changes",
+            "List Prefab Changes",
+            "Compares one connected copy root with the prefab values it inherits, including enclosing overrides. "
+            "Returns the source file, banner count and Changes rows. Placement and unavailable rows are separate "
+            "from the count. Local links point outside the copy. Supply document when looking inside a prefab.",
+            std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
+            R"({"type":"object","properties":{"guid":{"type":"string"},"source":{"type":"string"},)"
+            R"("path":{"type":"string"},"nested":{"type":"boolean"},"overrides":{"type":"integer"},)"
+            R"("changes":{"type":"array","items":{"type":"object"}}}})",
+            command_flags::READ_ONLY | command_flags::REQUIRES_SCENE,
+            &inspect_prefab_copy
           )
         );
         add_command(

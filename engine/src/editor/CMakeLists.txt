@@ -123,6 +123,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/opening.cpp
     core/opening.h
     core/project_rename.h
+    core/prefab_changes.cpp
+    core/prefab_changes.h
     core/prefab_follow.cpp
     core/prefab_follow.h
     core/prefab_view.cpp

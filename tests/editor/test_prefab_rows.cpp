@@ -3,6 +3,7 @@
 #include "editor_test_support.h"
 
 #include "editor/core/commands/asset_usage.h"
+#include "editor/core/prefab_changes.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
 
@@ -117,6 +118,161 @@ namespace prefab_rows {
 
 TEST_SUITE("editor/prefab_rows") {
     using namespace prefab_rows;
+
+    TEST_CASE("prefab.changes - querying a renamed child reports both values without changing history") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Car");
+        const auto child = editor.ok("entity.create", core::json::object({{"name", "Horn"}, {"parent", root}}));
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/car"}}));
+        (void) editor.ok("entity.rename", core::json::object({{"entity", child.root()["guid"]}, {"name", "Siren"}}));
+        const auto steps = editor.context().undo().size();
+        const auto revision = editor.context().revision();
+        const auto kept = editor.context().kept_scene_text();
+        const auto answer = editor.ok("prefab.changes", core::json::object({{"entity", root}}));
+        CHECK(answer.root()["overrides"].as_u64() == 1);
+        CHECK(answer.root()["path"].as_string().ends_with("car.prefab.json"));
+        bool named = false;
+        for (const auto row : answer.root()["changes"]) {
+            if (row["prefab"].as_string() == "Horn") {
+                CHECK(row["copy"].as_string() == "Siren");
+                CHECK_FALSE(row["placement"].as_bool());
+                named = true;
+            }
+        }
+        CHECK(named);
+        CHECK(editor.context().undo().size() == steps);
+        CHECK(editor.context().revision() == revision);
+        CHECK(editor.context().kept_scene_text() == kept);
+        CHECK_FALSE(editor.send("prefab.changes", core::json::object({{"entity", child.root()["guid"]}})).ok);
+    }
+
+    TEST_CASE("prefab changes - hierarchy moves distinguish parent identity, names and sibling order") {
+        editor_test::headless_editor editor = {};
+        scene::copy_comparison copyData = {};
+        copyData.root.ids = {id(1)};
+        auto &seat = copyData.parts.emplace_back();
+        seat.edit.part.ids = {id(1), id(2)};
+        seat.edit.place.emplace();
+        auto &left = seat.inherited.emplace();
+        left.parent.ids = {id(1), id(3)};
+        left.parentName = "Body";
+        left.parentHierarchy = "Car / Front / Cab";
+        left.position = 1;
+        auto &right = seat.current.emplace();
+        right.name = "Seat";
+        right.parent.ids = {id(1), id(4)};
+        right.parentName = "Cab";
+        right.parentHierarchy = "Car / Rear / Cab";
+        right.position = 3;
+        const auto compare = [&] {
+            return editor::changes::lines_of(copyData, editor.context().components());
+        };
+        const auto first = compare();
+        REQUIRE(first.rows.size() == 1);
+        CHECK(first.rows[0].label == "Seat");
+        CHECK(first.rows[0].before == "Under Body");
+        CHECK(first.rows[0].after == "Under Cab");
+        CHECK(first.rows[0].hint == "Moved in the Hierarchy from Body to Cab.");
+        left.parentName = "Cab";
+        const auto names = compare();
+        REQUIRE(names.rows.size() == 1);
+        CHECK(names.rows[0].before == "Under Car / Front / Cab");
+        CHECK(names.rows[0].after == "Under Car / Rear / Cab");
+        CHECK(names.rows[0].hint == "Moved in the Hierarchy from Car / Front / Cab to Car / Rear / Cab.");
+        left.parent = right.parent;
+        const auto order = compare();
+        REQUIRE(order.rows.size() == 1);
+        CHECK(order.rows[0].oldPosition == 1);
+        CHECK(order.rows[0].newPosition == 3);
+        CHECK(order.rows[0].hint == "Moved in the Hierarchy. Still under Cab.");
+        seat.edit.place.reset();
+        seat.movedOut = true;
+        right.parent = {};
+        right.parentName = "Scene";
+        const auto outside = compare();
+        REQUIRE(outside.rows.size() == 1);
+        CHECK(outside.rows[0].after == "Under Scene");
+    }
+
+    TEST_CASE("prefab changes - a light switch and its range share a count but have distinct keys") {
+        editor_test::headless_editor editor = {};
+        scene::copy_comparison data = {};
+        data.root.ids = {id(1)};
+        data.count = 1;
+        auto &lamp = data.parts.emplace_back();
+        lamp.edit.part.ids = {id(1), id(2)};
+        lamp.inherited.emplace().components =
+          core::json::document::parse(R"({"conjure.renderer.light":{"lightData":{"range":8}}})").value();
+        lamp.current.emplace().name = "Lamp";
+        lamp.current->components = core::json::document::parse(
+          R"({"conjure.renderer.light":{"lightData":{"range":12}},"conjure.renderer.light:off":{}})"
+        ).value();
+        lamp.edit.components = core::json::document::parse(
+          R"({"conjure.renderer.light":{"set":{"lightData":{"range":12}}},"conjure.renderer.light:off":{"add":{}}})"
+        ).value();
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        CHECK(list.count == 1);
+        REQUIRE(list.rows.size() == 2);
+        CHECK(list.rows[0].key != list.rows[1].key);
+        const auto &range = list.rows[list.rows[0].label == "Lamp / Range" ? 0 : 1];
+        CHECK(range.label == "Lamp / Range");
+        CHECK(range.before == "8 m");
+        CHECK(range.after == "12 m");
+        CHECK(list.rows[list.rows[0].label == "Lamp / Range" ? 1 : 0].after == "Off");
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("prefab changes - script occurrences keep whole lists, switches and local links separate") {
+        editor_test::headless_editor editor = {};
+        scene::copy_comparison data = {};
+        data.root.ids = {id(1)};
+        auto &wheel = data.parts.emplace_back();
+        wheel.edit.part.ids = {id(1), id(2)};
+        const auto key = "conjure.scripting.script_component";
+        const auto state = [&](bool changed) {
+            const auto fields = core::json::object({
+              {"Points", changed ? core::json::array({4, 5, 6}) : core::json::array({1, 2})},
+              {"Target", changed ? 32 : 31}
+            });
+            const auto entry = core::json::object({
+              {"class", "Wheel"}, {"hash", 77}, {"fields", fields}, {"enabled", !changed},
+              {"entityFields", core::json::array({"Target"})}
+            });
+            const auto other = core::json::object({{"class", "Wheel"}, {"hash", 77}});
+            return core::json::object({{key, core::json::object({{"scripts", core::json::array({other, entry})}})}});
+        };
+        wheel.inherited.emplace().components = state(false);
+        wheel.current.emplace().components = state(true);
+        const auto edit = core::json::document::parse(
+          R"({"list":[{"hash":77,"nth":1,"enabled":false,"set":{"Points":[4,5,6],"Target":32}}]})"
+        ).value();
+        wheel.edit.components.set(key, edit);
+        data.links.push_back({31, {{id(1), id(3)}}, "Car / Body", false});
+        data.links.push_back({32, {{id(9)}}, "Workshop / Jack", true});
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        REQUIRE(list.rows.size() == 3);
+        usize matched = 0;
+        for (const auto &row : list.rows) {
+            CHECK(row.script);
+            if (row.label == "Wheel (2) / Points") {
+                CHECK(row.list);
+                CHECK(row.before == "[1, 2]");
+                CHECK(row.after == "[4, 5, 6]");
+                ++matched;
+            } else if (row.label == "Wheel (2) / Enabled") {
+                CHECK(row.before == "On");
+                CHECK(row.after == "Off");
+                ++matched;
+            } else if (row.label == "Wheel (2) / Target") {
+                CHECK(row.local);
+                CHECK(row.before == "Car / Body");
+                CHECK(row.after == "Workshop / Jack (local)");
+                ++matched;
+            }
+        }
+        CHECK(matched == 3);
+    }
+#endif
 
     TEST_CASE("Open Prefab - nested views leave the dirty level and each previous document intact") {
         editor_test::headless_editor editor = {};
