@@ -3463,24 +3463,30 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> prefab_save(command_invocation &invocation) {
             auto &context = invocation.context;
-            const auto &front = *context.viewed_prefab();
-            if (front.humanEdits) {
+            const auto *front = context.viewed_prefab();
+            if (front == nullptr) {
+                return core::make_error(protocol_error_code::STALE_STATE, "Open a prefab first.");
+            }
+            if (front->humanEdits) {
                 return core::make_error(protocol_error_code::BUSY, "The person editing this prefab must save it.");
             }
-            CONJURE_TRY(save_view(context, front.address(), {}, invocation.clientId));
+            CONJURE_TRY(save_view(context, front->address(), {}, invocation.clientId));
             return prefab_state(context);
         }
 
         core::result<command_outcome> prefab_close(command_invocation &invocation) {
             auto &context = invocation.context;
-            auto &front = *context.viewed_prefab();
+            auto *front = context.viewed_prefab();
+            if (front == nullptr) {
+                return core::make_error(protocol_error_code::STALE_STATE, "Open a prefab first.");
+            }
             if (context.is_dragging() || context.scene_flying()) {
                 return core::make_error(protocol_error_code::BUSY, "Finish editing before closing the prefab.");
             }
-            if (front.dirty && !bool_or(invocation.args, "discard", false)) {
+            if (front->dirty && !bool_or(invocation.args, "discard", false)) {
                 return core::make_error(protocol_error_code::BUSY, "Save first or pass discard to lose the edits.");
             }
-            front.dirty = false;
+            front->dirty = false;
             context.leave_prefab();
             return prefab_state(context);
         }
