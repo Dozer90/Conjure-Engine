@@ -1497,6 +1497,51 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(shown_window(MENU_WINDOW) == nullptr);
     }
 
+    TEST_CASE("menu_item - a nested row has its icon in the indent, and opening its group moves no heading") {
+        kit_test::kit_test_frame frame;
+        load_fonts(frame);
+        const text_metrics &metrics = frame.kit().metrics();
+        bool expanded = false;
+        const std::function<void()> body = [&] {
+            const menu_bar bar;
+            if (!bar.open()) {
+                return;
+            }
+            const menu file("File", {.label = "File"});
+            if (!file.open()) {
+                return;
+            }
+            (void) menu_item("Group", {.label = "Group", .expanded = expanded});
+            if (expanded) {
+                (void) menu_item("Child", {.label = "Child", .icon = "entity.scene", .nested = true});
+            }
+        };
+        const auto &tokens = frame.kit().tokens();
+        const auto left = [&](std::string_view key, colour_token colour) {
+            const auto &window = CONJURE_REQUIRE_NOT_NULL(shown_window(MENU_WINDOW));
+            const auto &row = CONJURE_REQUIRE_NOT_NULL(find(frame, key));
+            const auto ink = bounds_in(*window.DrawList, packed_colour(tokens.colour(colour)), row.bounds);
+            REQUIRE(ink.has_value());
+            return ink->min.x;
+        };
+        frames(frame, body, 2);
+        ImGui::ActivateItemByID(title_id("File"));
+        frames(frame, body, 3);
+        const f32 heading = left("Group", colour_token::STRONG);
+        expanded = true;
+        frames(frame, body, 3);
+        CHECK(left("Group", colour_token::STRONG) == heading);
+        // The icon begins about where the heading's letters do, well before the child's own.
+        const f32 icon = left("Child", colour_token::BODY_TEXT);
+        CHECK(icon >= heading - 2.0f);
+        CHECK(icon <= heading + 4.0f);
+        const auto plain = measure(menu_item_props{.label = "Child", .nested = true}, metrics, tokens);
+        const auto pictured = measure(
+          menu_item_props{.label = "Child", .icon = "entity.scene", .nested = true}, metrics, tokens
+        );
+        CHECK(pictured.x == plain.x);
+    }
+
     TEST_CASE("menu_item - with ImGuiItemFlags_AutoClosePopups off a press leaves the menu open") {
         kit_test::kit_test_frame frame;
         i32 presses = 0;

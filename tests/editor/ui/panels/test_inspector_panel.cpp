@@ -12073,7 +12073,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         draw(editor, panel, scope);
         activate(editor, panel, scope, record().find(inspector_panel::ADD_COMPONENT_KEY)->id);
         draw(editor, panel, scope);
-        click_menu_item(editor, panel, scope, "Script");
+        click_menu_item(editor, panel, scope, "C# Components");
         CHECK(menu_item(SAME_TITLE[0]) == nullptr);
         REQUIRE(menu_item(SAME_TITLE[1]) != nullptr);
         CHECK(text_of(*menu_item(SAME_TITLE[1])) == "Health Town.Health");

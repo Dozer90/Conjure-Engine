@@ -308,6 +308,7 @@ From the top:
 4. **Add Component**, at the bottom. Open a group or start typing in **Search components**. Click a component
    or press Enter to add the highlighted one. The list leaves out the guid, parent link, and prefab links.
    Components you already have disappear from the list. Scripts you already have stay visible in grey.
+   **Scripts** holds your script classes. **C# Components** holds the component types your C# code declares.
 
 **Attaching a Script**
 

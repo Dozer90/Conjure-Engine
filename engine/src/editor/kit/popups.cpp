@@ -949,8 +949,16 @@ namespace conjure::editor::kit {
                 }
             }
             const f32 indent = menu_indent(tokens, heading, content.nested);
+            if (content.nested && !content.icon.empty()) {
+                // In the indent, below the heading's first letter: a column of its own would move every heading over.
+                const f32 size = tokens.px(metric::ICON_SMALL);
+                const f32 left = parts.label.min.x + menu_indent(tokens, true, false);
+                paint.icon(
+                  content.icon, math::vec2(left, centre_in(bounds.min.y, bounds.height(), size)), size, colours.text
+                );
+            }
             parts.label.min.x = std::min(parts.label.min.x + indent, parts.label.max.x);
-            if (!content.icon.empty() && !parts.icon.empty()) {
+            if (!content.icon.empty() && !content.nested && !parts.icon.empty()) {
                 paint.icon(content.icon, parts.icon.min, tokens.px(metric::ICON), colours.text);
             }
             paint.text_in(role, parts.label, colours.text, content.label);
@@ -1363,7 +1371,7 @@ namespace conjure::editor::kit {
         const f32 label = metrics.measure(role, props.label).x + menu_indent(tokens, heading, props.nested);
         const std::string_view trailing = props.shortcut.empty() ? props.detail : props.shortcut;
         const f32 shortcut = trailing.empty() ? 0.0f : metrics.measure(type_role::CONTROL, trailing).x;
-        const menu_columns columns{!props.icon.empty(), props.checked};
+        const menu_columns columns{!props.icon.empty() && !props.nested, props.checked};
         return math::vec2(menu_row_width(label, shortcut, columns, tokens), tokens.px(metric::CONTROL_TINY));
     }
 
@@ -1411,7 +1419,9 @@ namespace conjure::editor::kit {
                 paint_title(row, props.label, props.emphasis, props.checked);
                 pressed = row.pressed();
             } else {
-                const menu_columns columns = shared_columns(menu_columns{!props.icon.empty(), props.checked});
+                const menu_columns columns = shared_columns(
+                  menu_columns{!props.icon.empty() && !props.nested, props.checked}
+                );
                 const bool heading = props.expanded.has_value();
                 const type_role role = heading ? type_role::HEADING : type_role::CONTROL;
                 const f32 label = metrics.measure(role, props.label).x + menu_indent(tokens, heading, props.nested);
