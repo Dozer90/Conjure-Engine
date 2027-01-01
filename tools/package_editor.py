@@ -76,6 +76,7 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+import make_examples  # noqa: E402
 import project_file  # noqa: E402
 
 WINDOWS = os.name == "nt"
@@ -178,7 +179,8 @@ def presets() -> tuple[str, str]:
 def undo_command(dev_preset: str, dev_dir: pathlib.Path) -> str:
     """The command that turns a Development tree configured for packaging back into an everyday one."""
     return (f'python tools/build.py --preset {dev_preset} --build-dir "{dev_dir}" --configure-only -- '
-            "-DCONJURE_TRIM_BUILD_PATHS=OFF -DCONJURE_VERSION_LABEL= -DCONJURE_PACKAGE_PLAYER_BUILD_DIR=")
+            "-DCONJURE_TRIM_BUILD_PATHS=OFF -DCONJURE_VERSION_LABEL= -DCONJURE_EXAMPLE_TAG= "
+            "-DCONJURE_PACKAGE_PLAYER_BUILD_DIR=")
 
 
 def check_everyday_tree(dev_dir: pathlib.Path, dev_preset: str, allowed: bool) -> bool:
@@ -966,6 +968,8 @@ def main() -> int:
                         help=f"the Development tree (default: build/package-{dev_preset})")
     parser.add_argument("--use-everyday-tree", action="store_true",
                         help=f"let --dev-build-dir be build/{dev_preset}, which packaging configures for a release")
+    parser.add_argument("--release-examples", action="store_true",
+                        help="attach example packs to a draft v<version>-<label> instead of embedding them")
     parser.add_argument("--skip-build", action="store_true",
                         help="package trees that are configured and built already")
     parser.add_argument("--skip-smoke-test", action="store_true", help="do not unpack and run the archive")
@@ -982,6 +986,7 @@ def main() -> int:
         version = project_version()
         label = label_from_tag(args.tag, version) if args.tag else args.label
         check_label(label)
+        tag = f"v{version}-{label}" if args.tag or args.release_examples else ""
         dist_dir = args.dist_build_dir.resolve()
         dev_dir = args.dev_build_dir.resolve()
         everyday = not args.skip_build and check_everyday_tree(dev_dir, dev_preset, args.use_everyday_tree)
@@ -990,6 +995,7 @@ def main() -> int:
             editor_targets = ["conjure_editor", "conjure_editor_cli"] if WINDOWS else ["conjure_editor"]
             build_tree(dev_preset, dev_dir, [*editor_targets, "conjure_shaders", "conjure_managed_sdk_export"], [
                 f"-DCONJURE_VERSION_LABEL={label}",
+                f"-DCONJURE_EXAMPLE_TAG={tag}",
                 "-DCONJURE_TRIM_BUILD_PATHS=ON",
                 f"-DCONJURE_PACKAGE_PLAYER_BUILD_DIR={dist_dir.as_posix()}",
             ], link_environment(dev_dir))
@@ -1002,10 +1008,21 @@ def main() -> int:
             raise PackagingError(f"{dev_dir} keeps its source and build paths in the editor: configure it with "
                                  "-DCONJURE_TRIM_BUILD_PATHS=ON, or build it here")
         cpack = pathlib.Path(cache_value(dev_dir, "CMAKE_COMMAND")).with_name("cpack" + (".exe" if WINDOWS else ""))
+        examples = dev_dir / "bin" / "examples"
+        if cache_value(dev_dir, "CONJURE_EXAMPLE_TAG") != tag:
+            raise PackagingError("rebuild the Development tree with this example release tag")
+        try:
+            make_examples.make(examples, tag, check=True)
+        except (OSError, ValueError) as error:
+            raise PackagingError(f"example packs: {error}") from error
         packages = dev_dir / "packages"
         if packages.exists():
             shutil.rmtree(packages)
         run([str(cpack), "--config", str(dev_dir / "CPackConfig.cmake")], env=env, cwd=dev_dir)
+        if tag:
+            example = packages / make_examples.ARCHIVE
+            shutil.copyfile(examples / example.name, example)
+            write_checksum(example)
         archive = packages / (f"{base_name}.zip" if WINDOWS else f"{base_name}.tar.gz")
         if not archive.is_file():
             raise PackagingError(f"cpack wrote no {archive.name}")

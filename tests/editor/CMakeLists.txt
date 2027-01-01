@@ -464,6 +464,13 @@ endif()
 # a child whose input and output are both pipes, which core::process does not give, so it is a Python entry. Its label
 # is that of the [process] cases, whose CI step runs it.
 find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME editor.example_catalogue
+        COMMAND Python3::Interpreter -I -B "${PROJECT_SOURCE_DIR}/tools/make_examples.py"
+            --output "$<TARGET_FILE_DIR:conjure_editor_tests>/examples" "--tag=${CONJURE_EXAMPLE_TAG}" --check
+    )
+    set_tests_properties(editor.example_catalogue PROPERTIES LABELS "editor" TIMEOUT 30)
+endif()
 if(Python3_Interpreter_FOUND AND TARGET conjure_editor)
     add_test(NAME editor.piped_command_list
         COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/piped_command_list.py"

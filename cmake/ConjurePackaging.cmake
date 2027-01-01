@@ -215,6 +215,12 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/editor/starter/" DESTINATION starter CO
     PATTERN "bin" EXCLUDE
     PATTERN "obj" EXCLUDE
 )
+set(conjureExamples "${conjurePackageBinDirectory}/examples")
+install(FILES "${conjureExamples}/catalogue.json" "${conjureExamples}/grid-sweeper.jxl"
+    DESTINATION examples COMPONENT editor)
+if(CONJURE_EXAMPLE_TAG STREQUAL "")
+    install(FILES "${conjureExamples}/Conjure-grid-sweeper.pack" DESTINATION examples COMPONENT editor)
+endif()
 # managed/ comes from the folder the SDK's build target names (CONJURE_MANAGED_OUTPUT_DIR), never from a path written
 # here. A tree whose binaries ship stops its configure when there is none (cmake/ConjurePackagingChecks.cmake).
 set(conjurePackageHasManagedExport OFF)

@@ -183,9 +183,12 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
           RELEASE_LABEL: ${{ inputs.label }}
+          DRAFT: ${{ inputs.draft }}
         run: |
           if ($env:RELEASE_TAG) {
             python tools/package_editor.py --tag $env:RELEASE_TAG
+          } elseif ($env:DRAFT -eq 'true') {
+            python tools/package_editor.py --label $env:RELEASE_LABEL --release-examples
           } else {
             python tools/package_editor.py --label $env:RELEASE_LABEL
           }
@@ -253,9 +256,12 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
           RELEASE_LABEL: ${{ inputs.label }}
+          DRAFT: ${{ inputs.draft }}
         run: |
           if [ -n "$RELEASE_TAG" ]; then
             python tools/package_editor.py --tag "$RELEASE_TAG"
+          elif [ "$DRAFT" = true ]; then
+            python tools/package_editor.py --label "$RELEASE_LABEL" --release-examples
           else
             python tools/package_editor.py --label "$RELEASE_LABEL"
           fi
@@ -263,7 +269,10 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages-linux
-          path: ${{ env.RELEASE_ROOT }}/build/package-linux-gcc-dev/packages/Conjure-*
+          # Only one copy of the cross-platform packs and their checksums (from package-windows).
+          path: |
+            ${{ env.RELEASE_ROOT }}/build/package-linux-gcc-dev/packages/Conjure-*
+            !${{ env.RELEASE_ROOT }}/build/package-linux-gcc-dev/packages/*.pack*
           if-no-files-found: error
           retention-days: 1
       # As in package-windows: the release folder's path again, never RELEASE_ROOT.

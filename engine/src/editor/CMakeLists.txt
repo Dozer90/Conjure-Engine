@@ -384,8 +384,12 @@ set(editorStarterDir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/starter")
 if(CMAKE_CONFIGURATION_TYPES)
     set(editorStarterDir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/starter")
 endif()
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+set(CONJURE_EXAMPLE_TAG "" CACHE STRING "Release tag for example downloads (empty to use local archives)")
 add_custom_target(conjure_editor_starter
     COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different "${PROJECT_SOURCE_DIR}/editor/starter" "${editorStarterDir}"
+    COMMAND Python3::Interpreter -I -B "${PROJECT_SOURCE_DIR}/tools/make_examples.py"
+        --output "${editorStarterDir}/../examples" "--tag=${CONJURE_EXAMPLE_TAG}"
     VERBATIM
 )
 add_dependencies(conjure_editor_core conjure_editor_starter)
