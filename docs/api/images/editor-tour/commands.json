@@ -40,6 +40,39 @@
       1.0,
       1.5,
       0.5
+    ],
+    "spawner": "CoinSpawner",
+    "spawnerAddComponent": [
+      1750,
+      482
+    ],
+    "spawnerScripts": [
+      1630,
+      669
+    ],
+    "spawnerScript": [
+      1690,
+      801
+    ],
+    "crate": "Crate",
+    "cratePrefab": "prefabs/crate.prefab.json",
+    "changesCrop": [
+      610,
+      384,
+      700,
+      310
+    ],
+    "audioFolder": [
+      77,
+      917
+    ],
+    "modelsFolder": [
+      82,
+      983
+    ],
+    "firstAsset": [
+      300,
+      923
     ]
   },
   "requests": [
@@ -1524,6 +1557,156 @@
     },
     {
       "key": "escape"
+    },
+    {
+      "id": "r34",
+      "cmd": "scene.open",
+      "args": {
+        "path": "${scene}",
+        "discard": true
+      }
+    },
+    {
+      "id": "r35",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "${spawner}"
+        ]
+      }
+    },
+    {
+      "click": "${spawnerAddComponent}"
+    },
+    {
+      "click": "${spawnerScripts}"
+    },
+    {
+      "move": "${spawnerScript}"
+    },
+    {
+      "shot": "scripts-picker",
+      "crop": [
+        1480,
+        464,
+        440,
+        500
+      ],
+      "waitFrames": 60
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "id": "r36",
+      "cmd": "prefab.instantiate",
+      "args": {
+        "prefab": "${cratePrefab}",
+        "name": "${crate}",
+        "guids": [
+          "5b0d6a52-0000-4000-8000-00000000c4a7"
+        ]
+      }
+    },
+    {
+      "id": "r37",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "${crate}",
+        "position": [
+          1.5,
+          0.5,
+          5.5
+        ]
+      }
+    },
+    {
+      "id": "r38",
+      "cmd": "component.set",
+      "args": {
+        "entity": "${crate}",
+        "path": "mesh_renderer.castsShadows",
+        "value": false
+      }
+    },
+    {
+      "id": "r39",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "${crate}"
+        ]
+      }
+    },
+    {
+      "click": [
+        1640,
+        185
+      ]
+    },
+    {
+      "shot": "prefab-changes",
+      "crop": "${changesCrop}",
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "click": "${audioFolder}"
+    },
+    {
+      "click": "${firstAsset}"
+    },
+    {
+      "key": "enter"
+    },
+    {
+      "shot": "sound-tab",
+      "crop": [
+        263,
+        68,
+        1317,
+        752
+      ],
+      "cursor": false,
+      "waitFrames": 120
+    },
+    {
+      "click": "${modelsFolder}"
+    },
+    {
+      "click": "${firstAsset}"
+    },
+    {
+      "key": "enter"
+    },
+    {
+      "id": "r40",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 120
+      }
+    },
+    {
+      "click": [
+        1559,
+        113
+      ]
+    },
+    {
+      "shot": "model-tab",
+      "crop": [
+        263,
+        68,
+        1317,
+        752
+      ],
+      "cursor": false,
+      "waitFrames": 60
     },
     {
       "id": "r31",

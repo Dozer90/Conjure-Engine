@@ -327,7 +327,7 @@ Stop Play and select an object in a scene or a prefab you can edit.
 If the editor finds no script class, it tells you. If a build failed, check **Script Errors**.
 After changing the selection or the script during a drag, start the drag again.
 
-<!-- screenshot: editor-tour/scripts-picker: Add Component with Scripts open and Spinner grey because it is already attached; feature_test project, scenes/feature_test.scene.json, select Helmet, editing, Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/scripts-picker: Add Component with Scripts open and CoinSpawner grey because it is already attached, with the tooltip that says so; feature_test project, scenes/feature_test.scene.json, select CoinSpawner, editing, Midnight theme, 100 % scale -->
 
 **Sprite and Animated**
 
