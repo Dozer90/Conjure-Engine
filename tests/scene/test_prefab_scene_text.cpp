@@ -3310,6 +3310,172 @@ TEST_SUITE("scene/prefab_scene_text") {
         return today;
     }
 
+    TEST_CASE("plan_scene_apply - switching a nested rim never promotes the enclosing prefab's speed") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        auto enclosing = car();
+        enclosing.changes.push_back(values({11, 2}, set_speed(4.0f)));
+        cook(fixture, asset(2), enclosing);
+        text_shelf texts = {};
+        texts.add(asset(1), wheel());
+        texts.add(asset(2), enclosing);
+        auto level = level_file();
+        level.changes.push_back(values({20, 11, 2}, R"({"test.speed:off":{"add":{}}})"));
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level);
+        const auto kept = open_level(fixture, fs);
+        const auto owner = root_named(fixture, "car");
+        const auto prefabs = scene::published_prefabs(&fixture.assets);
+        const scene::copy_change one = {at({20, 11, 2}), scene::copy_change::operation::ENABLED, "test.speed"};
+        SUBCASE("Wheel") {
+            const auto applied = scene::plan_scene_apply(
+              fixture.active(), *kept, only_child(fixture, owner), texts.lookup(), prefabs, &one
+            );
+            CONJURE_REQUIRE_OK(applied);
+            CHECK(applied->prefab == asset(1));
+            REQUIRE(applied->file.entities.size() == 3);
+            CHECK(applied->file.entities[0].components.root()["conjure.scene.name"]["value"].as_string() == "wheel");
+            CHECK(applied->file.entities[1].components.root()["test.speed"]["value"].as_f64() == 2.0);
+            CHECK(applied->file.entities[1].components.root().contains("test.speed:off"));
+        }
+        SUBCASE("Car") {
+            const auto applied = scene::plan_scene_apply(fixture.active(), *kept, owner, texts.lookup(), prefabs, &one);
+            CONJURE_REQUIRE_OK(applied);
+            CHECK(applied->prefab == asset(2));
+            REQUIRE(applied->file.changes.size() == 1);
+            const auto edit = applied->file.changes[0].components.root();
+            CHECK(edit["test.speed"]["set"]["value"].as_f64() == 4.0);
+            CHECK(edit.contains("test.speed:off"));
+        }
+    }
+
+    TEST_CASE("plan_scene_apply - publish one field without transferring placement or the other overrides") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        cook(fixture, asset(2), car());
+        text_shelf texts = {};
+        texts.add(asset(1), wheel());
+        texts.add(asset(2), car());
+        auto level = level_file();
+        level.entities.push_back(own(31, named("bolt"), under({50, 2}, 1024)));
+        level.changes.push_back(values({50, 2}, set_speed(9.0f)));
+        level.changes.push_back(removed({50, 3}));
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level);
+        const auto kept = open_level(fixture, fs);
+        const auto root = root_named(fixture, "spare");
+        const auto prefabs = scene::published_prefabs(&fixture.assets);
+        using action = scene::copy_change::operation;
+        scene::copy_change one = {at({50, 2}), action::FIELD, "test.speed", "value"};
+        const auto apply = [&] {
+            return scene::plan_scene_apply(fixture.active(), *kept, root, texts.lookup(), prefabs, &one);
+        };
+        SUBCASE("field") {
+            const auto result = apply();
+            CONJURE_REQUIRE_OK(result);
+            CHECK(result->handed.empty());
+            REQUIRE(result->file.entities.size() == 3);
+            CHECK(result->file.entities[0].components.root()["conjure.scene.name"]["value"].as_string() == "wheel");
+            CHECK(result->file.entities[1].components.root()["test.speed"]["value"].as_f64() == 9.0);
+            REQUIRE(result->scene.changes.size() == 1);
+            CHECK(result->scene.changes[0].removed);
+            CHECK(result->scene.entities.size() == 2);
+            publish(fixture, 1, result->file);
+            const auto brought = bring(fixture, with_todays_prefabs(fixture, *kept, result->scene), result->scene);
+            CHECK(root_named(fixture, "spare") == root);
+            CHECK(speed_of(fixture, only_child(fixture, root)) == doctest::Approx(9.0f));
+            CHECK(read(write(fixture, brought.kept).text).changes.size() == 1);
+        }
+        SUBCASE("added part") {
+            one = {at({31}), action::ADD_PART};
+            const auto result = apply();
+            CONJURE_REQUIRE_OK(result);
+            CHECK(result->handed.size() == 1);
+            CHECK(result->file.entities.size() == 4);
+            CHECK(result->scene.entities.size() == 1);
+            CHECK(result->scene.changes.size() == 2);
+        }
+        SUBCASE("removed part") {
+            one = {at({50, 3}), action::REMOVE_PART};
+            const auto result = apply();
+            CONJURE_REQUIRE_OK(result);
+            CHECK(result->file.entities.size() == 2);
+            CHECK(result->scene.entities.size() == 2);
+            REQUIRE(result->scene.changes.size() == 1);
+            CHECK(result->scene.changes[0].part == at({50, 2}));
+        }
+        SUBCASE("name") {
+            one = {at({50}), action::FIELD, "conjure.scene.name", "value"};
+            const auto result = apply();
+            CONJURE_REQUIRE_OK(result);
+            REQUIRE_FALSE(result->file.entities.empty());
+            CHECK(result->file.entities[0].components.root()["conjure.scene.name"]["value"].as_string() == "spare");
+            CHECK(result->scene.changes.size() == 2);
+        }
+        SUBCASE("stale") {
+            one.field = "retired";
+            CONJURE_CHECK_ERROR(apply(), scene::scene_error::BAD_FORMAT);
+        }
+    }
+
+    TEST_CASE("plan_scene_step - one reverted field follows later edits and leaves its neighbours alone") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        cook(fixture, asset(2), car());
+        auto level = level_file();
+        level.changes.push_back(values({50, 2}, set_speed(8.0f)));
+        level.changes.push_back(removed({50, 3}));
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level);
+        const auto kept = open_level(fixture, fs);
+        const auto root = root_named(fixture, "spare");
+        const auto prefabs = scene::published_prefabs(&fixture.assets);
+        const scene::copy_change one = {at({50, 2}), scene::copy_change::operation::FIELD, "test.speed", "value"};
+        const auto reverted = scene::plan_scene_step(
+          fixture.active(), *kept, root, scene::scene_step::REVERT, {}, prefabs, nullptr, &one
+        );
+        CONJURE_REQUIRE_OK(reverted);
+        REQUIRE(reverted->changes.size() == 1);
+        CHECK(reverted->changes.front().removed);
+        const auto brought = bring(fixture, *kept, *reverted);
+        CHECK(speed_of(fixture, only_child(fixture, root)) == doctest::Approx(2.0f));
+        publish(fixture, 1, faster_wheel(7.0f));
+        (void) bring(fixture, with_todays_prefabs(fixture, brought.kept, *reverted), *reverted);
+        CHECK(speed_of(fixture, only_child(fixture, root)) == doctest::Approx(7.0f));
+    }
+
+    TEST_CASE("plan_scene_apply - an added part with another new child needs both changes") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        cook(fixture, asset(2), car());
+        text_shelf texts = {};
+        texts.add(asset(1), wheel());
+        texts.add(asset(2), car());
+        auto level = level_file();
+        level.entities.push_back(own(31, named("bolt"), under({50, 2}, 1024)));
+        level.entities.push_back(own(32, named("cap"), under({31}, 1024)));
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level);
+        const auto kept = open_level(fixture, fs);
+        const auto root = root_named(fixture, "spare");
+        const auto prefabs = scene::published_prefabs(&fixture.assets);
+        const scene::copy_change one = {at({31}), scene::copy_change::operation::ADD_PART};
+        const auto before = write(fixture, *kept).text;
+        CONJURE_CHECK_ERROR(
+          scene::plan_scene_apply(fixture.active(), *kept, root, texts.lookup(), prefabs, &one),
+          scene::scene_error::BAD_FORMAT
+        );
+        CONJURE_CHECK_ERROR(
+          scene::plan_scene_step(fixture.active(), *kept, root, scene::scene_step::REVERT, {}, prefabs, nullptr, &one),
+          scene::scene_error::BAD_FORMAT
+        );
+        CHECK(write(fixture, *kept).text == before);
+    }
+
     TEST_CASE("plan_scene_apply - what the scene says about a copy goes into its prefab, entity by entity (#395)") {
         scene_fixture fixture = {};
         register_types(fixture);

@@ -1363,7 +1363,8 @@ core::result<prefab_file> plan_scene_step(
   scene_step step,
   const prefab_texts &texts,
   const prefab_lookup &prefabs,
-  assets::asset_id *stoppedBy
+  assets::asset_id *stoppedBy,
+  const copy_change *only
 ) {
     kept_versions versions = {.joinedWith = kept.joinedWith, .now = &prefabs};
     CONJURE_TRY_ASSIGN(const asked_scene asked, ask_scene(source, kept, root, versions.lookup()));
@@ -1374,6 +1375,7 @@ core::result<prefab_file> plan_scene_step(
     // changed since would get entries for what it does not show yet.
     request.shown = versions.lookup();
     request.stoppedBy = stoppedBy;
+    request.only = only;
     request.recursive = step == scene_step::UNPACK_ALL;
     request.newId = [] {
         return core::uuid::generate();
@@ -1401,7 +1403,9 @@ namespace {
       const assets::asset_id *created,
       std::string_view createdName,
       const prefab_texts &texts,
-      const prefab_lookup &prefabs
+      const prefab_lookup &prefabs,
+      const copy_change *only = nullptr,
+      bool insidePrefab = false
     ) {
         kept_versions versions = {.joinedWith = kept.joinedWith, .now = &prefabs};
         CONJURE_TRY_ASSIGN(const asked_scene asked, ask_scene(source, kept, part, versions.lookup()));
@@ -1409,6 +1413,8 @@ namespace {
         detail::plan_request request = {};
         request.scene = asked.file(source, kept);
         request.part = asked.part;
+        request.only = only;
+        request.insidePrefab = insidePrefab;
         request.newId = [] {
             return core::uuid::generate();
         };
@@ -1464,9 +1470,11 @@ core::result<planned_prefab> plan_scene_apply(
   const scene_text &kept,
   ecs::entity root,
   const prefab_texts &texts,
-  const prefab_lookup &prefabs
+  const prefab_lookup &prefabs,
+  const copy_change *only,
+  bool insidePrefab
 ) {
-    return plan_file_step(source, kept, root, nullptr, {}, texts, prefabs);
+    return plan_file_step(source, kept, root, nullptr, {}, texts, prefabs, only, insidePrefab);
 }
 
 core::result<planned_prefab> plan_scene_create(

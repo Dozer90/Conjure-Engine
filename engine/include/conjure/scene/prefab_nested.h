@@ -778,6 +778,21 @@ namespace conjure::scene {
     };
 
     /// <summary>
+    /// The part of a comparison to publish or discard. A field addresses one leaf of a set, including
+    /// an entire list value. For keyed components entry identifies the edit within that same comparison.
+    /// Resolve a display key again against the current comparison before planning.
+    /// </summary>
+    struct copy_change {
+        enum class operation : u8 { ADD_PART, REMOVE_PART, MOVE, MOVE_OUT, SOURCE, COMPONENT, FIELD, ENABLED };
+
+        prefab_path part = {};
+        operation action = operation::COMPONENT;
+        std::string component = {};
+        std::string field = {};
+        std::optional<usize> entry = {};
+    };
+
+    /// <summary>
     /// A step on a copy in an open scene that changes only the scene's text.
     /// </summary>
     enum class scene_step : u8 {
@@ -811,7 +826,8 @@ namespace conjure::scene {
       scene_step step,
       const prefab_texts &texts,
       const prefab_lookup &prefabs,
-      assets::asset_id *stoppedBy = nullptr
+      assets::asset_id *stoppedBy = nullptr,
+      const copy_change *only = nullptr
     );
 
     /// <summary>
@@ -843,7 +859,9 @@ namespace conjure::scene {
       const scene_text &kept,
       ecs::entity root,
       const prefab_texts &texts,
-      const prefab_lookup &prefabs
+      const prefab_lookup &prefabs,
+      const copy_change *only = nullptr,
+      bool insidePrefab = false
     );
 
     /// <summary>
