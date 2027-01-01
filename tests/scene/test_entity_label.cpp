@@ -29,5 +29,7 @@ TEST_SUITE("scene/entity_label") {
         CONJURE_REQUIRE_OK(fixture.active().destroy_now(named));
         CHECK(scene::label_of(world, named) == std::format("{}", named));
         CHECK(scene::label_of(world, ecs::NULL_ENTITY) == std::format("{}", ecs::NULL_ENTITY));
+        // It was never one of the scene's.
+        CONJURE_REQUIRE_OK(world.destroy_entity(bare));
     }
 }

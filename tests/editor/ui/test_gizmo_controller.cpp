@@ -272,9 +272,15 @@ TEST_SUITE("editor/ui/gizmo_controller") {
               {"orthographic", true}, {"orthographicHeight", 10}
             }));
         }
-        SUBCASE("Universal, where no arrow lies on it") {
+        SUBCASE("Universal, on the side without an arrow") {
             view.gizmo.set_operation(gizmo_operation::UNIVERSAL);
-            along.y = 20.0f;
+            // Y's arrow is as long up as down here, so rounding decides where ImGuizmo draws it.
+            view.hover(view.centre + along);
+            if (ImGuizmo::GetHoveredHandleType() != ImGuizmo::MT_NONE) {
+                along.y = -along.y;
+            }
+            view.hover(view.centre + math::vec2(200.0f, 200.0f));
+            REQUIRE_FALSE(view.gizmo.is_over());
         }
         // Looking down Z, X's ring is a vertical line through the centre and Y's a horizontal one.
         for (const f32 beside : {-7.0f, -4.0f, -1.0f, 0.0f, 1.0f, 4.0f, 7.0f}) {
