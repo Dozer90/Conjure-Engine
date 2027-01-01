@@ -1255,8 +1255,8 @@ namespace conjure::editor::ui {
           const kit::rect &area
         ) {
             const auto payload = kit::dragged_tile();
-            if (!payload || cancelled || context.project() == nullptr || !context.play().is_editing() ||
-                kit::any_popup_open()) {
+            if (!payload || cancelled || context.viewed_prefab() || context.project() == nullptr ||
+                !context.play().is_editing() || kit::any_popup_open()) {
                 return;
             }
             const auto at = kit::mouse_position();
@@ -1637,6 +1637,9 @@ namespace conjure::editor::ui {
     }
 
     bool asset_browser_panel::open_asset(editor_context &context, std::string_view path, std::string_view uuid) {
+        if (context.viewed_prefab() && !core::str::iends_with(path, PREFAB_SUFFIX)) {
+            return false;
+        }
         if (core::str::ends_with(path, SCENE_SUFFIX)) {
             // Not scene.open from here: the workspace opens it behind its unsaved-changes question.
             mOpenSceneRequest = std::string(path);
@@ -1790,6 +1793,10 @@ namespace conjure::editor::ui {
             }
             return;
         }
+        const bool preview = context.viewed_prefab() != nullptr;
+        if (preview) {
+            mDropOffer.clear();
+        }
         if (!mDropOffer.empty()) {
             // Files dropped on the window are taken here when the pointer is over this one (the workspace waited for
             // its position where the platform reports none with the drop) and no menu or dialog is open. Either way
@@ -1803,16 +1810,18 @@ namespace conjure::editor::ui {
         draw_strip(context);
         // Claimed every frame, as a route is honoured from the frame after it is claimed, and acted on while the list
         // or the tiles or the folder tree have the keyboard.
-        const bool deletePressed = kit::shortcut(platform::key::DEL) && !kit::text_input_active() &&
+        const bool deletePressed = !preview && kit::shortcut(platform::key::DEL) && !kit::text_input_active() &&
           !kit::any_popup_open() && !kit::mouse_dragging(kit::mouse_button::LEFT);
         // The Delete item runs inside a row's context menu, Import inside the question: their dialogs open here, at the
         // panel's own level, on the next draw.
-        draw_delete_confirmation(context);
-        draw_missing_question(context);
-        draw_folder_question(context);
-        mMove->draw(context, *this);
-        draw_import_question(context);
-        draw_import_progress();
+        if (!preview) {
+            draw_delete_confirmation(context);
+            draw_missing_question(context);
+            draw_folder_question(context);
+            mMove->draw(context, *this);
+            draw_import_question(context);
+            draw_import_progress();
+        }
         if (mDiskFolders->update(context, database->revision()) && !shows_disk_folders()) {
             mRowsBuilt = false;
         }
@@ -1834,7 +1843,7 @@ namespace conjure::editor::ui {
             draw_folders(context, split.first_width(), deletePressed);
         }
         split.second();
-        if (mMove->pasteKey && !mMove->cut.empty()) {
+        if (!preview && mMove->pasteKey && !mMove->cut.empty()) {
             mMove->queue(mMove->cut, std::string(ASSET_PATH_SCHEME) + mFolder, true);
         }
         if (awaitingList) {
@@ -1879,7 +1888,7 @@ namespace conjure::editor::ui {
         if (keys && deletePressed && mMove->can_delete()) {
             delete_selected(context);
         }
-        if (keys && (mMove->cutKey || mMove->renameKey || mMove->duplicateKey)) {
+        if (!preview && keys && (mMove->cutKey || mMove->renameKey || mMove->duplicateKey)) {
             const auto selected = std::ranges::find(mRows, mSelectedKey, &asset_row::key);
             if (selected != mRows.end()) {
                 mMove->actions(context, *this, selected->selection_key(), false, false);
@@ -1933,6 +1942,7 @@ namespace conjure::editor::ui {
         // does. Live, so Import is enabled as soon as a path is typed. Its "..." picks any file (the importers are
         // engine-internal; import refuses a file none reads, with its reason) and only fills the field: Import or
         // Enter imports it.
+        const kit::disabled_scope locked(context.viewed_prefab() != nullptr);
         const kit::rect importSlot = strip.spacer();
         const kit::path_field_props path = {
           .placeholder = "File to import (absolute, or relative to assets://)",
@@ -1949,10 +1959,10 @@ namespace conjure::editor::ui {
             const kit::disabled_scope empty(mImportPath.empty());
             import = kit::button(IMPORT_KEY, importButton) || import;
         }
-        (void) kit::tooltip("Imports the file into the project's assets");
+        (void) kit::tooltip(context.viewed_prefab() ? PREFAB_READ_ONLY : "Imports the file into the project's assets");
         // A path copied from a file manager often has quotes around it, here as in the dialogs' fields.
         const std::string_view source = support::trim_path_text(mImportPath);
-        if (import && !source.empty()) {
+        if (import && !context.viewed_prefab() && !source.empty()) {
             import_file(context, source, import_folder(context));
             mImportPath.clear();
         }
@@ -2397,7 +2407,7 @@ namespace conjure::editor::ui {
               .keyed = true,
             };
             kit::tree_view tree(FOLDERS_KEY, props);
-            if (mMove->rename && mMove->tree) {
+            if (!context.viewed_prefab() && mMove->rename && mMove->tree) {
                 const auto it = std::ranges::find_if(mShownFolders, [this](usize index) {
                     return mFolders[index].full == mMove->rename->path;
                 });
@@ -2426,7 +2436,8 @@ namespace conjure::editor::ui {
                       .expanded = folder.hasChildren && mExpanded.contains(folder.path),
                       .selected = mMove->picked.contains(folder.full) ||
                         (mTreeSelection ? folder.path == *mTreeSelection : shown == openRow),
-                      .payload = index == 0 ? std::string_view() : std::string_view(folder.full),
+                      .payload = index == 0 || context.viewed_prefab() ? std::string_view() :
+                        std::string_view(folder.full),
                     });
                     mMove->target(context, *this, folder.full, tree.last_fill());
                 }
@@ -2437,7 +2448,7 @@ namespace conjure::editor::ui {
         const auto path_of = [this](usize row) -> const std::string & {
             return mFolders[mShownFolders[row]].path;
         };
-        if (mMove->tree) {
+        if (!context.viewed_prefab() && mMove->tree) {
             mMove->finish_rename(events.rename);
         }
         if (events.select.has_value()) {
@@ -2514,9 +2525,11 @@ namespace conjure::editor::ui {
                 return;
             }
             const auto path = std::string(ASSET_PATH_SCHEME) + mTreeMenuPath;
+            const kit::disabled_scope locked(prefab_menu_notice(context));
             mMove->actions(context, *this, path, true, true);
             draw_folder_delete(context, path);
-        } else if (keys && (mMove->renameKey || mMove->cutKey || mMove->pasteKey || mMove->duplicateKey) &&
+        } else if (!context.viewed_prefab() && keys &&
+          (mMove->renameKey || mMove->cutKey || mMove->pasteKey || mMove->duplicateKey) &&
                    mTreeSelection && visible(*mTreeSelection)) {
             mMove->actions(context, *this, std::string(ASSET_PATH_SCHEME) + *mTreeSelection, true, false);
         } else if (keys && deletePressed && mMove->can_delete() && mTreeSelection && visible(*mTreeSelection)) {
@@ -2575,7 +2588,7 @@ namespace conjure::editor::ui {
           .columns = COLUMNS,
           .rows = mRows.size(),
           .selectable = true,
-          .dragSource = true,
+          .dragSource = context.viewed_prefab() == nullptr,
           .keyed = true,
           .persistScope = "table:assets",
           .toTop = std::exchange(mFolderOpened, false) && !shown.has_value(),
@@ -2605,7 +2618,7 @@ namespace conjure::editor::ui {
                 // back as it ends).
                 draw_row_menu(context, entry, index);
                 (void) kit::tooltip(entry.hint);
-                const bool editing = mMove->editing(entry);
+                const bool editing = !context.viewed_prefab() && mMove->editing(entry);
                 if (!editing && (row.pressed() || row.reached())) {
                     const auto held = kit::modifiers_held();
                     const bool ctrl = has_flag(held, platform::key_modifier_flags::CONTROL);
@@ -2665,7 +2678,7 @@ namespace conjure::editor::ui {
             const kit::grid_view_props props = {
               .tiles = mRows.size(),
               .multiSelect = true,
-              .dragSource = true,
+              .dragSource = context.viewed_prefab() == nullptr,
               .keyed = true,
               .bands = true,
               .notes = notes,
@@ -2680,7 +2693,7 @@ namespace conjure::editor::ui {
                     const asset_row &entry = mRows[index];
                     // What is wrong, or still to come, leads the tooltip: the list says it in its Status column.
                     const bool isNoted = entry.problem || entry.waiting;
-                    const bool editing = mMove->editing(entry);
+                    const bool editing = !context.viewed_prefab() && mMove->editing(entry);
                     const bool cut = mMove->is_cut(entry.selection_key());
                     const std::string noted = isNoted ? std::format("{}: {}", entry.status, entry.hint) :
                       (cut ? "Cut\n" + entry.hint : std::string());
@@ -2777,7 +2790,7 @@ namespace conjure::editor::ui {
         if (view != assets_view::TILES) {
             mPictures->clear(context);
         }
-        if (!context.keeps_column_widths()) {
+        if (context.viewed_prefab() || !context.keeps_column_widths()) {
             return;
         }
         const core::result<editor_user_settings> written = update_user_settings(
@@ -2827,6 +2840,7 @@ namespace conjure::editor::ui {
     }
 
     void asset_browser_panel::draw_menu_items(editor_context &context, const asset_row &row) {
+        const kit::disabled_scope locked(prefab_menu_notice(context));
         if (row.folder) {
             mMove->actions(context, *this, row.path, false, true);
             draw_folder_delete(context, row.path);

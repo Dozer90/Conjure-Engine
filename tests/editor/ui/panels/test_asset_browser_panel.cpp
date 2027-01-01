@@ -1392,6 +1392,31 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(imports.take_refusal().empty());
     }
 
+    TEST_CASE("asset_browser_panel - a prefab view keeps browsing available but locks file and placement actions") {
+        editor_test::headless_editor editor = {};
+        make_prefab(editor);
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto steps = editor.context().undo().size();
+        const auto cell = [&] { return row_of(editor, panel, scope, "prefabs/cell.prefab.json"); };
+        double_click(editor, panel, scope, cell());
+        REQUIRE(editor.context().viewed_prefab() != nullptr);
+        frames(scope, panel, editor, 2);
+        const auto locked = [](std::string_view key) {
+            return CONJURE_REQUIRE_NOT_NULL(record().find(key)).has(kit::item_state_flags::DISABLED);
+        };
+        CHECK(locked("##" + std::string(asset_browser_panel::IMPORT_FIELD_KEY)));
+        CHECK_FALSE(locked("##" + std::string(asset_browser_panel::FILTER_KEY)));
+        right_click(editor, panel, scope, cell());
+        CHECK(locked(asset_browser_panel::REIMPORT_ITEM));
+        CHECK(locked(asset_browser_panel::INSTANTIATE_ITEM));
+        CHECK(locked(asset_browser_panel::DELETE_ITEM));
+        CHECK(locked("move_rename"));
+        CHECK(editor.context().undo().size() == steps);
+    }
+
     TEST_CASE("asset_browser_panel - a double click waits for the prefab in that scene and project only") {
         editor_test::headless_editor editor(editor_test::one_worker_options());
         make_prefab(editor);

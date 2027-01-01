@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/panels/toolbar_panel.h"
 
 #include "editor/ui/own_layouts.h"
+#include "editor/ui/prefab_screen.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/kit.h"
@@ -96,7 +97,7 @@ namespace conjure::editor::ui {
         /// The space toggle (editor UX round 2, item 2): one icon button alone in its group, never lit (neither space
         /// is an "on" state): the globe in global space, the cube in local space; a click switches to the other.
         /// </summary>
-        void draw_space(kit::toolbar_strip &strip, gizmo_controller &gizmo) {
+        void draw_space(kit::toolbar_strip &strip, gizmo_controller &gizmo, bool preview) {
             const kit::toolbar_group group(strip, kit::group_look::SEGMENTED);
             const bool world = gizmo.space() == gizmo_space::WORLD;
             const kit::icon_button_props props = {
@@ -109,13 +110,13 @@ namespace conjure::editor::ui {
                 gizmo.set_space(world ? gizmo_space::LOCAL : gizmo_space::WORLD);
             }
             (void) kit::tooltip(
-              world ? "Global space: the gizmo follows the world axes (click for local)"
+              preview ? PREFAB_READ_ONLY : world ? "Global space: the gizmo follows the world axes (click for local)"
                     : "Local space: the gizmo follows the entity's axes (click for global)"
             );
         }
 
         /// <summary>The same segmented track and toggle as the tools, followed by the current tool's step.</summary>
-        void draw_snap(kit::toolbar_strip &strip, gizmo_controller &gizmo) {
+        void draw_snap(kit::toolbar_strip &strip, gizmo_controller &gizmo, bool preview) {
             kit::toolbar_group group(strip, kit::group_look::SEGMENTED);
             const kit::kit_context &kit = kit::require_kit();
             const kit::token_set &tokens = kit.tokens();
@@ -129,7 +130,7 @@ namespace conjure::editor::ui {
             if (kit::toggle(toolbar_panel::SNAP_KEY, toggle)) {
                 enabled = !snap;
             }
-            (void) kit::tooltip(snap ? "Snap on" : "Snap off");
+            (void) kit::tooltip(preview ? PREFAB_READ_ONLY : snap ? "Snap on" : "Snap off");
             const f32 before = step;
             {
                 const kit::disabled_scope off(!snap);
@@ -146,7 +147,9 @@ namespace conjure::editor::ui {
                 const auto paint = kit::painter::window();
                 const kit::clip_scope inside(paint, field.inset(tokens.px(kit::metric::LINE_WIDTH)));
                 (void) kit::number_field(toolbar_panel::SNAP_STEP_KEY, step, props, field);
-                (void) kit::tooltip("The snap step of the current tool: drag it, or click to type");
+                (void) kit::tooltip(
+                  preview ? PREFAB_READ_ONLY : "The snap step of the current tool: drag it, or click to type"
+                );
             }
             if (enabled != snap || step != before) {
                 gizmo.set_snap(
@@ -174,18 +177,21 @@ namespace conjure::editor::ui {
             return;
         }
         kit::toolbar_strip strip(STRIP_KEY, kit::strip_size::MAIN);
+        const bool preview = context.viewed_prefab() != nullptr;
         // The Scene panel owns the gizmo; without that panel the tools, the space toggle and Snap show the defaults,
         // disabled (a member: a gizmo made per frame would allocate its drag list in a Debug build).
         gizmo_controller &target = gizmo != nullptr ? *gizmo : mDefaults;
         {
             const kit::disabled_scope noGizmo(gizmo == nullptr);
-            draw_tools(target, strip);
-            draw_space(strip, target);
-            draw_snap(strip, target);
+            draw_tools(target, strip, preview);
+            const kit::disabled_scope locked(preview);
+            draw_space(strip, target, preview);
+            draw_snap(strip, target, preview);
         }
         // The play group, the only centred cluster, between two equal spacers (editor UX round 2, item 5: the
         // Persist pill that followed it is gone).
         (void) strip.spacer();
+        const kit::disabled_scope readOnly(preview);
         draw_play_controls(context, strip);
         (void) strip.spacer();
         draw_layout(context);
@@ -204,19 +210,21 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // Private methods
 
-    void toolbar_panel::draw_tools(gizmo_controller &gizmo, kit::toolbar_strip &strip) {
+    void toolbar_panel::draw_tools(gizmo_controller &gizmo, kit::toolbar_strip &strip, bool preview) {
         const kit::toolbar_group tools(strip, kit::group_look::SEGMENTED);
         for (usize index = 0; index < TOOLS.size(); ++index) {
             const tool_entry &entry = TOOLS[index];
+            const bool blocked = preview && entry.operation != gizmo_operation::SELECT;
+            const kit::disabled_scope locked(blocked);
             const kit::toggle_props props = {
               .icon = entry.icon,
               .label = entry.name,
-              .on = gizmo.operation() == entry.operation,
+              .on = preview ? !blocked : gizmo.operation() == entry.operation,
             };
-            if (kit::toggle(TOOL_KEYS[index], props)) {
+            if (kit::toggle(TOOL_KEYS[index], props) && !preview) {
                 gizmo.set_operation(entry.operation);
             }
-            (void) kit::tooltip(entry.hint);
+            (void) kit::tooltip(blocked ? PREFAB_READ_ONLY : entry.hint);
         }
     }
 
@@ -249,7 +257,7 @@ namespace conjure::editor::ui {
                 }
             }
             (void) kit::tooltip(
-              editing  ? "Play the scene (F5)"
+              context.viewed_prefab() ? PREFAB_READ_ONLY : editing ? "Play the scene (F5)"
               : paused ? "Resume the game (F5)"
                        : "Pause the game (F5)"
             );
@@ -303,7 +311,7 @@ namespace conjure::editor::ui {
             // In the strip's window, at the dropdown's id level, where the menu below is drawn.
             kit::open_popup(LAYOUT_MENU_KEY);
         }
-        (void) kit::tooltip("Choose or save a panel layout.");
+        (void) kit::tooltip(context.viewed_prefab() ? PREFAB_READ_ONLY : "Choose or save a panel layout.");
         // Under the dropdown (the item submitted last; the tooltip's window gives it back).
         const kit::popup_menu menu(LAYOUT_MENU_KEY);
         if (!menu.open()) {

@@ -110,7 +110,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] static f32 height() noexcept;
 
         private:
-            void draw_tools(gizmo_controller &gizmo, kit::toolbar_strip &strip);
+            void draw_tools(gizmo_controller &gizmo, kit::toolbar_strip &strip, bool preview);
             void draw_play_controls(editor_context &context, kit::toolbar_strip &strip);
             void draw_layout(editor_context &context);
     };

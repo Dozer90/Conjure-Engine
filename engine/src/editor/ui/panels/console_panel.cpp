@@ -683,7 +683,7 @@ namespace conjure::editor::ui {
     }
 
     void console_panel::save_choice(editor_context &context, u32 levelBit) {
-        if (!context.keeps_column_widths()) {
+        if (context.viewed_prefab() || !context.keeps_column_widths()) {
             return;
         }
         const auto &folder = context.user_config_directory();

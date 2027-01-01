@@ -8,6 +8,7 @@
 #include "conjure/core/uuid.h"
 
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace conjure::renderer {
@@ -20,6 +21,11 @@ namespace conjure::editor {
 }
 
 namespace conjure::editor::ui {
+
+    inline constexpr std::string_view PREFAB_READ_ONLY = "This prefab is read-only. Choose Back to edit the scene.";
+
+    // In a menu, put the explanation next to the actions it disables.
+    [[nodiscard]] bool prefab_menu_notice(const editor_context &context);
 
     // Both Assets and the Hierarchy use the same import wait and stale-document checks.
     void request_prefab_view(editor_context &context, const core::uuid &id);

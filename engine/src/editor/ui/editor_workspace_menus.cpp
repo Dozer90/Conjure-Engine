@@ -10,6 +10,7 @@
 #include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/path_text.h"
+#include "editor/ui/prefab_screen.h"
 #include "editor/ui/project_flow.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -1077,6 +1078,7 @@ namespace conjure::editor::ui {
             mRecentPaths.clear();
             return;
         }
+        const kit::disabled_scope readOnly(prefab_menu_notice(context));
         if (item("New project...", {}, canSwitch)) {
             open_dialog(context, dialog_kind::NEW_PROJECT);
         }
@@ -1186,6 +1188,7 @@ namespace conjure::editor::ui {
         if (!menu.open()) {
             return;
         }
+        const kit::disabled_scope readOnly(prefab_menu_notice(context));
         if (item("Undo", "Ctrl+Z", canUndo)) {
             undo_from_workspace(context);
         }
@@ -1217,6 +1220,7 @@ namespace conjure::editor::ui {
         if (!menu.open()) {
             return;
         }
+        const kit::disabled_scope readOnly(prefab_menu_notice(context));
         if (const kit::menu create("Create", {.label = "Create", .enabled = hasProject}); create.open()) {
             if (item("Folder...", {}, hasProject)) {
                 open_dialog(context, dialog_kind::CREATE_FOLDER);
@@ -1255,6 +1259,7 @@ namespace conjure::editor::ui {
         if (!menu.open()) {
             return;
         }
+        const kit::disabled_scope readOnly(prefab_menu_notice(context));
         const core::uuid primary = context.selection().primary();
         if (kit::menu_item("Create empty", {.label = "Create Empty", .enabled = hasScene}) &&
             entity_menu::create(context)) {
@@ -1301,6 +1306,7 @@ namespace conjure::editor::ui {
         if (!menu.open()) {
             return;
         }
+        const kit::disabled_scope readOnly(prefab_menu_notice(context));
         if (item("Play", "F5", play != nullptr) && play != nullptr) {
             fire_menu_item(context, *play);
         }
@@ -1365,6 +1371,7 @@ namespace conjure::editor::ui {
             }
         }
         kit::menu_separator();
+        const kit::disabled_scope readOnly(context.viewed_prefab() != nullptr);
         if (item("Reset layout", {}, hasProject)) {
             request_layout_reset();
         }

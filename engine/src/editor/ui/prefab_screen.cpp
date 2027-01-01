@@ -21,6 +21,15 @@
 
 namespace conjure::editor::ui {
 
+    bool prefab_menu_notice(const editor_context &context) {
+        if (!context.viewed_prefab()) {
+            return false;
+        }
+        (void) kit::menu_item("prefab_reason", {.label = PREFAB_READ_ONLY, .enabled = false});
+        kit::menu_separator();
+        return true;
+    }
+
     void request_prefab_view(editor_context &context, const core::uuid &id) {
         auto &imports = context.imports();
         const auto *current = context.viewed_prefab();
