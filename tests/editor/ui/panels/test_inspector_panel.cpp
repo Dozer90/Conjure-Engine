@@ -12,6 +12,7 @@
 #include "ui/module_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/ui/script_attachment.h"
 #include "editor/core/component_access.h"
 #include "editor/core/prefab_view.h"
 #include "conjure/editor/command_dispatcher.h"
@@ -10881,6 +10882,53 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("inspector_panel - a dropped script uses the selection and refuses a repeat or Play") {
+        editor_test::headless_editor editor = {};
+        const auto a = editor.create_entity("Runner");
+        const auto b = editor.create_entity("Jumper");
+        auto &context = editor.context();
+        (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://scripts/Flight.cs");
+        REQUIRE(id.has_value());
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({a, b})}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(1100, 650));
+        editor_test::ui_kit uiKit;
+        const auto drop = [&] {
+            editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), math::vec2(160, 200));
+        };
+        const auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.scripting());
+        const auto has = [&](const std::string &target) {
+            return runtime.has_script(
+              context.scene().find_guid(uuid_of(target)), scripting::script_name_hash("Game.Flight")
+            );
+        };
+        SUBCASE("one step and a reason if all have it") {
+            const auto steps = context.undo().size();
+            drop();
+            CHECK(has(a));
+            CHECK(has(b));
+            CHECK(context.script_request() == nullptr);
+            drop();
+            CHECK(context.undo().size() == steps + 1);
+            const auto &refusal = CONJURE_REQUIRE_NOT_NULL(context.script_request().get());
+            CHECK(refusal.problem.find("already has the script 'Flight'") != std::string::npos);
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(has(a));
+            CHECK_FALSE(has(b));
+        }
+        SUBCASE("playing") {
+            (void) editor.ok("play.start");
+            const auto steps = context.undo().size();
+            drop();
+            CHECK_FALSE(has(a));
+            CHECK_FALSE(has(b));
+            CHECK(context.undo().size() == steps);
+            CHECK(context.script_request() == nullptr);
+        }
+    }
+
     TEST_CASE("inspector_panel - Add Component lists project scripts and disables the attached class") {
         editor_test::headless_editor editor = {};
         const auto guid = editor.create_entity("Player");

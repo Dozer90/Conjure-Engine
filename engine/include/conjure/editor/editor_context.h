@@ -503,6 +503,7 @@ namespace conjure::editor {
             u64 mRevision = 0;
             core::uuid mSceneToken = core::uuid::generate();
             std::shared_ptr<held_objects> mObjectTransfer = {};
+            std::shared_ptr<ui::script_attachment> mScriptDrag = {};
             std::shared_ptr<ui::script_attachment> mScriptRequest = {};
             u64 mSceneGeneration = 0;                       // see scene_generation()
             u64 mSceneEdits = 0;                            // see scene_edits()
@@ -1261,6 +1262,13 @@ namespace conjure::editor {
             [[nodiscard]] std::shared_ptr<held_objects> &object_transfer() noexcept;
 
             /// <summary>
+            /// The document, selection and source at the start of a script drag.
+            /// </summary>
+            [[nodiscard]] std::shared_ptr<ui::script_attachment> &script_drag() noexcept {
+                return mScriptDrag;
+            }
+
+            /// <summary>
             /// A script choice or refusal waiting for the workspace to show its prompt.
             /// </summary>
             [[nodiscard]] std::shared_ptr<ui::script_attachment> &script_request() noexcept {
@@ -1273,6 +1281,7 @@ namespace conjure::editor {
             void set_asset_drag(core::uuid id, bool multiple) {
                 mMultipleDrag = multiple;
                 if (mDraggedAsset != id) {
+                    mScriptDrag.reset();
                     mDraggedAsset = id;
                     const auto *database = asset_database();
                     mDraggedPath = id.is_null() || database == nullptr ? std::string{} :

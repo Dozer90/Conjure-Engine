@@ -1002,7 +1002,73 @@ namespace conjure::editor::ui {
             return paths;
         }
     }
+#endif
 
+    void remember_script_drag(editor_context &context, core::uuid file) {
+        const auto original = context.dragged_asset_path(file);
+        if (context.script_drag() || !core::str::iends_with(original, ".cs")) {
+            return;
+        }
+        auto &drag = context.script_drag();
+        drag = std::make_shared<script_attachment>();
+        drag->file = file;
+        drag->path = original;
+        drag->moment = context.moment();
+        const auto *front = context.viewed_prefab();
+        if (front) {
+            drag->document = front->address();
+        }
+        const auto selected = front ? front->selection.guids() : context.selection().guids();
+        drag->selection.assign(selected.begin(), selected.end());
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (context.scripts() && context.play().is_editing()) {
+            drag->inputs = context.scripts()->attachment_inputs();
+        }
+#endif
+    }
+
+    bool dragging_script(editor_context &context, core::uuid file) {
+        const auto original = context.dragged_asset_path(file);
+        if (!original.empty()) {
+            return core::str::iends_with(original, ".cs");
+        }
+        const auto *database = context.asset_database();
+        return database && core::str::iends_with(database->asset_path_of(file).value_or(""), ".cs");
+    }
+
+    void drop_script(editor_context &context, core::uuid file, core::uuid hit) {
+        if (hit.is_null() || !context.has_scene() || !context.play().is_editing() || context.script_request()) {
+            return;
+        }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        auto request = std::make_shared<script_attachment>();
+        request->shortcut = true;
+        request->file = file;
+        const auto *database = context.asset_database();
+        const auto path = database ? database->asset_path_of(file) : std::nullopt;
+        const auto &drag = context.script_drag();
+        if (!path || !core::str::iends_with(*path, ".cs") || (drag && (drag->file != file || drag->path != *path))) {
+            request->problem = "The script file moved or disappeared. Drag it again.";
+        } else {
+            request->path = *path;
+            request->prepare(context, hit);
+            if (!request->failure && request->problem.empty()) {
+                if (drag && (drag->moment != request->moment || drag->document != request->document ||
+                  drag->selection != request->selection || drag->inputs != request->inputs)) {
+                    request->problem = "The selection, document, or scripts changed. Drag the file again.";
+                } else if (request->classes.size() == 1 && request->attach(context, request->classes.front(), false)) {
+                    return;
+                }
+            }
+        }
+        context.script_request() = std::move(request);
+#else
+        CONJURE_LOG_WARN(LOG_EDITOR, "Cannot attach '{}'. This editor lacks scripting.",
+          context.dragged_asset_path(file));
+#endif
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     void script_attachment::prepare(editor_context &context, core::uuid hit) {
         moment = context.moment();
         editing = context.play().is_editing();
@@ -1046,6 +1112,7 @@ namespace conjure::editor::ui {
             return;
         }
         // A class left in the running assembly after a rename is not a source declaration.
+        const bool compiled = context.scripts() && context.scripts()->is_loaded();
         for (const auto source : listing.root()["scripts"]) {
             if (!file.is_null() && source["path"].as_string() != path) {
                 continue;
@@ -1058,8 +1125,9 @@ namespace conjure::editor::ui {
                 continue;
             }
             for (const auto type : source["classes"]) {
-                if (type["script"].as_bool()) {
-                    classes.emplace_back(type["className"].as_string());
+                const auto name = type["className"].as_string();
+                if (type["script"].as_bool() && (!compiled || context.scripting()->classes().find(name))) {
+                    classes.emplace_back(name);
                 }
             }
         }
@@ -1164,11 +1232,14 @@ namespace conjure::editor::ui {
             );
             return false;
         }
-        if (shortcut && context.scripting()->classes().find(name)) {
+        if (shortcut) {
             const auto *scripts = context.scripts();
+            const bool loaded = context.scripting()->classes().find(name) != nullptr;
+            const bool compiled = scripts && scripts->is_loaded();
             // script.list can infer a library base from an assembly. Never attach from a stale one.
-            if (!scripts || !scripts->is_loaded()) {
-                problem = "Compile the changed scripts before attaching this class.";
+            if (loaded != compiled) {
+                problem = loaded ? "Compile the changed scripts before attaching this class." :
+                  "The current build does not contain this script.";
                 return false;
             }
         }
@@ -1194,6 +1265,11 @@ namespace conjure::editor::ui {
     bool editor_workspace::draw_attach_script_dialog(editor_context &context, kit::modal_dialog &dialog) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         auto &choice = *mAttachment;
+        if (choice.shortcut && !choice.current(context)) {
+            show_message("The selection or document changed. Choose the script again.");
+            mAttachment.reset();
+            return true;
+        }
         prompt question("Attach Script");
         const bool hasClasses = !choice.classes.empty();
         std::string unavailable = {};
@@ -1236,6 +1312,10 @@ namespace conjure::editor::ui {
             }
             if (choice.failure) {
                 take_compile_answer(context, *choice.failure);
+                return true;
+            }
+            if (choice.shortcut) {
+                show_message(choice.problem);
                 return true;
             }
             mDialogProblem = choice.problem;

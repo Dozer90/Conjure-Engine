@@ -15,6 +15,7 @@
 #include "editor/ui/light_handles.h"
 #include "editor/ui/object_clipboard.h"
 #include "editor/ui/panels/asset_placement.h"
+#include "editor/ui/script_attachment.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/prefab_screen.h"
 #include "editor/ui/scene_overlays.h"
@@ -1409,14 +1410,41 @@ namespace conjure::editor::ui {
           mouse && picture.contains(*mouse)) {
             const kit::painter outline = kit::painter::window();
             const f32 width = tokens.px(kit::metric::OVERLINE);
-            outline.stroke(picture.inset(width, width), kit::colour_token::DROP_LINE, 0.0f, width);
-            if (kit::mouse_released(kit::mouse_button::LEFT)) {
-                kit::focus_window();        // from Assets, whose Del would delete the file just dropped
-                const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-                const auto position = placement_position(context, (*mouse - picture.min) / mRectSize, twoD, mGizmo);
-                place_asset(context, *asset, {
-                  .position = position.point, .keepDepth = twoD, .supported = position.supported
-                });
+            if (dragging_script(context, *asset)) {
+                const auto hit = context.has_scene() && context.play().is_editing() ?
+                  pick_target(context, (*mouse - picture.min) / mRectSize) : std::nullopt;
+                if (hit && !hit->is_null()) {
+                    const kit::clip_scope clip(outline, picture);
+                    const auto marks = mItems->placements();
+                    const auto mark = std::ranges::find(marks, *hit, &scene_mark::guid);
+                    if (mark != marks.end()) {
+                        outline.circle(picture.min + mark->uv * mRectSize, mark->diameter * 0.5f + width,
+                          kit::colour_token::DROP_LINE, width);
+                    } else {
+                        const auto &scene = context.scene();
+                        const auto box = find_pick_box(scene, overlay_pick_components(scene), scene.find_guid(*hit));
+                        if (box) {
+                            const auto clipFromWorld = editor_clip_from_world(panel_camera(context), mRectSize);
+                            if (const auto area = screen_bounds(world_box(*box), clipFromWorld, picture)) {
+                                outline.stroke(*area, kit::colour_token::DROP_LINE, 0.0f, width);
+                            }
+                        }
+                    }
+                    if (kit::mouse_released(kit::mouse_button::LEFT)) {
+                        kit::focus_window();
+                        drop_script(context, *asset, *hit);
+                    }
+                }
+            } else {
+                outline.stroke(picture.inset(width, width), kit::colour_token::DROP_LINE, 0.0f, width);
+                if (kit::mouse_released(kit::mouse_button::LEFT)) {
+                    kit::focus_window();        // from Assets, whose Del would delete the file just dropped
+                    const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+                    const auto position = placement_position(context, (*mouse - picture.min) / mRectSize, twoD, mGizmo);
+                    place_asset(context, *asset, {
+                      .position = position.point, .keepDepth = twoD, .supported = position.supported
+                    });
+                }
             }
         }
 

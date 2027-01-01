@@ -16,6 +16,7 @@
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/own_layouts.h"
 #include "editor/ui/safe_mode_bar.h"
+#include "editor/ui/script_attachment.h"
 #include "editor/ui/splash.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -13852,6 +13853,146 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(label_contains("Script failed to compile. Swing.cs has an error: CS1002"));
     }
 #endif
+
+    TEST_CASE("editor_workspace - a dropped file offers only its scripts and rechecks the choice [scripting]") {
+        constexpr const char *DIALOG = "attach_script";
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto target = editor.create_entity("Door");
+        const auto other = editor.create_entity("Camera");
+        (void) editor.ok("script.write", editor_test::script_write_args("Doors.cs",
+          "using Conjure; namespace Game; class Key {} abstract class Door : ScriptBehaviour {}\n"
+          "class Gate : Door {} class Hatch : Door {}"));
+        (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+        (void) editor.ok("script.attach", core::json::object({{"entity", target}, {"className", "Game.Gate"}}));
+        select_only(editor, other);
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://scripts/Doors.cs");
+        REQUIRE(id.has_value());
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto steps = context.undo().size();
+        context.set_asset_drag(*id, false);
+        remember_script_drag(context, *id);
+        drop_script(context, *id, core::uuid::parse(target).value());
+        draw_frame(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, DIALOG));
+        CHECK(value_beside("Entity") == "Door");
+        CHECK(context.undo().size() == steps);
+        SUBCASE("only the two real scripts with the duplicate disabled and Escape cancels") {
+            ImGui::ActivateItemByID(prompt_item(DIALOG, "dropdown"));
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            const auto rows = list_rows();
+            REQUIRE(rows.size() == 2);
+            CHECK(kit::current()->record().text_of(*rows[0]) == "Gate");
+            CHECK(rows[0]->has(kit::item_state_flags::DISABLED));
+            CHECK(kit::current()->record().text_of(*rows[1]) == "Hatch");
+            CHECK_FALSE(rows[1]->has(kit::item_state_flags::DISABLED));
+            press_escape(editor, workspace, scope);
+            press_escape(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, DIALOG));
+            CHECK(context.undo().size() == steps);
+        }
+        SUBCASE("the first available choice attaches to the hit and leaves selection alone") {
+            click_dialog_button(editor, workspace, scope, DIALOG, "confirm");
+            CHECK_FALSE(popup_open(editor, workspace, scope, DIALOG));
+            CHECK(context.selection().primary().to_string() == other);
+            REQUIRE(context.undo().size() == steps + 1);
+            const auto value = editor.ok("component.get", core::json::object({{"entity", target}, {"path", "script"}}));
+            const auto entries = value.root()["value"]["scripts"];
+            REQUIRE(entries.size() == 2);
+            CHECK(entries[1]["class"].as_string() == "Game.Hatch");
+        }
+        SUBCASE("a changed selection or source cancels the edit") {
+            SUBCASE("selection") {
+                select_only(editor, target);
+            }
+            SUBCASE("same source file and same classes with changed bytes") {
+                (void) editor.ok("script.write", editor_test::script_write_args("Doors.cs",
+                  "using Conjure; namespace Game; class Gate : ScriptBehaviour {} class Hatch : ScriptBehaviour {}"));
+            }
+            SUBCASE("the target was destroyed") {
+                (void) editor.ok("entity.destroy", core::json::object({{"entity", target}}));
+            }
+            const auto before = editor_test::capture_snapshot(editor);
+            const auto prior = context.undo().size();
+            click_dialog_button(editor, workspace, scope, DIALOG, "confirm");
+            CHECK_FALSE(popup_open(editor, workspace, scope, DIALOG));
+            CHECK(editor_test::capture_snapshot(editor) == before);
+            CHECK(context.undo().size() == prior);
+        }
+    }
+
+    TEST_CASE("editor_workspace - script drops explain empty sources and refuse stale builds [scripting]") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto target = editor.create_entity("Runner");
+        select_only(editor, target);
+        const testing::temp_directory tools("workspace_drop_error");
+        bool failed = false;
+        bool stale = false;
+        bool changed = false;
+        SUBCASE("no scripts") {
+            (void) editor.ok("script.write", editor_test::script_write_args("Flight.cs", "class Plain {}"));
+        }
+        SUBCASE("a compiler diagnostic wins over an apparent class") {
+            (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+            editor_test::use_fake_dotnet(editor, tools, std::format(
+              "when build echo-exit 1 {0}/assets/scripts/Flight.cs(3,1): error CS1002: ; expected [{0}/Game.csproj]\n",
+              project_text(editor)
+            ));
+            REQUIRE(editor.fail("script.compile") == protocol_error_code::COMPILE_FAILED);
+            failed = true;
+        }
+        SUBCASE("an old assembly must not turn a plain class into a script") {
+            (void) editor.ok("script.write", editor_test::script_write_args(
+              "Flight.cs", "namespace Game; class Flight {}"));
+            auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.scripting());
+            REQUIRE(runtime.host().backend() == scripting::script_backend::NULL_HOST);
+            scripting::script_class_info info = {};
+            info.fullName = "Game.Flight";
+            info.hash = scripting::script_name_hash(info.fullName);
+            static_cast<scripting::null_script_host &>(runtime.host()).add_fake_class(std::move(info));
+            CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+            stale = true;
+        }
+        SUBCASE("the file changed during the drag") {
+            (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+            changed = true;
+        }
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://scripts/Flight.cs");
+        REQUIRE(id.has_value());
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        context.set_asset_drag(*id, false);
+        remember_script_drag(context, *id);
+        if (changed) {
+            (void) editor.ok("script.write", editor_test::script_write_args("Flight.cs",
+              "namespace Game; class Other : Conjure.ScriptBehaviour {}"));
+        }
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto steps = context.undo().size();
+        drop_script(context, *id, core::uuid::parse(target).value());
+        const auto &pending = CONJURE_REQUIRE_NOT_NULL(context.script_request().get());
+        if (failed) {
+            REQUIRE(pending.failure.has_value());
+        } else {
+            const auto reason = stale ? "Compile" : changed ? "changed" : "no attachable scripts";
+            CHECK(pending.problem.find(reason) != std::string::npos);
+        }
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, failed ? "script_errors" : "message"));
+        CHECK_FALSE(popup_open(editor, workspace, scope, "attach_script"));
+        CHECK(context.undo().size() == steps);
+        CHECK(editor_test::capture_snapshot(editor) == before);
+    }
 
     TEST_CASE("editor_workspace - Attach disables a script held by every target and gives the reason [scripting]") {
         constexpr const char *DIALOG = "attach_script";

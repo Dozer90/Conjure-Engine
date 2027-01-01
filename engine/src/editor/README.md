@@ -88,7 +88,9 @@ ui/                    editor_layer, editor_workspace (+ editor_workspace_layout
                        default layout; editor_workspace_menus.cpp: menus, shortcuts, dialogs, the unsaved-changes
                        question; editor_workspace_script_menus.cpp: Assets' Compile scripts, the New Script dialog,
                        Entity's Attach Script... and Create Prefab..., their dialogs, and the answers they wait
-                       for through support::tracked_command), editor_panel, hierarchy_cache,
+                       for through support::tracked_command), script_attachment (the same Attach Script checks
+                       for Add Component and .cs drops on the Hierarchy, Scene and Inspector), editor_panel,
+                       hierarchy_cache,
                        property_drawer, skylight_rows (Planet radius shown and stored in km),
                        gizmo_controller, imgui_frame_scope, start_screen, status_bar,
                        prompt (every question the editor asks), theme_applier, editor_icon (+ generated

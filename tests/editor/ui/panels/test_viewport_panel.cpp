@@ -2807,6 +2807,33 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         }
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("viewport_panel - a script attaches at a Scene hit and ignores empty space") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto hit = add_centred_sprite(editor);
+        (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://scripts/Flight.cs");
+        REQUIRE(id.has_value());
+        context.selection().set(guids_of(hit));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100, 650));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const auto steps = context.undo().size();
+        const auto centre = picture_of(panel).centre();
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), centre + math::vec2(310, 180));
+        CHECK(context.undo().size() == steps);
+        CHECK(context.script_request() == nullptr);
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), centre);
+        CHECK(context.undo().size() == steps + 1);
+        CHECK(context.selection().primary().to_string() == hit);
+        const auto value = editor.ok("component.get", core::json::object({{"entity", hit}, {"path", "script"}}));
+        CHECK(value.root()["value"]["scripts"][0]["class"].as_string() == "Game.Flight");
+    }
+#endif
+
     TEST_CASE("viewport_panel - a screen sprite is never a surface for a prefab drop") {
         editor_test::headless_editor editor = {};
         const std::string prefab = placement_prefab(editor);

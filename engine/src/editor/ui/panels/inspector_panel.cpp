@@ -14,6 +14,7 @@
 #include "editor/ui/skylight_rows.h"
 #include "editor/ui/sprite_rows.h"
 #include "editor/ui/panels/asset_parts.h"
+#include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/inspector_selection.h"
 #include "editor/ui/panels/priority_list.h"
@@ -1717,6 +1718,16 @@ namespace conjure::editor::ui {
         if (entity.is_null()) {
             show_nothing("The selected entity no longer exists.");
             return;
+        }
+        // The Inspector owns a script drop, including over an asset slot inside a component.
+        if (const auto file = dragged_asset(); file && dragging_script(context, *file)) {
+            if (kit::mouse_released(kit::mouse_button::LEFT)) {
+                if (context.play().is_editing()) {
+                    kit::focus_window();
+                    drop_script(context, *file, primary);
+                }
+                return;
+            }
         }
         const auto moment = context.moment();
         // A press and the popup it opens must end on their original selection, even if a command

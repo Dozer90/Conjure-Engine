@@ -44,4 +44,8 @@ namespace conjure::editor::ui {
         [[nodiscard]] std::string duplicate(editor_context &context, std::string_view name) const;
         [[nodiscard]] bool attach(editor_context &context, const std::string &name, bool recheck);
     };
+
+    void remember_script_drag(editor_context &context, core::uuid file);
+    [[nodiscard]] bool dragging_script(editor_context &context, core::uuid file);
+    void drop_script(editor_context &context, core::uuid file, core::uuid hit);
 }
