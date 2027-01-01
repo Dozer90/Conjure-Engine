@@ -301,6 +301,14 @@ TEST_SUITE("editor/prefab_rows") {
             const auto result = editor.ok("entity.get", core::json::object({{"entity", guid}}));
             return std::string(result.root()["name"].as_string());
         };
+        SUBCASE("the reply counts only dropped overrides") {
+            const auto reply = editor.ok("prefab.revert", first);
+            CHECK(reply.root()["overrides"].as_u64() == 1);
+            CHECK(rows().root()["overrides"].as_u64() == 1);
+            CHECK(name(horn) == "Horn");
+            CHECK(name(tyre) == "Spare");
+            CHECK(context.undo().size() == steps + 1);
+        }
         SUBCASE("two changes and two independent history records") {
             (void) editor.ok("prefab.apply", first);
             CHECK(context.undo().size() == steps + 1);

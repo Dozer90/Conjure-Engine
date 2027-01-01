@@ -2773,6 +2773,16 @@ namespace conjure::editor::support {
                 return wrap(written.get_error());
             }
             after = std::move(written).value();
+            if (only && revert) {
+                // The command reports dropped overrides, not rows. Several fields can still
+                // share a component override, and reverting placement drops none.
+                const auto remaining = prefab_override_count(context, root);
+                if (!remaining.has_value()) {
+                    give_up();
+                    return wrap(remaining.get_error());
+                }
+                overrides -= std::min(overrides, remaining.value());
+            }
 
             // History holds what the step changed in the scene's text, and nothing of the rest of the scene: an
             // Undo takes this step back, and leaves alone what a command without a step of its own did since.
