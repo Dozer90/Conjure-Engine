@@ -451,6 +451,7 @@ writes to the racing wheel file.
 
 For a single copy in the scene, the banner's **Apply** and **Revert** are shortcuts for the whole copy.
 The banner counts overrides, so two changed fields on one component can count as one.
+An object you added or removed counts once together with its children, and has one row in the list.
 **Apply** is grey when there are no overrides and the root name, rotation, and scale match the prefab.
 Moving the root alone leaves it grey.
 

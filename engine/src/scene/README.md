@@ -203,6 +203,8 @@ changed yet), one `.cpp` per public header.
 - **One copy change.** Pass a freshly resolved `copy_change` to `plan_scene_apply` or the Revert
   form of `plan_scene_step`. The plan splits the retained edit by part and field, follows reference
   numbers into the new source and verifies the join before publication. Unrelated placement stays local.
+  An added or removed part is one change with every part below it that came or went with it: the comparison
+  names them in `part_difference::below`, and `copy_change::below` takes them along.
 - **Editing a Prefab.** `read_prefab_draft` keeps the source bytes and the nested versions shown in a private
   scene. Instantiate its archive once with `guid_policy::KEEP`. `write_prefab_draft` captures against those
   versions and checks the joined result against the live parts before the editor publishes it. The root stays
