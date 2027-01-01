@@ -354,12 +354,15 @@ namespace {
         public:
             editor_test::headless_editor editor{without_project()};
             sample_source service = {};
+            kit::fixed_text_metrics metrics{};
             kit_test::kit_test_frame frame{math::vec2(1280.0f, 800.0f)};
             recent_icons pictures = {};
             example_projects examples = {};
             std::string selected = {};
 
             sample_list() {
+                // A button draws its label only when the label has a width, and this frame loads no fonts.
+                frame.kit().set_metrics(&metrics);
                 ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
                 draw();
                 draw();
