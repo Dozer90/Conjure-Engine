@@ -360,4 +360,68 @@ TEST_SUITE("editor/ui/new_project_form") {
         REQUIRE(shown.item("grid.cell").has(kit::item_state_flags::DISABLED));
         CONJURE_CHECK_NO_ALLOCATIONS((void) shown.draw());
     }
+
+    TEST_CASE("new_project_form - #541 a tall pack reveals the template and group and scrolls independently") {
+        for (const f32 scale : {1.0f, 1.5f, 2.0f}) {
+            CAPTURE(scale);
+            shown_form shown;
+            shown.frame.scope().set_display_size(math::vec2(1280.0f, 900.0f));
+            shown.frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            starter::catalogue catalogue = {};
+            for (usize i = 0; i < 10; ++i) {
+                catalogue.entries.push_back({.id = std::format("item{}", i), .name = "Script", .pack = "Scripts"});
+            }
+            starter::item game = {.id = "grid-sweeper", .name = "Grid Sweeper"};
+            for (usize i = 0; i < 20; ++i) {
+                const auto id = std::format("grid.item{}", i);
+                game.needs.push_back(id);
+                catalogue.entries.push_back({
+                  .id = id, .name = "Sample", .pack = game.name, .subgroups = {i < 2 ? "Pictures" : "Scripts"}
+                });
+            }
+            catalogue.entries.push_back(std::move(game));
+            const std::array entries = {example_pack{
+              .id = "grid-sweeper", .name = "Grid Sweeper", .state = example_state::INSTALLED
+            }};
+            shown.form.set_catalogue(std::move(catalogue), entries);
+            const auto draw = [&] {
+                shown.frame.frame([&] {
+                    (void) shown.form.draw(kit::layout_cursor(), 510.0f * scale, false);
+                });
+            };
+            draw();
+            draw();
+            shown.form.select_example("grid-sweeper");
+            draw();
+            draw();
+            const auto templates = shown.item("templates").bounds;
+            const auto content = shown.item("starter").bounds;
+            const auto last = shown.item("template_grid-sweeper").bounds;
+            CHECK(last.max.y <= templates.max.y);
+            CHECK(last.min.y > templates.min.y);
+            CHECK(content.contains(shown.label("all 20").bounds.centre()));
+            const auto point = shown.item("grid.item0").bounds.centre();
+            REQUIRE(content.contains(point));
+            shown.frame.set_mouse(point, false);
+            for (usize i = 0; i < 80; ++i) {
+                draw();
+            }
+            CHECK(shown.label("Needed by Grid Sweeper").kind == kit::widget_kind::LABEL);
+            CHECK(shown.frame.kit().record().find("grid.item19") == nullptr);
+            for (usize notch = 0; notch < 20; ++notch) {
+                ImGui::GetIO().AddMouseWheelEvent(0.0f, -1.0f);
+                draw();
+            }
+            CHECK(content.contains(shown.item("grid.item19").bounds.centre()));
+            CHECK(shown.item("template_grid-sweeper").bounds.min.y == last.min.y);
+            shown.frame.set_mouse(templates.centre(), false);
+            draw();
+            draw();
+            ImGui::GetIO().AddMouseWheelEvent(0.0f, 1.0f);
+            draw();
+            draw();
+            CHECK(shown.item("template_grid-sweeper").bounds.min.y > last.min.y);
+            CHECK(content.contains(shown.item("grid.item19").bounds.centre()));
+        }
+    }
 }
