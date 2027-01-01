@@ -1,6 +1,7 @@
 #pragma once
 
 #include "editor/core/prefab_changes.h"
+#include "editor/ui/ui_common.h"
 
 #include "conjure/core/event.h"
 #include "conjure/core/uuid.h"
@@ -31,6 +32,11 @@ namespace conjure::editor::ui {
             usize mIndex = 0;
             changes::comparison mShown = {};
             std::string mProblem = {};
+            std::string mRefusal = {};
+            std::string mBlocked = {};
+            support::tracked_command mCommand = {};
+            u64 mEpoch = 0;
+            bool mApplyAll = false;
             std::string mExpanded = {};
             std::vector<cell_row> mRows = {};
             f32 mWidth = 0.0f;
@@ -54,6 +60,7 @@ namespace conjure::editor::ui {
             void refresh(editor_context &context);
             void header(editor_context &context);
             void lay_out(f32 width);
-            void table();
+            void table(bool enabled, const changes::line *&picked, bool &apply);
+            void perform(editor_context &context, bool apply, const changes::line *only);
     };
 }

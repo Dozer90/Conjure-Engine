@@ -3027,7 +3027,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK_FALSE(shows("Lamp"));
         for (const auto key : {"Apply", "Revert", "confirm", "alternative"}) {
             const auto &action = CONJURE_REQUIRE_NOT_NULL(record().find(key));
-            CHECK(action.has(kit::item_state_flags::DISABLED));
+            CHECK_FALSE(action.has(kit::item_state_flags::DISABLED));
         }
         CHECK(text_of(CONJURE_REQUIRE_NOT_NULL(record().find("alternative"))) == "Revert All");
         CHECK(text_of(CONJURE_REQUIRE_NOT_NULL(record().find("confirm"))) == "Apply All");
@@ -3058,6 +3058,115 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(shows("Bucket Seat"));
         press("cancel");
         CHECK(record().find("copy_changes") == nullptr);
+    }
+
+    TEST_CASE("inspector_panel - Changes uses the displayed copy for one line and both whole-copy actions") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Car");
+        const auto horn = editor.create_entity("Horn", root);
+        const auto tyre = editor.create_entity("Tyre", root);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/car"}}));
+        const auto path = editor.project_directory() / "assets/prefabs/car.prefab.json";
+        const auto original = editor_test::read_text_file(path);
+        const auto placed = editor.ok("prefab.instantiate", core::json::object({
+          {"prefab", "prefabs/car.prefab.json"}
+        }));
+        const std::string other(placed.root()["guids"][0].as_string());
+        (void) editor.create_entity("Badge", other);
+        (void) editor.ok("entity.rename", core::json::object({{"entity", horn}, {"name", "Siren"}}));
+        (void) editor.ok("entity.rename", core::json::object({{"entity", tyre}, {"name", "Spare"}}));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({other, root})}}));
+        const auto changes = [&](const std::string &guid) {
+            const auto info = editor.ok("prefab.changes", core::json::object({{"entity", guid}}));
+            return info.root()["overrides"].as_u64();
+        };
+        const auto steps = editor.context().undo().cursor();
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto press = [&](std::string_view key) {
+            const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+            REQUIRE_FALSE(button.has(kit::item_state_flags::DISABLED));
+            activate(editor, panel, scope, button.id);
+            draw(editor, panel, scope);
+        };
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        press(inspector_panel::CHANGES_PREFAB_KEY);
+        REQUIRE(changes(root) == 2);
+        REQUIRE(changes(other) == 1);
+        CHECK(std::ranges::any_of(record().items(), [](const auto &item) {
+            return text_of(item).find("prefabs/car.prefab.json") != std::string_view::npos;
+        }));
+        SUBCASE("Apply and Revert act on one property") {
+            press("Apply");
+            const auto saved = editor_test::read_text_file(path);
+            CHECK((saved.find("Siren") == std::string::npos) != (saved.find("Spare") == std::string::npos));
+            CHECK(changes(root) == 1);
+            CHECK(editor.context().undo().cursor() == steps + 1);
+            press("Revert");
+            CHECK(changes(root) == 0);
+            CHECK(editor_test::read_text_file(path) == saved);
+            CHECK(editor.context().undo().cursor() == steps + 2);
+        }
+        SUBCASE("Apply All includes both edits") {
+            press("confirm");
+            const auto saved = editor_test::read_text_file(path);
+            CHECK(saved.find("Siren") != std::string::npos);
+            CHECK(saved.find("Spare") != std::string::npos);
+            CHECK(changes(root) == 0);
+            CHECK(editor.context().undo().cursor() == steps + 1);
+        }
+        SUBCASE("Revert All leaves the file intact") {
+            press("alternative");
+            CHECK(changes(root) == 0);
+            CHECK(editor_test::read_text_file(path) == original);
+            CHECK(editor.context().undo().cursor() == steps + 1);
+        }
+        SUBCASE("a press cannot follow a row into a newer revision") {
+            const auto old = CONJURE_REQUIRE_NOT_NULL(record().find("Apply")).id;
+            (void) editor.ok("entity.rename", core::json::object({{"entity", horn}, {"name", "Bell"}}));
+            activate(editor, panel, scope, old);
+            CHECK(changes(root) == 2);
+            CHECK(editor_test::read_text_file(path) == original);
+            CHECK(editor.context().undo().cursor() == steps + 1);
+        }
+        SUBCASE("a source edited on disk blocks the whole-copy press") {
+            editor_test::write_file_with_folders(path, original + " ");
+            press("confirm");
+            CHECK(changes(root) == 2);
+            CHECK(editor_test::read_text_file(path) == original + " ");
+            CHECK(editor.context().undo().cursor() == steps);
+        }
+        CHECK(changes(other) == 1);
+    }
+
+    TEST_CASE("inspector_panel - placement alone offers just a single Revert of the position") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Car");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/car"}}));
+        move_to(editor, root, 7.0f, 0.0f, 0.0f);
+        select(editor, root);
+        const auto steps = editor.context().undo().cursor();
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::CHANGES_PREFAB_KEY)).id);
+        draw(editor, panel, scope);
+        for (const auto key : {"Apply", "confirm", "alternative"}) {
+            CHECK(CONJURE_REQUIRE_NOT_NULL(record().find(key)).has(kit::item_state_flags::DISABLED));
+        }
+        const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find("Revert"));
+        REQUIRE_FALSE(button.has(kit::item_state_flags::DISABLED));
+        activate(editor, panel, scope, button.id);
+        CHECK(position_of(editor, root).root()[0].as_f32() == doctest::Approx(0.0f));
+        CHECK(editor.context().undo().cursor() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK(position_of(editor, root).root()[0].as_f32() == doctest::Approx(7.0f));
     }
 
     TEST_CASE("inspector_panel - Changes separates identical copy paths and expands both values together") {

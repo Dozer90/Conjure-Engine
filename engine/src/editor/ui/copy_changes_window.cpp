@@ -1,5 +1,7 @@
 #include "editor/ui/copy_changes_window.h"
 
+#include "editor/core/commands/command_support.h"
+#include "editor/core/prefab_view.h"
 #include "editor/kit/prompt_box.h"
 #include "editor/kit/typography.h"
 #include "editor/kit/widget_look.h"
@@ -56,8 +58,8 @@ namespace conjure::editor::ui {
             return std::string(scene.name()) + " / " + path;
         }
 
-        // Narrow dialogs keep all three values. The two unavailable buttons can drop
-        // away before the values become unreadable.
+        // Leave space for both actions. At very narrow widths the cells also show
+        // their full values on hover.
         struct columns {
             f32 label = 0.0f;
             f32 value = 0.0f;
@@ -65,7 +67,7 @@ namespace conjure::editor::ui {
             f32 actions = 0.0f;
 
             columns(f32 width, f32 scale) {
-                actions = width >= 450.0f * scale ? 130.0f * scale : 0.0f;
+                actions = std::min(width * 0.52f, 130.0f * scale);
                 gap = std::min(8.0f * scale, width * 0.04f);
                 label = 0.41f * (width - actions);
                 value = (width - actions - label) * 0.5f;
@@ -100,17 +102,24 @@ namespace conjure::editor::ui {
             (void) kit::tooltip(hover.empty() ? text : hover);
         }
 
-        void row_actions(const kit::rect &area, f32 scale) {
-            const kit::disabled_scope disabled(true);
+        [[nodiscard]] kit::dialog_choice row_actions(
+          const kit::rect &area, f32 scale, const changes::line &row, bool canApply, bool enabled
+        ) {
             const f32 top = area.min.y + 3.0f * scale;
-            const auto action = [&](std::string_view text, f32 x, f32 width) {
+            const auto action = [&](std::string_view text, f32 x, f32 width, bool available) {
+                const kit::disabled_scope disabled(!enabled || !available);
                 const kit::button_props props = {.label = text, .height = kit::control_height::TINY, .compact = true};
                 const auto button = kit::rect::at({area.max.x - x * scale, top}, {width * scale, 22.0f * scale});
-                (void) kit::button(text, props, button);
-                (void) kit::tooltip("This list is read-only.");
+                const bool pressed = kit::button(text, props, button);
+                if (!available) {
+                    (void) kit::tooltip(row.hint);
+                }
+                return pressed;
             };
-            action("Apply", 122.0f, 53.0f);
-            action("Revert", 57.0f, 57.0f);
+            const bool apply = action("Apply", 122.0f, 53.0f, canApply);
+            const bool revert = action("Revert", 57.0f, 57.0f, !row.unavailable);
+            return apply ? kit::dialog_choice::CONFIRM :
+              revert ? kit::dialog_choice::ALTERNATIVE : kit::dialog_choice::NONE;
         }
 
         [[nodiscard]] bool property(
@@ -177,6 +186,10 @@ namespace conjure::editor::ui {
     }
 
     void copy_changes_window::refresh(editor_context &context) {
+        ++mEpoch;
+        mApplyAll = false;
+        mRefusal.clear();
+        mBlocked.clear();
         mProblem.clear();
         mShown = {};
         mWidth = 0.0f;
@@ -189,6 +202,11 @@ namespace conjure::editor::ui {
         auto result = changes::inspect(context, root);
         if (result.has_value()) {
             mShown = std::move(result).value();
+            mApplyAll = mShown.may_apply_all();
+            const auto writable = editor::support::require_writable(context, mShown.file);
+            if (!writable.has_value()) {
+                mBlocked = writable.get_error().message();
+            }
         } else {
             mProblem = result.get_error().message();
         }
@@ -286,7 +304,7 @@ namespace conjure::editor::ui {
         }
     }
 
-    void copy_changes_window::table() {
+    void copy_changes_window::table(bool enabled, const changes::line *&picked, bool &apply) {
         const f32 scale = kit::require_kit().tokens().scale;
         const f32 inset = 12.0f * scale;
         const f32 width = std::max(1.0f, kit::available_width() - 2.0f * inset);
@@ -342,9 +360,53 @@ namespace conjure::editor::ui {
             const auto colour = row.unavailable ? colour_token::MUTED : colour_token::STRONG;
             cell(before, row.before, row.oldPosition ? row.hint : row.beforeHint, row.beforeColour, colour, scale);
             cell(after, row.after, row.oldPosition ? row.hint : row.afterHint, row.afterColour, colour, scale);
-            if (sizes.actions > 0.0f) {
-                row_actions(area, scale);
+            const kit::id_scope epoch(mEpoch);
+            const auto act = row_actions(
+              area, std::min(scale, sizes.actions / 130.0f), row, mShown.may_apply(row), enabled
+            );
+            if (act != kit::dialog_choice::NONE) {
+                picked = &row;
+                apply = act == kit::dialog_choice::CONFIRM;
             }
+        }
+    }
+
+    void copy_changes_window::perform(editor_context &context, bool apply, const changes::line *only) {
+        const auto &guid = mChoices[mIndex].guid;
+        const auto &scene = context.scene();
+        const auto root = scene.find_guid(guid);
+        const auto *copy = root.is_null() ? nullptr : scene.world().get<scene::prefab_instance>(root);
+        const auto *database = context.asset_database();
+        const auto *draft = context.editing_prefab();
+        if (mChanged || mDocument != context.scene_token() || mRevision != context.revision() ||
+            mText.lock() != context.kept_scene_text() || !database || mDatabase != database->revision() ||
+            !copy || copy_version(scene, guid) != mVersion ||
+            database->asset_path_of(copy->prefab.id()) != mShown.file) {
+            mRefusal = "The copy or its prefab changed. Check the list again.";
+            return;
+        }
+        // A single change and actions in a draft check the source inside the command.
+        // Check it here too for the two original whole-copy commands in a scene.
+        if (!only && !draft) {
+            const auto source = changes::check_source(context, copy->prefab.id());
+            if (!source.has_value()) {
+                mRefusal = source.get_error().message();
+                return;
+            }
+        }
+        protocol_request request = {};
+        request.command = apply ? "prefab.apply" : "prefab.revert";
+        request.args = core::json::object({{"entity", mShown.guid}});
+        if (only) {
+            request.args.set("change", only->key);
+        }
+        if (draft) {
+            request.document = draft->token;
+        }
+        mRefusal.clear();
+        const auto started = mCommand.start(context, std::move(request));
+        if (!started.has_value()) {
+            mRefusal = started.get_error().message();
         }
     }
 
@@ -380,20 +442,39 @@ namespace conjure::editor::ui {
         }
 
         header(context);
+        const auto *draft = context.editing_prefab();
+        const bool locked = draft && (!draft->writable || draft->fromModel || draft->conflict || draft->separate);
+        const bool enabled = !locked && mBlocked.empty() && mProblem.empty() && !mCommand.waiting();
+        const changes::line *picked = nullptr;
+        bool apply = false;
         if (!mProblem.empty()) {
             kit::label({mProblem, type_role::BODY, colour_token::ERR});
             (void) kit::tooltip(mProblem);
         } else if (mShown.rows.empty()) {
             kit::label({"This copy matches its prefab."});
         } else {
-            table();
-            kit::label({std::format("Apply changes {} for every copy.", mShown.source), type_role::TITLE});
+            table(enabled, picked, apply);
+            kit::label({std::format("Apply changes {} for every copy.", mShown.file), type_role::TITLE});
             (void) kit::tooltip(mShown.apply_hint());
         }
+        if (const auto answer = mCommand.take(); answer && !answer->ok && !answer->asked) {
+            mRefusal = answer->errorMessage;
+        }
+        const std::string_view reason = locked ? "This prefab is read-only or has changed on disk." :
+          mBlocked.empty() ? std::string_view(mRefusal) : std::string_view(mBlocked);
+        if (!reason.empty()) {
+            kit::label({reason, type_role::BODY, colour_token::ERR});
+            (void) kit::tooltip(reason);
+        }
+        const kit::id_scope epoch(mEpoch);
         const auto action = dialog.buttons({
           .confirm = "Apply All", .alternative = "Revert All", .cancel = "Close",
-          .confirmEnabled = false, .alternativeEnabled = false
+          .confirmEnabled = enabled && mApplyAll, .destructive = true,
+          .alternativeEnabled = enabled && mShown.count != 0
         });
+        if (enabled && (picked || action == kit::dialog_choice::CONFIRM || action == kit::dialog_choice::ALTERNATIVE)) {
+            perform(context, picked ? apply : action == kit::dialog_choice::CONFIRM, picked);
+        }
         if (action == kit::dialog_choice::CANCEL) {
             dialog.close();
             return false;
