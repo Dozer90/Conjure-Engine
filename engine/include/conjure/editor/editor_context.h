@@ -456,6 +456,7 @@ namespace conjure::editor {
             friend class prefab_target;
             prefab_view *mEditingPrefab = nullptr;
             void follow_drafts();
+            [[nodiscard]] core::result<void> enter_prefab(std::shared_ptr<prefab_view> view);
             std::unique_ptr<command_dispatcher> mDispatcher = nullptr;
             std::unique_ptr<play_controller> mPlay = nullptr;
             std::unique_ptr<screenshot_service> mScreenshots = nullptr;
@@ -579,8 +580,8 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// Opens the source in its own read-only world. Scene, selection, camera, and history accessors below
-            /// still address the level, even when the visible prefab uses the same entity handles.
+            /// Opens the source in its own world. Outside a local prefab target the accessors below still
+            /// address the level, even when the visible prefab uses the same entity handles.
             /// </summary>
             [[nodiscard]] core::result<void> open_prefab(const assets::asset_id &id);
 
@@ -593,6 +594,9 @@ namespace conjure::editor {
             [[nodiscard]] prefab_view *editing_prefab() const noexcept {
                 return mEditingPrefab;
             }
+
+            /// <summary>Reflects moved sources and dirty marks in the path and foreground title.</summary>
+            void refresh_prefab_titles();
 
             /// <summary>Number of prefab documents above the level, including the one on screen.</summary>
             [[nodiscard]] usize prefab_depth() const noexcept {

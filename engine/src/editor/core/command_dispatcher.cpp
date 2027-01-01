@@ -1100,6 +1100,11 @@ namespace conjure::editor {
               !support::draft_command(request.command)))) {
             return make_error_response(id, protocol_error_code::BUSY, "This action cannot edit the open prefab.");
         }
+        if (target && !has_flag(descriptor->flags, command_flags::READ_ONLY) &&
+          (request.command.starts_with("entity.") || request.command.starts_with("component.") ||
+          request.command.starts_with("history.")) && !target->can_edit(*mContext)) {
+            return make_error_response(id, protocol_error_code::BUSY, "This prefab is read-only.");
+        }
         if (!target && mContext->viewed_prefab() && support::blocked_in_prefab(*mRegistry, request.command, args)) {
             return make_error_response(
               id, protocol_error_code::BUSY,

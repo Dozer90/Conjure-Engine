@@ -241,6 +241,75 @@ TEST_SUITE("editor/prefab_draft") {
         CHECK_FALSE(context.scene_dirty());
     }
 
+    TEST_CASE("prefab edit - an external move reloads clean bytes but never replaces a dirty draft") {
+        wheel_editor edit;
+        auto &context = edit.context;
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        const auto address = context.viewed_prefab()->address();
+        const auto bytes = scene::write_prefab_file(part("Spare", 10));
+        CONJURE_REQUIRE_OK(bytes);
+        editor_test::write_file_with_folders(edit.path, bytes.value());
+        auto &database = *context.asset_database();
+        CONJURE_REQUIRE_OK(database.move_asset(edit.id, "assets://Spare.prefab.json"));
+        REQUIRE(editor_test::pump_until(edit.host, [&] { return context.viewed_prefab()->token != address.token; }));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        CHECK(view.name == "Spare");
+        CHECK(view.scene.name_of(view.root).view() == "Spare");
+        CHECK_FALSE(static_cast<bool>(editor::prefab_target(context, address)));
+        CHECK_FALSE(view.dirty);
+        (void) local(context, "entity.rename", named(core::uuid(1, 10).to_string(), "Mine"));
+        editor_test::write_file_with_folders(edit.path.parent_path() / "Spare.prefab.json", edit.before);
+        CONJURE_REQUIRE_OK(database.move_asset(edit.id, "assets://Wheel.prefab.json"));
+        REQUIRE(editor_test::pump_until(edit.host, [&] { return context.viewed_prefab()->conflict; }));
+        REQUIRE(context.viewed_prefab() == &view);
+        CHECK(view.dirty);
+        CHECK(view.name == "Wheel");
+        CHECK(view.scene.name_of(view.root).view() == "Mine");
+        CHECK_FALSE(editor::support::save_view(context, view.address()).has_value());
+        CHECK(editor_test::read_text_file(edit.path) == edit.before);
+    }
+
+    TEST_CASE("prefab edit - Save As preserves a competing file and gives the new pair one project step") {
+        wheel_editor edit(false);
+        auto &context = edit.context;
+        const auto count = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        (void) local(context, "entity.rename", named(core::uuid(1, 10).to_string(), "Custom"));
+        const auto address = view.address();
+        editor_test::write_file_with_folders(edit.path, "Changed outside");
+        CHECK_FALSE(editor::support::save_view(context, address).has_value());
+        REQUIRE(view.conflict);
+        const auto taken = edit.path.parent_path() / "Other.prefab.json";
+        editor_test::write_file_with_folders(taken, "Another save");
+        CHECK_FALSE(editor::support::save_view(context, address, "Other").has_value());
+        CHECK(editor_test::read_text_file(taken) == "Another save");
+        CHECK(view.dirty);
+        CHECK(context.undo().size() == count);
+        CONJURE_REQUIRE_OK(editor::support::save_view(context, address, "New"));
+        const auto newId = view.id;
+        CHECK(newId != edit.id);
+        CHECK(view.name == "New");
+        CHECK_FALSE(view.dirty);
+        CHECK_FALSE(view.conflict);
+        CHECK(context.undo().size() == count + 1);
+        const auto path = edit.path.parent_path() / "New.prefab.json";
+        const auto meta = edit.path.parent_path() / "New.prefab.json.meta";
+        const auto saved = editor_test::read_text_file(path);
+        CHECK(saved.find("Custom") != std::string::npos);
+        CHECK(editor_test::read_text_file(edit.path) == "Changed outside");
+        const auto sidecar = editor_test::read_text_file(meta);
+        CHECK(sidecar.find(newId.to_string()) != std::string::npos);
+        context.leave_prefab();
+        (void) edit.host.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(path));
+        CHECK_FALSE(std::filesystem::exists(meta));
+        (void) edit.host.ok("history.redo");
+        CHECK(editor_test::read_text_file(path) == saved);
+        CHECK(editor_test::read_text_file(meta) == sidecar);
+        CHECK(editor_test::read_text_file(edit.path) == "Changed outside");
+    }
+
     TEST_CASE("prefab edit - local Undo crosses Save and distinguishes branches at the same cursor") {
         wheel_editor edit(false);
         auto &context = edit.context;

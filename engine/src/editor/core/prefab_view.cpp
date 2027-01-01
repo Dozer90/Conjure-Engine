@@ -85,7 +85,11 @@ namespace conjure::editor {
         auto &view = *mContext->mEditingPrefab;
         mContext->mEditingPrefab = nullptr;
         if (mHistory != view.history.revision() && !view.history.has_transaction(0)) {
+            const bool wasDirty = view.dirty;
             view.update_mark();
+            if (view.dirty != wasDirty) {
+                mContext->refresh_prefab_titles();
+            }
         }
         if (mRevision != view.revision) {
             view.refresh();
@@ -112,32 +116,162 @@ namespace conjure::editor {
         return std::ranges::find(ALLOWED, name) != std::end(ALLOWED);
     }
 
-    core::result<void> support::save_view(editor_context &context, const prefab_address &address) {
+    void editor_context::refresh_prefab_titles() {
+        if (!viewed_prefab()) {
+            return;
+        }
+        std::string path = has_scene() ? std::string(scene_title()) : "";
+        for (auto &view : mPrefabViews) {
+            if (!path.empty()) {
+                path += " / ";
+            }
+            path += view->name;
+            if (view->dirty) {
+                path += '*';
+            }
+            view->path = path;
+        }
+        if (auto *window = engine_context().window) {
+            const auto &top = *viewed_prefab();
+            const auto *owner = project();
+            window->set_title(std::format(
+              "{}{} — Prefab — {}", top.name, top.dirty ? "*" : "", owner ? owner->description().name : "Conjure"
+            ));
+        }
+    }
+
+    void prefab_view::locate(editor_context &context, const std::string &file) {
+        const auto *database = context.asset_database();
+        if (!database) {
+            return;
+        }
+        databaseRevision = database->revision();
+        sourcePath = database->asset_path_of(id).value_or(file);
+        const usize start = file.find_last_of('/') + 1;
+        name = file.substr(start, file.size() - start - std::string_view(".prefab.json").size());
+        const auto meta = database->read_meta(id);
+        fromModel = meta.has_value() && meta.value().unknown.root()["modelPrefab"]["prefab"].as_string() ==
+          id.to_string();
+        writable = !fromModel && support::require_writable(context, sourcePath).has_value();
+    }
+
+    bool prefab_view::can_edit(editor_context &context) const {
+        if (!writable || fromModel || !context.asset_database()) {
+            return false;
+        }
+        const auto &database = *context.asset_database();
+        const auto pathNow = database.asset_path_of(id);
+        const auto meta = database.read_meta(id);
+        if (!pathNow || !meta.has_value() || meta.value().id != id) {
+            return dirty;   // still allow rescue of edits to a disappeared file
+        }
+        return meta.value().unknown.root()["modelPrefab"]["prefab"].as_string() != id.to_string() &&
+          support::require_writable(context, *pathNow).has_value();
+    }
+
+    core::result<void> support::save_view(
+      editor_context &context,
+      const prefab_address &address,
+      std::string_view saveAs
+    ) {
         auto *view = context.viewed_prefab();
-        if (!view || context.editing_prefab() || view->address() != address || !view->writable || view->fromModel ||
+        if (!view || context.editing_prefab() || view->address() != address || view->fromModel ||
+            (!view->writable && !view->dirty) || view->history.has_transaction(0) ||
             context.is_dragging() || !context.play().is_editing() || !context.undo().prepare_local_change()) {
             return not_available("Finish the current action before saving the prefab.");
         }
         const undo_move_scope moving(context.undo_payloads());
         const auto args = core::json::document::object();
         command_invocation invocation{context, args.root(), 0, {}, core::json::document::object()};
-        CONJURE_TRY_ASSIGN(auto outcome, save_prefab_draft(invocation, view->scene, view->draft));
+        if (saveAs.empty()) {
+            const auto *database = context.asset_database();
+            if (!database) {
+                return not_available("Open a project first.");
+            }
+            const auto file = read_source(*database, view->id);
+            view->conflict = view->separate || !file.has_value() || file.value().bytes != view->draft.bytes ||
+              file.value().fromModel || !require_writable(context, file.value().path).has_value();
+            if (view->conflict) {
+                return core::make_error(protocol_error_code::STALE_STATE, "Save your edits as a separate prefab.");
+            }
+        }
+        CONJURE_TRY_ASSIGN(auto outcome, saveAs.empty() ?
+          save_prefab_draft(invocation, view->scene, view->draft) :
+          save_as_prefab_draft(invocation, view->scene, view->draft, saveAs));
         if (outcome.inverse && outcome.replay) {
             outcome.replay->fileEdit = outcome.inverse->fileEdit;
             outcome.replay->links = outcome.inverse->links;
             context.undo().record(std::move(*outcome.replay), std::move(*outcome.inverse), outcome.label, 0, 0);
             context.bump_revision();
         }
+        view->id = view->draft.id;
+        view->conflict = false;
+        view->separate = false;
+        view->locate(context, context.asset_database()->asset_path_of(view->id).value_or(view->sourcePath));
+        view->watch = context.prefab_following().watch_draft(view->draft);
         view->mark_saved();
         ++view->revision;
+        context.refresh_prefab_titles();
         return core::status::success();
+    }
+
+    namespace {
+        // Build the replacement before letting go of the last good document. Outstanding requests
+        // addressed to its predecessor must not start editing the replacement.
+        std::shared_ptr<prefab_view> reload(editor_context &context, prefab_view &old) {
+            auto draft = support::open_prefab_draft(context, old.id);
+            if (!draft.has_value()) {
+                return {};
+            }
+            auto loaded = support::prepare_view(context, std::move(draft).value(), old.sourcePath);
+            if (!loaded.has_value()) {
+                return {};
+            }
+            auto next = std::move(loaded).value();
+            next->previousTitle = old.previousTitle;
+            next->camera = old.camera;
+            next->options = old.options;
+            next->mode = old.mode;
+            next->shading = old.shading;
+            next->flags = old.flags;
+            next->selection.set(old.selection.guids());
+            next->refresh();
+            return next;
+        }
     }
 
     void editor_context::follow_drafts() {
         if (is_dragging()) {
             return;
         }
-        for (const auto &view : mPrefabViews) {
+        auto *database = asset_database();
+        for (auto &view : mPrefabViews) {
+            // Ignore our own publication and unrelated imports. Read only on a database change.
+            if (database && database->revision() != view->databaseRevision && !view->history.has_transaction(0)) {
+                view->databaseRevision = database->revision();
+                const auto file = support::read_source(*database, view->id);
+                view->conflict = view->separate || !file.has_value();
+                if (file.has_value()) {
+                    const auto &now = file.value();
+                    bool changed = now.path != view->sourcePath;
+                    if (!view->dirty || !now.fromModel) {
+                        view->locate(*this, now.path);
+                    }
+                    if (now.bytes != view->draft.bytes || (now.fromModel && view->dirty)) {
+                        view->conflict = true;
+                        if (!view->dirty) {
+                            if (auto next = reload(*this, *view)) {
+                                next->token = ++mNextPrefabView;
+                                view = std::move(next);
+                                changed = true;
+                            }
+                        }
+                    }
+                    if (changed) {
+                        refresh_prefab_titles();
+                    }
+                }
+            }
             view->assets.look_again();
             const auto followed = mPrefabFollow->tick_draft(
               view->watch, view->draft, view->scene, view->assets, view->selection
@@ -217,24 +351,21 @@ namespace conjure::editor {
         // Finish the entire read before changing the foreground document. Instantiate the joined archive
         // directly so the source has no enclosing instance and the copies inside keep their own links.
         CONJURE_TRY_ASSIGN(auto draft, support::open_prefab_draft(*this, id));
-        auto view = std::make_shared<prefab_view>(*this);
-        view->id = id;
+        CONJURE_TRY_ASSIGN(auto view, support::prepare_view(*this, std::move(draft), record->relativePath));
+        return enter_prefab(std::move(view));
+    }
+
+    core::result<std::shared_ptr<prefab_view>> support::prepare_view(
+      editor_context &context,
+      scene::prefab_draft draft,
+      const std::string &path
+    ) {
+        auto view = std::make_shared<prefab_view>(context);
+        view->id = draft.id;
         view->draft = std::move(draft);
-        view->watch = prefab_following().watch_draft(view->draft);
+        view->watch = context.prefab_following().watch_draft(view->draft);
         view->mark_saved();
-        const std::string &file = record->relativePath;
-        const usize slash = file.find_last_of('/');
-        const usize start = slash == std::string::npos ? 0 : slash + 1;
-        view->name = file.substr(start, file.size() - start - SUFFIX.size());
-        const auto meta = database->read_meta(id);
-        if (meta.has_value()) {
-            view->fromModel = meta.value().unknown.root()["modelPrefab"]["prefab"].as_string() == id.to_string();
-        }
-        const auto path = database->asset_path_of(id);
-        view->writable = path && !view->fromModel && support::require_writable(*this, *path).has_value();
-        const std::string_view parent = viewed_prefab() ? std::string_view(viewed_prefab()->path) :
-          has_scene() ? scene_title() : std::string_view{};
-        view->path = parent.empty() ? view->name : std::format("{} / {}", parent, view->name);
+        view->locate(context, path);
         view->scene.set_name(view->name);
         CONJURE_TRY_ASSIGN(
           const auto made,
@@ -256,6 +387,14 @@ namespace conjure::editor {
         view->selection.set(std::array{view->scene.guid_of(view->root).value()});
         view->selection.rebuild(view->scene);
         view->focus(view->root);
+        return view;
+    }
+
+    core::result<void> editor_context::enter_prefab(std::shared_ptr<prefab_view> view) {
+        if (is_dragging() || editing_prefab() || !play().is_editing() ||
+          std::ranges::any_of(mPrefabViews, [&](const auto &open) { return open->id == view->id; })) {
+            return support::not_available("Finish editing the other copy first.");
+        }
         // Only a successful open interrupts a client's edits. As for local scene changes, retain the
         // group's label for edits made after Back, but give those edits a fresh history step.
         if (!undo().prepare_local_change()) {
@@ -280,14 +419,10 @@ namespace conjure::editor {
         std::erase_if(mDeferredInbound, cancel);
         if (auto *window = engine_context().window) {
             view->previousTitle = window->title();
-            const auto *owner = project();
-            const std::string title = std::format(
-              "{} — Prefab — {}", view->name, owner ? owner->description().name : "Conjure"
-            );
-            window->set_title(title);
         }
         view->token = ++mNextPrefabView;
         mPrefabViews.push_back(std::move(view));
+        refresh_prefab_titles();
         return core::status::success();
     }
 
@@ -297,6 +432,7 @@ namespace conjure::editor {
                 window->set_title(mPrefabViews.back()->previousTitle);
             }
             mPrefabViews.pop_back();
+            refresh_prefab_titles();
         }
     }
 

@@ -43,6 +43,10 @@ namespace conjure::editor {
         bool fromModel = false;
         bool writable = false;
         bool dirty = false;
+        bool conflict = false;
+        bool separate = false;       // a recovery whose base no longer matches
+        std::string sourcePath = {};
+        u64 databaseRevision = 0;
         u64 revision = 0;
         scene::prefab_draft draft = {};
         draft_watch watch = {};
@@ -75,6 +79,8 @@ namespace conjure::editor {
 
         [[nodiscard]] prefab_address address() const { return {id, token, revision}; }
         void mark_saved();
+        void locate(editor_context &context, const std::string &file);
+        [[nodiscard]] bool can_edit(editor_context &context) const;
         void update_mark();
         void refresh();
         void focus(ecs::entity entity);
@@ -97,7 +103,16 @@ namespace conjure::editor {
 
     namespace support {
         [[nodiscard]] bool draft_command(std::string_view name);
-        [[nodiscard]] core::result<void> save_view(editor_context &context, const prefab_address &address);
+        [[nodiscard]] core::result<void> save_view(
+          editor_context &context,
+          const prefab_address &address,
+          std::string_view saveAs = {}
+        );
+        [[nodiscard]] core::result<std::shared_ptr<prefab_view>> prepare_view(
+          editor_context &context,
+          scene::prefab_draft draft,
+          const std::string &path
+        );
 
         // Apply the same boundary before deferring an incoming request and at the point of dispatch.
         [[nodiscard]] bool blocked_in_prefab(

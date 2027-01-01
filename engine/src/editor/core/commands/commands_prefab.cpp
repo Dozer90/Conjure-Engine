@@ -3233,6 +3233,102 @@ namespace conjure::editor::support {
         /*-------------------------------------------------------------------*/
         // Commands
 
+        // Create and Save As publish the same pair. The caller rolls it back on any subsequent failure.
+        core::result<prefab_cleanup> put_prefab(
+          editor_context &context,
+          assets::asset_database *database,
+          const std::string &path,
+          const std::string &filePath,
+          const std::string &text,
+          const assets::asset_id &newId
+        ) {
+            const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(text.data()), text.size());
+
+            // The path was free when the command began, and the scene was read since. A file that stands there by
+            // now is not written over. The text goes to a file beside it that then takes the name: a write that
+            // fails halfway would leave a file under the name that the next Create finds in its way.
+            if (database->vfs().stat(filePath).has_value() ||
+                database->vfs().stat(assets::meta_path_of(filePath)).has_value()) {
+                return invalid_args(std::format("'{}' already exists", path));
+            }
+            const std::string staged = std::format("{}.tmp-{}", filePath, newId.to_string());
+            core::result<void> written = database->vfs().write_file(staged, bytes);
+            if (written.has_value()) {
+                written = database->vfs().rename(staged, filePath);
+            }
+            if (!written.has_value()) {
+                (void) database->vfs().remove(staged);
+                return io_error(std::format("cannot write '{}': {}", filePath, written.get_error().message()));
+            }
+            note_asset_write(context, path, bytes);
+            assets::asset_meta meta = {};
+            meta.id = newId;
+            meta.importerId = std::string(scene::PREFAB_IMPORTER_ID);
+            const core::result<void> metaWritten = assets::write_asset_meta(
+              database->vfs(),
+              assets::meta_path_of(filePath),
+              meta
+            );
+            // From here on every failure, and a completion that finds its world changed, removes what was written
+            // (D4: a failed command leaves nothing behind). The database is looked up again when the cleanup runs:
+            // the frame task runs it on the same engine (release_engine before an engine shuts down). The load of
+            // the new prefab is given up before its file goes, once the caller has dropped its handle: nothing
+            // waits for it any more, and a job that read the removed file would log an ERROR for an asset the
+            // editor discarded on purpose (code sweep FT10).
+            const prefab_cleanup cleanup = [path, filePath, text, newId](editor_context &owner) {
+                assets::asset_database *current = owner.asset_database();
+                if (current == nullptr) {
+                    return;
+                }
+                // Only the pair this command wrote is taken away again. A file that holds other bytes by now, or
+                // whose .meta names another asset, is somebody else's work.
+                const core::result<std::vector<std::byte>> now = current->vfs().read_file(filePath);
+                const core::result<assets::asset_meta> sidecar =
+                  assets::read_asset_meta(current->vfs(), assets::meta_path_of(filePath));
+                const bool otherBytes = now.has_value() &&
+                  std::string_view(reinterpret_cast<const char *>(now.value().data()), now.value().size()) != text;
+                if (otherBytes || (sidecar.has_value() && sidecar.value().id != newId)) {
+                    CONJURE_LOG_WARN(
+                      LOG_EDITOR,
+                      "'{}' was changed by another program while it was created, so it stays where it is.",
+                      path
+                    );
+                    return;
+                }
+                const std::optional<assets::asset_id> registered = current->find_by_path(path);
+                if (registered.has_value()) {
+                    if (owner.assets() != nullptr) {
+                        owner.assets()->cancel_load(*registered);
+                    }
+                    (void) current->delete_asset(*registered);
+                    return;
+                }
+                (void) current->vfs().remove(filePath);
+                (void) current->vfs().remove(assets::meta_path_of(filePath));
+            };
+            const auto failed = [&cleanup, &context](const core::error &error) -> core::result<prefab_cleanup> {
+                cleanup(context);
+                return error;
+            };
+            if (!metaWritten.has_value()) {
+                return failed(io_error(std::format("cannot write the .meta of '{}'", filePath)));
+            }
+            const core::result<assets::asset_id> added = database->add_file(path);
+            if (!added.has_value()) {
+                return failed(wrap(added.get_error()));
+            }
+            const assets::asset_id id = added.value();
+            if (id != newId) {
+                return failed(io_error("The prefab was replaced while it was being created."));
+            }
+            const core::result<void> imported = import_now(context, *database, id);
+            if (!imported.has_value()) {
+                return failed(imported.get_error());
+            }
+
+            return cleanup;
+        }
+
         core::result<command_outcome> prefab_create(command_invocation &invocation) {
             editor_context &context = invocation.context;
             if (invocation.args.contains("asset")) {
@@ -3310,88 +3406,10 @@ namespace conjure::editor::support {
                 }
                 text = std::move(named).value();
             }
-            const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(text.data()), text.size());
-
             // Save both files before marking the subtree. History keeps the original bytes and chosen uuid.
             CONJURE_TRY_ASSIGN(const std::string filePath, file_path_for(*database, path));
-            // The path was free when the command began, and the scene was read since. A file that stands there by
-            // now is not written over. The text goes to a file beside it that then takes the name: a write that
-            // fails halfway would leave a file under the name that the next Create finds in its way.
-            if (database->vfs().stat(filePath).has_value()) {
-                return invalid_args(std::format("'{}' already exists", path));
-            }
-            const std::string staged = std::format("{}.tmp-{}", filePath, newId.to_string());
-            core::result<void> written = database->vfs().write_file(staged, bytes);
-            if (written.has_value()) {
-                written = database->vfs().rename(staged, filePath);
-            }
-            if (!written.has_value()) {
-                (void) database->vfs().remove(staged);
-                return io_error(std::format("cannot write '{}': {}", filePath, written.get_error().message()));
-            }
-            note_asset_write(context, path, bytes);
-            assets::asset_meta meta = {};
-            meta.id = newId;
-            meta.importerId = std::string(scene::PREFAB_IMPORTER_ID);
-            const core::result<void> metaWritten = assets::write_asset_meta(
-              database->vfs(),
-              assets::meta_path_of(filePath),
-              meta
-            );
-            // From here on every failure, and a completion that finds its world changed, removes what was written
-            // (D4: a failed command leaves nothing behind). The database is looked up again when the cleanup runs:
-            // the frame task runs it on the same engine (release_engine before an engine shuts down). The load of
-            // the new prefab is given up before its file goes, once the caller has dropped its handle: nothing
-            // waits for it any more, and a job that read the removed file would log an ERROR for an asset the
-            // editor discarded on purpose (code sweep FT10).
-            const prefab_cleanup cleanup = [path, filePath, text, newId](editor_context &owner) {
-                assets::asset_database *current = owner.asset_database();
-                if (current == nullptr) {
-                    return;
-                }
-                // Only the pair this command wrote is taken away again. A file that holds other bytes by now, or
-                // whose .meta names another asset, is somebody else's work.
-                const core::result<std::vector<std::byte>> now = current->vfs().read_file(filePath);
-                const core::result<assets::asset_meta> sidecar =
-                  assets::read_asset_meta(current->vfs(), assets::meta_path_of(filePath));
-                const bool otherBytes = now.has_value() &&
-                  std::string_view(reinterpret_cast<const char *>(now.value().data()), now.value().size()) != text;
-                if (otherBytes || (sidecar.has_value() && sidecar.value().id != newId)) {
-                    CONJURE_LOG_WARN(
-                      LOG_EDITOR,
-                      "'{}' was changed by another program while it was created, so it stays where it is.",
-                      path
-                    );
-                    return;
-                }
-                const std::optional<assets::asset_id> registered = current->find_by_path(path);
-                if (registered.has_value()) {
-                    if (owner.assets() != nullptr) {
-                        owner.assets()->cancel_load(*registered);
-                    }
-                    (void) current->delete_asset(*registered);
-                    return;
-                }
-                (void) current->vfs().remove(filePath);
-                (void) current->vfs().remove(assets::meta_path_of(filePath));
-            };
-            const auto failed = [&cleanup, &context](const core::error &error) -> core::result<command_outcome> {
-                cleanup(context);
-                return error;
-            };
-            if (!metaWritten.has_value()) {
-                return failed(io_error(std::format("cannot write the .meta of '{}'", filePath)));
-            }
-            const core::result<assets::asset_id> added = database->add_file(path);
-            if (!added.has_value()) {
-                return failed(wrap(added.get_error()));
-            }
-            const assets::asset_id id = added.value();
-            const core::result<void> imported = import_now(context, *database, id);
-            if (!imported.has_value()) {
-                return failed(imported.get_error());
-            }
-
+            const assets::asset_id id = newId;
+            CONJURE_TRY_ASSIGN(auto cleanup, put_prefab(context, database, path, filePath, text, id));
             prefab_completion completion = {};
             completion.command = "prefab.create";
             completion.id = id;
@@ -3687,38 +3705,30 @@ namespace conjure::editor::support {
         };
     }
 
-    namespace {
-        struct draft_source {
-            std::string path = {};
-            std::string bytes = {};
-            bool fromModel = false;
-        };
-
-        // Resolve the id again on every Save. A move within the project is fine, a file that took its
-        // place is not, even if its contents happen to be identical. Keep the BOM with the original bytes.
-        [[nodiscard]] core::result<draft_source> read_source(
-          const assets::asset_database &database,
-          const assets::asset_id &id
-        ) {
-            const auto path = database.asset_path_of(id);
-            const auto file = database.file_path_of(id);
-            const auto meta = database.read_meta(id);
-            if (!path || !file || !core::str::iends_with(*path, ".prefab.json") ||
-              !meta.has_value() || meta.value().id != id) {
-                return core::make_error(
-                  protocol_error_code::STALE_STATE, "The prefab is missing or has been replaced."
-                );
-            }
-            const auto bytes = database.vfs().read_file(*file);
-            if (!bytes.has_value()) {
-                return read_failure(*file, bytes.get_error());
-            }
-            draft_source source = {};
-            source.path = *path;
-            source.bytes.assign(reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size());
-            source.fromModel = meta.value().unknown.root()["modelPrefab"]["prefab"].as_string() == id.to_string();
-            return source;
+    // Resolve the id again on every Save. A move within the project is fine, a file that took its
+    // place is not, even if its contents happen to be identical. Keep the BOM with the original bytes.
+    [[nodiscard]] core::result<draft_source> read_source(
+      const assets::asset_database &database,
+      const assets::asset_id &id
+    ) {
+        const auto path = database.asset_path_of(id);
+        const auto file = database.file_path_of(id);
+        const auto meta = database.read_meta(id);
+        if (!path || !file || !core::str::iends_with(*path, ".prefab.json") ||
+          !meta.has_value() || meta.value().id != id) {
+            return core::make_error(
+              protocol_error_code::STALE_STATE, "The prefab is missing or has been replaced."
+            );
         }
+        const auto bytes = database.vfs().read_file(*file);
+        if (!bytes.has_value()) {
+            return read_failure(*file, bytes.get_error());
+        }
+        draft_source source = {};
+        source.path = *path;
+        source.bytes.assign(reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size());
+        source.fromModel = meta.value().unknown.root()["modelPrefab"]["prefab"].as_string() == id.to_string();
+        return source;
     }
 
     core::result<scene::prefab_draft> open_prefab_draft(editor_context &context, const assets::asset_id &id) {
@@ -3726,6 +3736,72 @@ namespace conjure::editor::support {
         CONJURE_TRY_ASSIGN(draft_source file, read_source(*database, id));
         project_texts texts(context, *database);
         return texts.draft(id, std::move(file.bytes), file.path);
+    }
+
+    core::result<scene::prefab_draft> recover_prefab_draft(
+      editor_context &context,
+      const assets::asset_id &id,
+      std::string bytes,
+      const std::string &path
+    ) {
+        CONJURE_TRY_ASSIGN(const auto *database, commands_prefab_require_database(context));
+        project_texts texts(context, *database);
+        return texts.draft(id, std::move(bytes), path);
+    }
+
+    core::result<command_outcome> save_as_prefab_draft(
+      command_invocation &invocation,
+      const scene::scene &source,
+      scene::prefab_draft &draft,
+      std::string_view wanted
+    ) {
+        auto &context = invocation.context;
+        CONJURE_TRY_ASSIGN(auto *database, commands_prefab_require_database(context));
+        std::string path = normalise_prefab_path(wanted);
+        CONJURE_TRY(check_prefab_path(wanted, path));
+        CONJURE_TRY(prepare_asset_write(context, path, asset_write_target::NEW_SOURCE));
+        CONJURE_TRY_ASSIGN(const std::string filePath, file_path_for(*database, path));
+        scene::prefab_draft copy = draft;
+        const auto id = assets::asset_id::generate();
+        copy.id = id;
+        const usize start = path.find_last_of('/') + 1;
+        copy.kept.file.name = path.substr(start, path.size() - start - std::string_view(".prefab.json").size());
+        copy.normalised.clear();
+        project_texts texts(context, *database);
+        CONJURE_TRY_ASSIGN(auto next, scene::write_prefab_draft(source, copy, texts.trees()));
+        CONJURE_TRY(texts.draft(id, next.bytes, path));
+        CONJURE_TRY(check_prefab_cycle(*database, id, *next.tree->archive));
+        CONJURE_TRY_ASSIGN(auto cleanup, put_prefab(context, database, path, filePath, next.bytes, id));
+        const std::string metaPath = assets::meta_path_of(path);
+        const auto meta = context.filesystem().read_file(metaPath);
+        if (!meta.has_value()) {
+            cleanup(context);
+            return read_failure(metaPath, meta.get_error());
+        }
+
+        // No scene markers or remapping. Even the copy that opened this draft keeps its original link.
+        const auto uuid = id.to_string();
+        command_outcome outcome = {};
+        outcome.label = std::format("Save prefab as '{}'", path);
+        outcome.inverse = command_inverse{"asset.delete", core::json::object({{"asset", uuid}})};
+        guard_asset_write(context, *outcome.inverse, id, path, next.bytes);
+        outcome.replay = command_request{"asset.restore", core::json::object({
+          {"path", path},
+          {"contentBase64", base64_encode(std::as_bytes(std::span(next.bytes)))},
+          {"metaBase64", base64_encode(meta.value())},
+        })};
+        const auto size = undo_stack::size_of(outcome.label, *outcome.replay, *outcome.inverse);
+        const auto room = context.dispatcher().reserve_undo(invocation, outcome.label, size);
+        if (!room.has_value() || room.value() != undo_keeping::RECORDED) {
+            cleanup(context);
+            if (!room.has_value()) {
+                return room.get_error();
+            }
+            return not_available("There is not enough room to undo Save As.");
+        }
+        draft = std::move(next);
+        context.events().emit(editor_event::ASSET_IMPORTED, core::json::object({{"uuid", uuid}, {"path", path}}));
+        return outcome;
     }
 
     core::result<command_outcome> save_prefab_draft(
