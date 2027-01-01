@@ -16,26 +16,13 @@ know where everything is and what it is for.
 <!-- screenshot: editor-tour/whole-window: the whole editor window in its default layout, nothing selected; the feature_test sample project open with scenes/feature_test.scene.json loaded and no unsaved changes, editing (not playing), Window > Reset layout applied first; Midnight theme, 100 % scale, window 1920x1080 -->
 ![The whole editor window in its default layout](images/editor-tour/whole-window.jxl)
 
-The first time you open a project, the editor arranges its panels like this:
+The first time you open a project, the editor arranges its panels as the picture shows:
 
-```text
- Menu bar   File  Edit  Assets  Entity  Play  Window  Help   My Game / Untitled ●
- Toolbar    Select Move Rotate Scale  Global  Snap | 0.5     Play Stop Step      Layout: Default
-+-------------+-------------------------------------+------------------------------+
-| Hierarchy   | Scene | Game                        | Inspector                    |
-|             |                                     |                              |
-|             |                                     |                              |
-+-------------+-------------------------------------+------------------------------+
-| Assets | Persist                                  | Console                      |
-+-----------------------------------------------------------------------------------+
- Status bar  ● AI port 47820                          build · D3D12 · your GPU   60 fps · 16.7 ms
-```
-
-- **The menu bar** runs along the top. After the menus it names what is open: the project, a slash, then the scene.
-  A dot after the scene's name means it has unsaved changes; its tooltip says **Unsaved changes**.
+- **The menu bar** runs along the top, from **File** to **Help**.
 - **The toolbar** sits under the menu bar. It holds the tools for moving things in the Scene view, Snap, the play
   controls and the **Layout** menu. See [The toolbar](#the-toolbar).
-- **The left column** holds the **Hierarchy**: every entity in the scene, as a tree.
+- **The left column** holds the **Hierarchy**: the scene's name, then every entity in it, as a tree. A dot after the
+  scene's name means it has unsaved changes.
 - **The centre** holds the **Scene** and **Game** panels as two tabs. **Scene** is in front: it is where you look at
   and arrange your scene. **Game** shows what the player will see.
 - **The right column** holds the **Inspector**: the settings of what you have selected.
@@ -1703,7 +1690,7 @@ fixed the same way when Conjure imports its file.
 
 ### Unsaved changes
 
-The dot after the scene's name in the menu bar means the scene has changes you have not saved.
+The dot after the scene's name in the Hierarchy means the scene has changes you have not saved.
 
 The editor asks before anything throws them away: opening or creating a project, **Show Start Screen**, opening or
 creating a scene (the Assets panel's double-click included), **Quit**, and closing the window. The **Unsaved Changes** dialog names
