@@ -10880,6 +10880,63 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(position_of(editor, second).root()[0].as_f32() == doctest::Approx(0.0f));
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("inspector_panel - Add Component lists project scripts and disables the attached class") {
+        editor_test::headless_editor editor = {};
+        const auto guid = editor.create_entity("Player");
+        (void) editor.ok("script.write", editor_test::script_write_args("Flight.cs",
+          "namespace Game; class Flight : Conjure.ScriptBehaviour {} class Notes {}"));
+        (void) editor.ok("script.create", core::json::object({{"name", "Spin"}}));
+        (void) editor.ok("script.attach", core::json::object({{"entity", guid}, {"className", "Game.Spin"}}));
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto before = editor.context().undo().size();
+        activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::ADD_COMPONENT_KEY)).id);
+        SUBCASE("the group shows the reason on the existing script") {
+            activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(menu_item("Scripts")).id);
+            const auto &flight = CONJURE_REQUIRE_NOT_NULL(menu_item("Game.Flight"));
+            CHECK(text_of(flight) == "Flight");
+            CHECK_FALSE(flight.has(kit::item_state_flags::DISABLED));
+            CHECK(menu_item("Game.Notes") == nullptr);
+            const auto &spin = CONJURE_REQUIRE_NOT_NULL(menu_item("Game.Spin"));
+            REQUIRE(spin.has(kit::item_state_flags::DISABLED));
+            scope.set_mouse(spin.bounds.centre(), false);
+            for (int frame = 0; frame < 60; ++frame) {
+                draw(editor, panel, scope);
+            }
+            CHECK(std::ranges::any_of(record().items(), [](const auto &item) {
+                return text_of(item) == "'Player' already has the script 'Spin'.";
+            }));
+            CHECK(editor.context().undo().size() == before);
+            activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(menu_item("Game.Flight")).id);
+        }
+        SUBCASE("search by class name and attach with Enter") {
+            kit_test::type_text("flIG");
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            REQUIRE(menu_item("Game.Flight") != nullptr);
+            CHECK(menu_item("Game.Spin") == nullptr);
+            kit_test::key(ImGuiKey_Enter, true);
+            draw(editor, panel, scope);
+            kit_test::key(ImGuiKey_Enter, false);
+            draw(editor, panel, scope);
+        }
+        const auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        const auto entity = editor.context().scene().find_guid(uuid_of(guid));
+        CHECK(runtime.has_script(entity, scripting::script_name_hash("Game.Flight")));
+        CHECK(editor.context().undo().size() == before + 1);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(runtime.has_script(entity, scripting::script_name_hash("Game.Flight")));
+        CHECK(runtime.has_script(entity, scripting::script_name_hash("Game.Spin")));
+    }
+#endif
+
     TEST_CASE("inspector_panel - Add Component offers ordinary tags and keeps the built-in switch separate") {
         editor_test::headless_editor editor = {};
         auto *components = editor.context().engine_context().components;

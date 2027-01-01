@@ -10,6 +10,7 @@
 #include "editor/ui/component_values.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/script_attachment.h"
 #include "editor/ui/skylight_rows.h"
 #include "editor/ui/sprite_rows.h"
 #include "editor/ui/panels/asset_parts.h"
@@ -813,13 +814,15 @@ namespace conjure::editor::ui {
             std::string title = {};
             bool shared = false;
             i32 rank = 0;
+            const std::string *script = nullptr;
         };
 
         /// <summary>Keep search by section title and module even when a group uses shorter names.</summary>
         [[nodiscard]] std::vector<component_choice> component_choices(
           editor_context &context,
           const core::uuid &guid,
-          std::string_view filter
+          std::string_view filter,
+          const script_attachment *scripts
         ) {
             scene::scene &scene = context.scene();
             const ecs::entity entity = scene.find_guid(guid);
@@ -831,7 +834,7 @@ namespace conjure::editor::ui {
                     continue;
                 }
                 const auto registered = info.name.view();
-                if (registered == sprite_rows::ANIMATION) {
+                if (registered == sprite_rows::ANIMATION || registered == "conjure.scripting.script_component") {
                     continue;
                 }
                 const auto group = info.menuGroup.view();
@@ -856,6 +859,24 @@ namespace conjure::editor::ui {
                     }
                 }
                 rows.push_back({registered, group, title, false, rank});
+            }
+            if (scripts) {
+                for (const auto &name : scripts->classes) {
+                    const auto title = display::script_title(name);
+                    ++counts[title];
+                    i32 rank = 0;
+                    if (!filter.empty() && !core::str::istarts_with(title, filter)) {
+                        if (core::str::icontains_unicode(title, filter)) {
+                            rank = 1;
+                        } else if (core::str::icontains_unicode("Scripts", filter) ||
+                                   core::str::icontains_unicode(name, filter)) {
+                            rank = 2;
+                        } else {
+                            continue;
+                        }
+                    }
+                    rows.push_back({name, "Scripts", title, false, rank, &name});
+                }
             }
             for (auto &row : rows) {
                 row.shared = counts[row.title] > 1;
@@ -3612,6 +3633,14 @@ namespace conjure::editor::ui {
         const kit::layout_guard below;
         if (pressed) {
             mAddComponentFilter.clear();
+            mAddScripts.reset();
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (context.play().is_editing() && context.can_run_scripts() && context.asset_database()) {
+                mAddScripts = std::make_shared<script_attachment>();
+                mAddScripts->shortcut = true;
+                mAddScripts->prepare(context, guid);
+            }
+#endif
             mOpenComponentGroups.clear();
             mFilterFocus = true;
             kit::open_popup(ADD_COMPONENT_MENU_KEY);
@@ -3622,6 +3651,7 @@ namespace conjure::editor::ui {
           ADD_COMPONENT_MENU_KEY, {.anchor = button, .openerWidth = false, .keepSide = true}
         );
         if (!menu.open()) {
+            mAddScripts.reset();
             return;
         }
         // The filter takes the keyboard as the menu appears and narrows the list while it is typed.
@@ -3637,7 +3667,7 @@ namespace conjure::editor::ui {
         const math::vec2 gap(filter.width, kit::popup_px(3.0f, tokens));
         reserve_block("filter_gap", kit::rect::at(kit::layout_cursor(), gap));
 
-        const auto rows = component_choices(context, guid, mAddComponentFilter);
+        const auto rows = component_choices(context, guid, mAddComponentFilter, mAddScripts.get());
         if (rows.empty()) {
             kit::label({"No component matches.", kit::type_role::BODY, kit::colour_token::MUTED});
             return;
@@ -3672,18 +3702,38 @@ namespace conjure::editor::ui {
                 }
                 detail += row.registered;
             }
+            std::string reason = {};
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (row.script) {
+                reason = mAddScripts->duplicate(context, *row.script);
+            }
+#endif
             const kit::menu_item_props choice = {
               .label = row.title,
               .detail = detail,
-              .icon = row.registered == "conjure.renderer.post_process_volume" ? icon_of(row.registered) : "",
+              .icon = row.script ? "component.script" :
+                row.registered == "conjure.renderer.post_process_volume" ? icon_of(row.registered) : "",
+              .enabled = reason.empty(),
               .nested = !searching,
               .suggested = &row == suggestion,
             };
             const bool picked = kit::menu_item(row.registered, choice);
+            if (!choice.enabled) {
+                (void) kit::tooltip(reason);
+                continue;
+            }
             if (picked || (choice.suggested && edit.submitted)) {
                 if (!picked) {
                     kit::close_current_popup();
                 }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                if (row.script) {
+                    if (!mAddScripts->attach(context, *row.script, true)) {
+                        context.script_request() = mAddScripts;
+                    }
+                    return;
+                }
+#endif
                 support::fire_command(
                   context,
                   "component.add",

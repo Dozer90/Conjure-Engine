@@ -768,6 +768,7 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/new_project_form.cpp
     ui/new_project_form.h
     ui/editor_workspace_script_menus.cpp
+    ui/script_attachment.h
     ui/gizmo_controller.cpp
     ui/light_handles.cpp
     ui/light_handles.h

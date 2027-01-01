@@ -248,6 +248,19 @@ namespace conjure::editor {
             [[nodiscard]] script_build_state state() const;
 
             /// <summary>
+            /// A source choice can beat the watcher. Check the files without authorising a later assembly load.
+            /// </summary>
+            [[nodiscard]] u64 attachment_inputs() {
+                check_inputs();
+                return mInputs;
+            }
+
+            /// <summary>Only show diagnostics from a build of these exact inputs.</summary>
+            [[nodiscard]] const protocol_response *attachment_failure() const noexcept {
+                return mFailure && mFailure->inputs == mInputs ? &mFailure->answer : nullptr;
+            }
+
+            /// <summary>
             /// The project's scripts at the last full check.
             /// </summary>
             [[nodiscard]] std::span<const engine::project_script> scripts() const noexcept {

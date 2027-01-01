@@ -63,6 +63,9 @@
 namespace conjure::editor {
     struct project_rename;
     struct held_objects;
+    namespace ui {
+        struct script_attachment;
+    }
     /// <summary>
     /// The files undo keeps on disk (editor/core/undo_payload_store.h).
     /// </summary>
@@ -500,6 +503,7 @@ namespace conjure::editor {
             u64 mRevision = 0;
             core::uuid mSceneToken = core::uuid::generate();
             std::shared_ptr<held_objects> mObjectTransfer = {};
+            std::shared_ptr<ui::script_attachment> mScriptRequest = {};
             u64 mSceneGeneration = 0;                       // see scene_generation()
             u64 mSceneEdits = 0;                            // see scene_edits()
             u64 mAssetFolderRevision = 0;                   // see asset_folder_revision()
@@ -1255,6 +1259,13 @@ namespace conjure::editor {
             /// An unfinished Cut belongs to this editor alone. Clipboard text can authorise only a copy.
             /// </summary>
             [[nodiscard]] std::shared_ptr<held_objects> &object_transfer() noexcept;
+
+            /// <summary>
+            /// A script choice or refusal waiting for the workspace to show its prompt.
+            /// </summary>
+            [[nodiscard]] std::shared_ptr<ui::script_attachment> &script_request() noexcept {
+                return mScriptRequest;
+            }
 
             /// <summary>
             /// Remembers the Assets row for drop diagnostics even if the record disappears. A null id ends the drag.

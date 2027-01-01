@@ -48,7 +48,7 @@
 //   context menu for component values, Copy as JSON and Remove. Asset references show their name outside Advanced and
 //   their guid in it. The entity's own components (name, guid, parent, disabled, layer, prefab markers) are never
 //   drawn here: the entity block and the Entity section show them.
-// - Add Component groups the types the entity lacks by registration and lists matches as you type.
+// - Add Component searches missing components and project scripts. Attached classes stay visible but disabled.
 //
 // While playing or paused (D16, 3.13) it also offers play-mode persist through the kit's row marks: the entity pin, a
 // pin on each component's header beside a "changed in play" dot, and on each field's row a leading status column (the
@@ -148,6 +148,7 @@ namespace conjure::editor::ui {
             std::string mPriorityList = {};  // workspace request, by component name
             std::string mSpriteNeedsChoice = {};    // scope of a clip the sheet no longer offers
             std::string mAddComponentFilter = "";
+            std::shared_ptr<script_attachment> mAddScripts = {};
             std::vector<std::string> mOpenComponentGroups = {};
             struct scene_edit {
                 scene_moment moment = {};

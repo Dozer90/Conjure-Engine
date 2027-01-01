@@ -303,18 +303,10 @@ namespace conjure::editor::ui {
                 std::string folder = "";
             };
             script_location mLocate = {};
-            struct attach_target {
-                core::uuid guid = {};
-                u64 entity = 0;
-                std::string name = {};
-            };
-            std::vector<attach_target> mAttachTargets = {};
-            core::json::document mAttachListing = {};
+            std::shared_ptr<script_attachment> mAttachment = {};
             u64 mScriptDocument = 0;
             u64 mScriptDocumentRevision = 0;
-            u64 mAttachScene = 0;
-            bool mAttachEditing = true;
-            std::vector<std::string> mScriptClasses = {};   // Attach script's list, read from script.list as it opens
+            std::vector<std::string> mScriptClasses = {};   // Locate choices
             std::string mDialogEntity = "";             // Attach script's and Create prefab's entity: its guid
             std::string mDialogEntityName = "";         // and its name as the dialog opened ("" for an unnamed one)
             std::string mLayoutFile = "";
