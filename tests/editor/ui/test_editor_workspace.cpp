@@ -26,6 +26,7 @@
 #include "ui/panel_test_support.h"
 
 #include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/hash.h"
@@ -38,6 +39,7 @@
 #include "conjure/core/string_id.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/ecs/world.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
@@ -90,6 +92,7 @@
 #include "conjure/engine/project_scripts.h"
 #include "conjure/platform/window.h"
 #include "conjure/scene/prefab_nested.h"
+#include "conjure/scene/register.h"
 #include "conjure/scene/scene.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
@@ -128,6 +131,7 @@
 #include <memory>
 #include <optional>
 #include <semaphore>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -1580,6 +1584,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(context.viewed_prefab()->id == car);
         click_dialog_button(editor, workspace, scope, "prefab_changes", "cancel");
         draw_frame(editor, workspace, scope);
+        CHECK_FALSE(popup_open(editor, workspace, scope, "prefab_changes"));
         REQUIRE(context.prefab_depth() == 1);
         CHECK(context.viewed_prefab()->dirty);
         CHECK_FALSE(workspace.unsaved_prompt_pending());
@@ -1837,6 +1842,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
 #endif
 
     TEST_CASE("editor_workspace - the nested arrow and Back keep each prefab's selection and view controls") {
+        bool writable = true;
+        SUBCASE("in a prefab that can be edited") {}
+        SUBCASE("in a prefab that can only be read") {
+            writable = false;
+        }
         editor_test::headless_editor editor = {};
         const auto wheel = editor.create_entity("Wheel");
         (void) editor.create_entity("Hub", wheel);
@@ -1893,9 +1903,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
         frame();
         frame();
         CONJURE_REQUIRE_OK(context.open_prefab(vehicle));
-        frame();
-        frame();
         auto &parent = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        REQUIRE(parent.writable);
+        parent.writable = writable;
+        frame();
+        frame();
         const bool grid = parent.flags.grid;
         const bool orthographic = parent.camera.is_orthographic();
         click(viewport_panel::GRID_KEY);
@@ -1942,6 +1954,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
     }
 
     TEST_CASE("editor_workspace - prefab and level controls occupy identical rectangles") {
+        bool writable = true;
+        SUBCASE("in a prefab that can be edited") {}
+        SUBCASE("in a prefab that can only be read") {
+            writable = false;
+        }
         editor_test::headless_editor editor = {};
         const auto root = editor.create_entity("Lamp");
         const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "lamp"}}));
@@ -1959,15 +1976,27 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const auto bounds = [&](std::string_view key) {
             return CONJURE_REQUIRE_NOT_NULL(record.find(key)).bounds;
         };
+        // The Assets panel has a field of the same name, so look for the one in the Hierarchy's own strip.
+        const auto search = [&] {
+            const auto strip = bounds("filter_strip");
+            const auto items = record.items();
+            const auto field = std::ranges::find_if(items, [&](const kit::record_item &item) {
+                return record.key_of(item).starts_with("##") && strip.contains(item.bounds.centre());
+            });
+            REQUIRE(field != items.end());
+            CHECK(record.key_of(*field) == (context.viewed_prefab() && !writable ? "##find_part" : "##filter"));
+            return field->bounds;
+        };
         frame();
         frame();
         frame();
-        const auto filter = bounds("##filter");
+        const auto filter = search();
         const auto enabled = bounds(inspector_panel::ENABLED_KEY);
         const auto name = bounds("##name");
         const auto settings = bounds(inspector_panel::SETTINGS_KEY);
         const auto add = bounds(inspector_panel::ADD_COMPONENT_KEY);
         CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab()).writable = writable;
         frame();
         frame();
         frame();
@@ -1977,7 +2006,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(part.min == level.min);
             CHECK(part.max == level.max);
         };
-        same("##filter", filter);
+        const auto part = search();
+        CHECK(part.min == filter.min);
+        CHECK(part.max == filter.max);
         same(inspector_panel::ENABLED_KEY, enabled);
         same("##name", name);
         same(inspector_panel::SETTINGS_KEY, settings);
@@ -1986,6 +2017,11 @@ TEST_SUITE("editor/ui/editor_workspace") {
     }
 
     TEST_CASE("editor_workspace - a prefab group has an icon but its plain leaf has none") {
+        bool writable = true;
+        SUBCASE("in a prefab that can be edited") {}
+        SUBCASE("in a prefab that can only be read") {
+            writable = false;
+        }
         editor_test::headless_editor editor = {};
         const auto root = editor.create_entity("Car");
         (void) editor.create_entity("Body", root);
@@ -1996,6 +2032,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         set_up(editor, workspace);
         draw_frame(editor, workspace, scope);
         CONJURE_REQUIRE_OK(editor.context().open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        CONJURE_REQUIRE_NOT_NULL(editor.context().viewed_prefab()).writable = writable;
         draw_frame(editor, workspace, scope);
         draw_frame(editor, workspace, scope);
         const auto &record = uiKit.kit().record();
@@ -2023,6 +2060,39 @@ TEST_SUITE("editor/ui/editor_workspace") {
         };
         CHECK(hasIcon("Car", 0));
         CHECK_FALSE(hasIcon("Body", 1));
+    }
+
+    TEST_CASE("editor_workspace - a prefab from a read-only mount says that it cannot be changed") {
+        // The engine's content is mounted read-only over a file system of its own; this mount stands in for it.
+        core::vfs::memory_file_system vendor = {};
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto root = editor.create_entity("Lamp");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "Lamp"}}));
+        const auto text = editor_test::read_text_file(editor.project_directory() / "assets" / "Lamp.prefab.json");
+        CONJURE_REQUIRE_OK(vendor.write_file("Lamp.prefab.json", std::as_bytes(std::span(text))));
+        assets::asset_meta meta = {};
+        meta.id = assets::asset_id::generate();
+        meta.importerId = std::string(scene::PREFAB_IMPORTER_ID);
+        CONJURE_REQUIRE_OK(assets::write_asset_meta(vendor, "Lamp.prefab.json.meta", meta));
+        CONJURE_REQUIRE_OK(database.add_mount("vendor", "", vendor, true));
+        CONJURE_REQUIRE_OK(database.add_file("vendor://Lamp.prefab.json"));
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        CONJURE_REQUIRE_OK(context.open_prefab(meta.id));
+        const auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        CHECK_FALSE(view.writable);
+        CHECK_FALSE(view.fromModel);
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const auto &record = uiKit.kit().record();
+        CHECK(std::ranges::any_of(record.items(), [&](const kit::record_item &row) {
+            return record.text_of(row) == "Read-only";
+        }));
+        context.leave_prefab();
     }
 
     TEST_CASE("editor_workspace - the instance arrow and Back preserve the level and its open branches") {

@@ -163,17 +163,21 @@ TEST_SUITE("scripting/script_component") {
 
     TEST_CASE("script_component - old files load the first missing or disabled copy with one named warning") {
         scripting_fixture fixture = {};
-        const std::string text =
-          R"({"entities":[{"components":{"conjure.scene.name":{"value":"Cart"},)"
-          R"("conjure.scripting.script_component":{"scripts":[)"
-          R"({"class":"Game.Motor","enabled":false,"fields":{"speed":7}},)"
-          R"({"class":"Game.Motor","fields":{"speed":8}},)"
-          R"({"class":"Game.Motor","fields":{"speed":9}},{"class":"Game.Horn"}]}}}]})";
+        std::string third = R"({"class":"Game.Motor","fields":{"speed":9}},)";
         auto source = ecs::archive_source::PERSISTED;
         SUBCASE("on the worker") {}
         SUBCASE("on the main thread") {
             source = ecs::archive_source::SESSION;
         }
+        SUBCASE("with only one copy too many") {
+            third.clear();
+        }
+        const std::string text =
+          R"({"entities":[{"components":{"conjure.scene.name":{"value":"Cart"},)"
+          R"("conjure.scripting.script_component":{"scripts":[)"
+          R"({"class":"Game.Motor","enabled":false,"fields":{"speed":7}},)"
+          R"({"class":"Game.Motor","fields":{"speed":8}},)" + third +
+          R"({"class":"Game.Horn"}]}}}]})";
         log_capture logs = {};
         const auto copies = loaded(fixture, text, source);
         REQUIRE(copies.size() == 1);

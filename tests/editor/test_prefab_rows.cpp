@@ -232,10 +232,13 @@ TEST_SUITE("editor/prefab_rows") {
         CONJURE_REQUIRE_OK(context.undo().begin_transaction("Lights", 0));
         CHECK_FALSE(context.open_prefab(asset).has_value());
         CONJURE_REQUIRE_OK(context.undo().end_transaction(0));
-        (void) editor.ok("play.start");
-        CHECK_FALSE(context.open_prefab(asset).has_value());
-        (void) editor.ok("play.pause");
-        CHECK_FALSE(context.open_prefab(asset).has_value());
+        for (const auto state : {"play.start", "play.pause"}) {
+            CAPTURE(state);
+            (void) editor.ok(state);
+            const auto refused = context.open_prefab(asset);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK(refused.get_error().message() == "Stop Play before opening a prefab.");
+        }
         (void) editor.ok("play.stop");
         CONJURE_REQUIRE_OK(context.open_prefab(asset));
         const auto *shown = context.viewed_prefab();

@@ -282,6 +282,23 @@ TEST_SUITE("editor/example_packs") {
         data.check_clean();
     }
 
+    TEST_CASE("examples - a failed installation removes the files that it had already written") {
+        fixture data = {};
+        data.pack.tag = "v0.1.0-dev";
+        REQUIRE(std::ranges::count(data.pack.files, false, &examples::part::bundled) > 1);
+        auto &last = data.pack.files.back();
+        REQUIRE_FALSE(last.bundled);
+        last.digest.front() = last.digest.front() == '0' ? '1' : '0';
+        std::atomic<u64> count{0};
+        examples::receiver out{{}, count};
+        std::filesystem::create_directories(data.store);
+        const auto result = examples::install(data.engine, data.store, data.pack, data.good(), out);
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.get_error().message() == "A file in the example is damaged.");
+        // The start screen would clear them later, but a failed click must not leave them until then.
+        data.check_clean();
+    }
+
     TEST_CASE("examples - no interrupted or corrupt download is published or retried") {
         fixture data = {};
         bool lost = false;

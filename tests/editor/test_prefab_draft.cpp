@@ -353,6 +353,12 @@ TEST_SUITE("editor/prefab_draft") {
         wrong = view.address();
         ++wrong.token;
         CHECK_FALSE(static_cast<bool>(editor::prefab_target(context, wrong)));
+        {
+            const editor::prefab_target target(context, view.address());
+            REQUIRE(static_cast<bool>(target));
+            CHECK(&context.undo() == &view.history);
+        }
+        CHECK(&context.undo() != &view.history);
         (void) local(context, "play.start", {}, false);
         (void) local(context, "scene.save", {}, false);
         CHECK(editor_test::read_text_file(edit.path) == edit.before);
@@ -631,9 +637,14 @@ TEST_SUITE("editor/prefab_draft") {
         auto &copy = CONJURE_REQUIRE_NOT_NULL(editor::scene_autosave::get(context));
         CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
         (void) local(context, "entity.rename", named(core::uuid(1, 10).to_string(), "Recovered"));
+        // The copy is written by a job. Wait for it, or a copy made too early would go unnoticed here.
+        auto &jobs = CONJURE_REQUIRE_NOT_NULL(context.engine_context().jobs);
         copy.tick(context);
+        jobs.wait_idle();
+        CHECK(copies() == 0);
         clock.advance(59.0);
         copy.tick(context);
+        jobs.wait_idle();
         CHECK(copies() == 0);
         clock.advance(1.0);
         copy.tick(context);
