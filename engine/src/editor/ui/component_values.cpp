@@ -142,7 +142,7 @@ namespace conjure::editor::ui::component_values {
             });
         }
 
-        // A legacy file can have several occurrences. Replace only the one whose menu was used.
+        // The entry whose menu was used.
         [[nodiscard]] std::optional<usize> index_of(const value &scripts, script_key key) {
             for (usize i = 0; i < scripts.size(); ++i) {
                 if (scripts[i]["hash"].as_u64() == key.hash) {
@@ -401,19 +401,6 @@ namespace conjure::editor::ui::component_values {
         }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-        [[nodiscard]] bool holds_script(editor_context &context, ecs::entity target, u64 hash) {
-            const auto *runtime = context.scripting();
-            const auto &world = std::as_const(context.scene().world());
-            const auto *scripts = world.get<scripting::script_component>(target);
-            if (!scripts || !runtime) {
-                return false;
-            }
-            const auto *set = runtime->store().find(scripts->setHandle);
-            return set && std::ranges::any_of(set->entries, [hash](const auto &entry) {
-                return entry.classHash == hash;     // including missing classes and switched-off instances
-            });
-        }
-
         [[nodiscard]] bool prepare_script(editor_context &context, batch &edits, core::uuid target,
           const document &data, ecs::component_id id, script_key key, bool enabled, bool adding) {
             const auto &scene = context.scene();
@@ -462,7 +449,8 @@ namespace conjure::editor::ui::component_values {
         [[nodiscard]] bool has(editor_context &context, ecs::entity entity, ecs::component_id id, const value &packet) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             if (packet["type"].as_string() == SCRIPT_SECTION) {
-                return holds_script(context, entity, packet["value"]["hash"].as_u64());
+                const auto *runtime = context.scripting();
+                return runtime != nullptr && runtime->has_script(entity, packet["value"]["hash"].as_u64());
             }
 #else
             (void) packet;
@@ -637,8 +625,9 @@ namespace conjure::editor::ui::component_values {
             if (type == SCRIPT_SECTION && !selection) {
                 const auto &scene = context.scene();
                 const auto target = scene.find_guid(context.selection().primary());
-                (void) kit::tooltip(std::format("'{}' already has the script '{}'.",
-                  scene.name_of(target).view(), packet["value"]["class"].as_string()));
+                (void) kit::tooltip(
+                  access::duplicate_script_message(scene, target, packet["value"]["class"].as_string())
+                );
             } else {
                 (void) kit::tooltip(transform ? "Transform cannot be added as new." :
                   selection ? "All selected objects already have it." : "This object already has it.");
