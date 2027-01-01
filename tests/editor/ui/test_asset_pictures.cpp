@@ -259,6 +259,21 @@ TEST_SUITE("editor/ui/asset_pictures") {
         CHECK(jobs.stats().inlineExecutions == 1);
     }
 
+    TEST_CASE("picture_tab - no workers gives one stable reason without scheduling a read") {
+        picture_window window;
+        window.project.import("map.png", 128, core::rgba8{10, 20, 30, 255});
+        const auto file = window.project.record("map.png");
+        window.jobs.stop();
+        CONJURE_REQUIRE_OK(window.jobs.start({.workerCount = 0}));
+        for (int frame = 0; frame < 4; ++frame) {
+            window.frame(file);
+            const auto &record = kit::require_kit().record();
+            const auto &item = CONJURE_REQUIRE_NOT_NULL(record.find("picture_canvas"));
+            CHECK(record.text_of(item) == "No worker is available to open this picture.");
+            CHECK(window.jobs.stats().scheduled == 0);
+        }
+    }
+
     TEST_CASE("picture_tab - a real read failure stays visible without repeating the read") {
         picture_window window;
         window.project.import("map.png", 128, core::rgba8{10, 20, 30, 255});

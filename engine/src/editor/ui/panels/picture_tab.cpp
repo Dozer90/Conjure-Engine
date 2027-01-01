@@ -134,6 +134,10 @@ namespace conjure::editor::ui {
             mReason = "No imported picture is available.";
             return;
         }
+        if (jobs->worker_count() == 0) {
+            mReason = "No worker is available to open this picture.";
+            return;
+        }
         mRead = std::make_shared<answer>();
         mRead->key = key;
         (void) jobs->schedule([reply = mRead, where = *place, id, hash = mHash] {
