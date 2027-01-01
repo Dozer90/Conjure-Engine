@@ -191,10 +191,12 @@ namespace conjure::editor::ui {
             [[nodiscard]] core::uuid primary() const noexcept { return mPrimary; }
             [[nodiscard]] usize size() const noexcept { return mTargets.size(); }
             [[nodiscard]] bool common(ecs::component_id id) const;
+            [[nodiscard]] bool ready(editor_context &context, ecs::component_id id = {}) const;
             [[nodiscard]] bool partly_enabled(ecs::component_id id = {}) const;
             [[nodiscard]] bool mixed_layer() const noexcept { return mMixedLayer; }
             [[nodiscard]] bool has_prefab() const noexcept { return mPrefab; }      // the root of an instance
             // Objects inside an instance count too: they hold only a link.
+            [[nodiscard]] bool any_sprite(editor_context &context) const;
             [[nodiscard]] bool any_in_prefab(const scene::scene &scene) const;
             [[nodiscard]] std::string_view omitted() const noexcept { return mOmitted; }
             // Of the components among them. omitted_names has the scripts as well: a script's title changes with its
@@ -235,6 +237,5 @@ namespace conjure::editor::ui {
             // it guards looks at each object again and trusts no sample.
             [[nodiscard]] bool scripts_present(editor_context &context) const;
             [[nodiscard]] bool present(editor_context &context, ecs::component_id id) const;
-            [[nodiscard]] bool ready(editor_context &context, ecs::component_id id = {}) const;
     };
 }

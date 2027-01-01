@@ -6,6 +6,7 @@
 #include "editor/core/prefab_follow.h"
 #include "editor/core/scene_autosave.h"
 #include "editor/core/script_build.h"
+#include "editor/core/sprite_choices.h"
 
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_context.h"
@@ -426,6 +427,7 @@ namespace conjure::editor {
         if (applyPins) {
             if (restoreFailure.empty()) {
                 mLastPersist = persist_list::apply(*mContext, captured);
+                sprite_choices::finish(*mContext, captured, mLastPersist);
             } else {
                 // Values read from a scene that is gone have nothing to land on (3.7).
                 mLastPersist = persist_list::drop(
@@ -443,6 +445,7 @@ namespace conjure::editor {
             }
             select_again(kept);
         }
+        mSpriteClips.clear();
         // What an Apply while playing did to the scene's text is done to the scene of before Play: after the pins,
         // which are its own changes by now, and before the copies follow. Followed first, the copy the Apply came
         // from would keep saying what the prefab's file says now, and never follow it again.

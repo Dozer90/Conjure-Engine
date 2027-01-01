@@ -144,6 +144,7 @@ namespace conjure::editor::ui {
             u64 mSelectionScope = 0;
             kit::property_reveal mReveal = {};
             std::string mPriorityList = {};  // workspace request, by component name
+            std::string mSpriteNeedsChoice = {};    // scope of a clip the sheet no longer offers
             std::string mAddComponentFilter = "";
             std::vector<std::string> mOpenComponentGroups = {};
             struct scene_edit {

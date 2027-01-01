@@ -10,6 +10,7 @@
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/skylight_rows.h"
+#include "editor/ui/sprite_rows.h"
 #include "editor/ui/panels/asset_parts.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/inspector_selection.h"
@@ -864,6 +865,9 @@ namespace conjure::editor::ui {
                     continue;
                 }
                 const auto registered = info.name.view();
+                if (registered == sprite_rows::ANIMATION) {
+                    continue;
+                }
                 const auto group = info.menuGroup.view();
                 const std::string full = display::component_title(registered);
                 const std::string title = info.menuTitle.is_null() ? full : info.menuTitle.to_string();
@@ -1719,6 +1723,17 @@ namespace conjure::editor::ui {
         };
         mObjects.list = [&scene, this] { return object_list_for(scene, mObjects); };
         refresh_marker_key(context, primary);
+        if (mReveal.pending() && mReveal.section() == sprite_rows::ANIMATION && sprite_rows::paired(context, primary)) {
+            std::string row(mReveal.row());
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            const auto &world = std::as_const(scene.world());
+            const auto *pose = world.get_enabled<renderer::sprite_animation_component>(entity);
+            if (row == "/clip" && (!pose || pose->clip.is_null() || pose->clip == core::string_id(""))) {
+                row = "/animated";
+            }
+#endif
+            mReveal.request(sprite_rows::PICTURE, row);
+        }
         // Pins exist only while playing or paused (3.13): the section headers show theirs then.
         kit::property_grid grid(
           GRID_KEY,
@@ -1736,6 +1751,10 @@ namespace conjure::editor::ui {
                 continue;
             }
             const std::string registered = access::component_name(context.components(), id);
+            if (registered == sprite_rows::ANIMATION && (mSelection ?
+              mSelection->any_sprite(context) : sprite_rows::paired(context, primary))) {
+                continue;
+            }
             // Objects that all hold scripts need not have one in common.
             const bool shared = !mSelection ||
               (registered == SCRIPT_SECTION ? !mSelection->scripts().empty() : mSelection->common(id));
@@ -2581,6 +2600,16 @@ namespace conjure::editor::ui {
         const pin_state componentState = playing ?
           component_pin_state(context, guid, entityState, typeName) :
           pin_state::OFF;
+        const bool picture = typeName == sprite_rows::PICTURE;
+        const bool pair = playing && picture && sprite_rows::paired(context, guid);
+        const auto animation = pair ? context.components().find(core::string_id(sprite_rows::ANIMATION)) :
+          ecs::component_id{};
+        const auto poseState = pair ? component_pin_state(context, guid, entityState, sprite_rows::ANIMATION) :
+          pin_state::OFF;
+        // Fetch this before holding a pointer into mMarkers. Reading a second marker can move the first.
+        const bool poseChanged = pair && (marker_of(context, guid, sprite_rows::ANIMATION, nullptr).changed ||
+          context.play().snapshot_component_enabled(guid, sprite_rows::ANIMATION) !=
+            scene.world().is_component_enabled(entity, animation));
         const component_marker *marker = nullptr;
         if (playing) {
             const core::json::document *drawn = predictedOpen && value.has_value() ? &value.value() : nullptr;
@@ -2599,7 +2628,7 @@ namespace conjure::editor::ui {
             props.hint = "The sun and the sky of this scene. Turn the object to change the time of day.";
             props.initialLabelWidth = skylight_rows::label_width();
         }
-        props.marks.changedByPlay = marker != nullptr && marker->changed;
+        props.marks.changedByPlay = poseChanged || (marker != nullptr && marker->changed);
         std::string hint = {};
         if (context.components().info(id.value()).is_switchable()) {
             const bool enabled = scene.world().is_component_enabled(entity, id.value());
@@ -2617,8 +2646,8 @@ namespace conjure::editor::ui {
             }
         }
         props.marks.pinnable = pinnable;
-        props.marks.pin = componentState;
-        props.pinLabel = pin_text(COMPONENT_PIN_TEXTS, componentState);
+        props.marks.pin = pair && poseState != componentState ? pin_state::PARTIAL : componentState;
+        props.pinLabel = pin_text(COMPONENT_PIN_TEXTS, props.marks.pin);
         if (multi && !context.play().is_editing() && pinnable_component(scene, id.value())) {
             props.marks.pinnable = true;
             props.marks.pinDisabled = true;
@@ -2635,7 +2664,13 @@ namespace conjure::editor::ui {
             toggle_switch(context, guid, typeName, *props.checked);
         }
         if (!multi && section.pin_pressed()) {
-            toggle_pin(context, guid, componentState, typeName, {});
+            // A partial pin fills the gaps. Only a second click takes both pins off.
+            if (!pair || componentState != pin_state::PINNED || poseState == pin_state::PINNED) {
+                toggle_pin(context, guid, componentState, typeName, {});
+            }
+            if (pair && (poseState != pin_state::PINNED || componentState == pin_state::PINNED)) {
+                toggle_pin(context, guid, poseState, sprite_rows::ANIMATION, {});
+            }
         }
         const bool removed = draw_component_menu(
           context,
@@ -2826,6 +2861,39 @@ namespace conjure::editor::ui {
               core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", edited}}),
               mObjects.edited ? 0 : support::coalesce_key(guid.to_string(), typeName)
             );
+        }
+        if (picture && (!multi || mSelection->ready(context, id.value()))) {
+            property_marks posePins = {};
+            auto pose = core::json::document::object();
+            if (pair) {
+                const auto read = access::read_component(scene, entity, animation);
+                if (!read.has_value()) {
+                    return;
+                }
+                pose = read.value();
+                const bool addedPose = added_in_play(context, guid, animation);
+                posePins.marks = [&, addedPose](const property_field &field) {
+                    ++mFieldsMarked;
+                    const auto name = sprite_rows::ANIMATION;
+                    const auto &before = marker_of(context, guid, name, &pose).before;
+                    const auto state = field_pin_state(context, guid, poseState, name, field.pointer);
+                    property_field_marks out = {};
+                    out.marks.pinnable = true;
+                    out.marks.pin = state;
+                    out.marks.persisted = state == pin_state::PINNED || state == pin_state::COVERED;
+                    out.marks.changedByPlay = field_changed(context, name, pose, before, field.pointer);
+                    out.changeLabel = CHANGED_TEXT;
+                    out.pinLabel = value_pin_text(state, addedPose);
+                    out.pinItem = addedPose ? PIN_COMPONENT_ITEM : PIN_VALUE_ITEM;
+                    return out;
+                };
+                posePins.pinPressed = [&](const property_field &field) {
+                    toggle_field_pin(context, guid, poseState, sprite_rows::ANIMATION, field);
+                };
+            } else if (props.marks.pinDisabled) {
+                posePins = marks;
+            }
+            sprite_rows::draw(context, section, *mDrawers, mSelection.get(), valueScope, posePins, mSpriteNeedsChoice);
         }
     }
 

@@ -191,6 +191,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/user_paths.h
     core/game_shapes.cpp
     core/game_shapes.h
+    core/sprite_choices.cpp
+    core/sprite_choices.h
     core/user_settings.cpp
     core/view_range.cpp
     core/view_range.h
@@ -749,6 +751,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/property_edit.h
     ui/skylight_rows.cpp
     ui/skylight_rows.h
+    ui/sprite_rows.cpp
+    ui/sprite_rows.h
     ui/volume_rows.cpp
     ui/volume_rows.h
     ui/scene_overlays.cpp

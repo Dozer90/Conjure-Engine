@@ -4,6 +4,7 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/panels/script_rows.h"
+#include "editor/ui/sprite_rows.h"
 
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/editor_context.h"
@@ -14,6 +15,7 @@
 #include "conjure/editor/ui/panels/inspector_panel.h"
 
 #include "conjure/core/log.h"
+#include "conjure/core/string_id.h"
 #include "conjure/ecs/world.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -277,6 +279,10 @@ namespace conjure::editor::ui {
                 continue;
             }
             const auto name = access::component_name(context.components(), ecs::component_id{index});
+            if (name == sprite_rows::ANIMATION && common(context.components().find(
+                  core::string_id(sprite_rows::PICTURE)))) {
+                continue;     // The Sprite section offers the same rows to pictures without a pose.
+            }
             if (name != SCRIPT_SECTION && !entity_level_component(scene, ecs::component_id{index})) {
                 if (++omitted > 1) {
                     mNames += "\n";
@@ -313,6 +319,11 @@ namespace conjure::editor::ui {
     bool inspector_selection::common(ecs::component_id id) const {
         const auto found = mSections.find(id.value);
         return found != mSections.end() && found->second.count == mTargets.size();
+    }
+
+    bool inspector_selection::any_sprite(editor_context &context) const {
+        const auto found = mSections.find(context.components().find(core::string_id(sprite_rows::PICTURE)).value);
+        return found != mSections.end() && found->second.count != 0;
     }
 
     bool inspector_selection::any_in_prefab(const scene::scene &scene) const {

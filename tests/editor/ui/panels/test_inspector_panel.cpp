@@ -25,6 +25,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_pack.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/core/image.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/json.h"
 #include "conjure/core/math.h"
@@ -1061,6 +1062,353 @@ namespace {
 TEST_SUITE("editor/ui/panels/inspector_panel") {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     constexpr std::string_view SCRIPT_SECTION = "conjure.scripting.script_component[0]";
+#endif
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    namespace {
+        constexpr std::string_view POSE = "conjure.renderer.sprite_animation";
+
+        struct sprite_rig {
+            editor_test::headless_editor editor = {};
+            property_drawer_registry drawers = {};
+            inspector_panel panel{drawers};
+            imgui_frame_scope scope{display()};
+            editor_test::ui_kit uiKit{};
+            std::vector<assets::asset_handle> loaded = {};
+
+            void show() {
+                draw(editor, panel, scope);
+                draw(editor, panel, scope);
+            }
+
+            void inspect(const std::string &object) {
+                select(editor, object);
+                show();
+            }
+
+            std::string sheet(std::string_view path = "Fox.png", std::string_view other = "Leap") {
+                core::image image(2, 2);
+                image.set_pixel(1, 0, core::rgba8{255, 255, 255, 255});
+                const auto png = image.encode_png();
+                CONJURE_REQUIRE_OK(png);
+                CONJURE_REQUIRE_OK(editor.context().filesystem().write_file(
+                  std::format("assets://{}", path), png.value()
+                ));
+                const auto still = core::json::object({{"name", "Rest"}, {"first", 1}, {"last", 1}});
+                const auto run = core::json::object({{"name", other}, {"first", 1}, {"last", 2}});
+                const auto cut = core::json::object({
+                  {"x", 2}, {"names", core::json::array({"Stand", other})}, {"clips", core::json::array({still, run})},
+                });
+                const auto imported = editor.ok("asset.import", core::json::object({
+                  {"source", path}, {"options", core::json::object({{"spriteSheet", cut}})},
+                }));
+                const auto id = core::uuid::parse(imported.root()["uuid"].as_string());
+                REQUIRE(id.has_value());
+                auto handle = CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).load_blocking(
+                  *id, assets::blocking_load_warning::EXPECTED
+                );
+                CONJURE_REQUIRE_OK(handle);
+                loaded.push_back(std::move(handle).value());
+                return id->to_string();
+            }
+
+            std::string add(std::string_view texture, std::string_view clip = {}) {
+                const auto object = editor.create_entity("Runner");
+                (void) editor.ok("component.add", core::json::object({
+                  {"entity", object}, {"type", "sprite"}, {"value", core::json::object({{"texture", texture}})},
+                }));
+                if (!clip.empty()) {
+                    (void) editor.ok("component.add", core::json::object({
+                      {"entity", object}, {"type", "sprite_animation"},
+                      {"value", core::json::object({
+                        {"clip", clip}, {"frame", "Stand"}, {"speed", 2}, {"loop", false},
+                      })},
+                    }));
+                }
+                return object;
+            }
+
+            void tick(std::string_view key = "/animated") {
+                const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(SPRITE, key));
+                const auto &box = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::CHECKBOX, row.bounds));
+                activate(editor, panel, scope, box.id);
+            }
+
+            void open_choices(std::string_view key) {
+                const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(SPRITE, key));
+                const auto &button = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::DROPDOWN, row.bounds));
+                activate(editor, panel, scope, button.id);
+            }
+
+            [[nodiscard]] u32 choice(std::string_view name) const {
+                for (const auto &item : record().items()) {
+                    if (item.kind == kit::widget_kind::MENU_ITEM && text_of(item) == name) {
+                        return item.id;
+                    }
+                }
+                return 0;
+            }
+
+            void choose(std::string_view key, std::string_view name) {
+                open_choices(key);
+                const auto id = choice(name);
+                REQUIRE(id != 0);
+                activate(editor, panel, scope, id);
+            }
+
+            void action(std::string_view key, std::string_view item) {
+                open_field_menu(editor, panel, scope, SPRITE, kit::widget_kind::PROPERTY_ROW, key);
+                REQUIRE(can_choose(item));
+                click_menu_item(editor, panel, scope, item);
+            }
+
+            std::string clip(const std::string &guid) {
+                return std::string(value_of(editor, guid, "sprite_animation.clip").root().as_string());
+            }
+        };
+    }
+
+    TEST_CASE("inspector_panel - Add Component offers Sprite alone and preserves standalone animation") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        const auto object = editor.create_entity("Picture");
+        rig.inspect(object);
+        const auto &add = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::ADD_COMPONENT_KEY));
+        activate(editor, rig.panel, rig.scope, add.id);
+        rig.show();
+        expand_component_groups(editor, rig.panel, rig.scope);
+        CHECK(menu_item(POSE) == nullptr);
+        REQUIRE(menu_item(SPRITE) != nullptr);
+        click_menu_item(editor, rig.panel, rig.scope, SPRITE);
+        REQUIRE(section_of(SPRITE) != nullptr);
+        CHECK(row_in(SPRITE, "/frame") == nullptr);
+        REQUIRE(row_in(SPRITE, "/animated") != nullptr);
+        rig.tick();
+        CHECK_FALSE(has_component(editor, object, POSE));
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", object}, {"type", POSE}, {"value", core::json::object({{"clip", "Walk"}})},
+        }));
+        rig.show();
+        CHECK(section_of(POSE) == nullptr);
+        (void) editor.ok("component.remove", core::json::object({{"entity", object}, {"type", SPRITE}}));
+        const auto count = editor.context().undo().cursor();
+        rig.show();
+        REQUIRE(section_of(POSE) != nullptr);
+        CHECK(row_in(POSE, "/clip") != nullptr);
+        CHECK(rig.clip(object) == "Walk");
+        CHECK(editor.context().undo().cursor() == count);
+        (void) editor.ok("component.remove", core::json::object({{"entity", object}, {"type", POSE}}));
+        rig.show();
+        CHECK(section_of(POSE) == nullptr);
+    }
+
+    TEST_CASE("inspector_panel - a still or the first clip adds a pose in the same Undo") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        const auto object = rig.add(rig.sheet());
+        rig.inspect(object);
+        REQUIRE(row_in(SPRITE, "/frame") != nullptr);
+        CHECK_FALSE(has_component(editor, object, POSE));
+        CHECK(row_in(SPRITE, "/speed") == nullptr);
+        const auto count = editor.context().undo().cursor();
+        rig.choose("/frame", "Leap");
+        CHECK(value_of(editor, object, "sprite_animation.frame").root().as_string() == "Leap");
+        CHECK(editor.context().undo().cursor() == count + 1);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(has_component(editor, object, POSE));
+        rig.show();
+        rig.tick();
+        CHECK(editor.context().undo().cursor() == count + 1);
+        CHECK(rig.clip(object) == "Rest");
+        CHECK(section_of(POSE) == nullptr);
+        for (const auto row : {"/frame", "/animated", "/clip", "/speed", "/loop"}) {
+            CHECK(row_in(SPRITE, row) != nullptr);
+        }
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(has_component(editor, object, POSE));
+        (void) editor.ok("history.redo");
+        CHECK(rig.clip(object) == "Rest");
+    }
+
+    TEST_CASE("inspector_panel - Animated remembers the clip per picture across a preferences reload") {
+        const testing::temp_directory directory = {};
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        editor.context().set_user_config_directory(directory.path());
+        editor.context().set_keeps_column_widths(true);
+        const auto fox = rig.sheet();
+        const auto bird = rig.sheet("Bird.png", "Fly");
+        const auto object = rig.add(fox, "Leap");
+        rig.inspect(object);
+        const auto revision = editor.context().undo().cursor();
+        rig.tick();
+        CHECK(editor.context().undo().cursor() == revision + 1);
+        CHECK(rig.clip(object) == core::string_id{}.to_string());
+        CHECK(row_in(SPRITE, "/clip") == nullptr);
+        CHECK(value_of(editor, object, "sprite_animation.frame").root().as_string() == "Stand");
+        CHECK(value_of(editor, object, "sprite_animation.speed").root().as_f32() == 2.0f);
+        CHECK_FALSE(value_of(editor, object, "sprite_animation.loop").root().as_bool());
+        const auto texture = [&](const std::string &id) {
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", object}, {"path", "sprite.texture"}, {"value", id},
+            }));
+            rig.show();
+        };
+        texture(bird);
+        rig.tick();
+        CHECK(rig.clip(object) == "Rest");
+        rig.tick();
+        texture(fox);
+        editor.context().user_settings().spriteClips.clear();
+        editor.context().set_user_settings(load_user_settings(directory.path()).settings);
+        rig.tick();
+        CHECK(rig.clip(object) == "Leap");
+        rig.tick();
+        auto &memory = editor.context().user_settings().spriteClips;
+        REQUIRE(memory.size() == 2);
+        for (auto &entry : memory) {
+            entry.second = "Renamed";
+        }
+        rig.tick();
+        CHECK(rig.clip(object) == core::string_id{}.to_string());
+        rig.choose("/clip", "Rest");
+        CHECK(rig.clip(object) == "Rest");
+    }
+
+    TEST_CASE("inspector_panel - a disabled pose wakes only on a deliberate choice") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        const auto object = rig.add(rig.sheet(), "Leap");
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", object}, {"type", POSE}, {"enabled", false},
+        }));
+        const auto id = editor.context().components().find(core::string_id(POSE));
+        const auto enabled = [&] {
+            return editor.scene().world().is_component_enabled(editor.scene().find_guid(uuid_of(object)), id);
+        };
+        rig.inspect(object);
+        CHECK_FALSE(enabled());
+        const auto count = editor.context().undo().cursor();
+        rig.choose("/frame", "First Frame");
+        CHECK(enabled());
+        CHECK(editor.context().undo().cursor() == count + 1);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(enabled());
+        CHECK(value_of(editor, object, "sprite_animation.frame").root().as_string() == "Stand");
+        CHECK(rig.clip(object) == "Leap");
+    }
+
+    TEST_CASE("inspector_panel - Sprite values copy paste and reset on their own real paths") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        const auto object = rig.add(rig.sheet(), "Leap");
+        rig.inspect(object);
+        capture_clipboard();
+        rig.action("/clip", COPY_VALUE_ITEM);
+        CHECK(gClipboard == "\"Leap\"");
+        rig.action("/frame", PASTE_VALUE_ITEM);
+        CHECK(value_of(editor, object, "sprite_animation.frame").root().as_string() == "Leap");
+        rig.action("/frame", RESET_VALUE_ITEM);
+        CHECK(value_of(editor, object, "sprite_animation.frame").root().as_string() == core::string_id{}.to_string());
+        CHECK(rig.clip(object) == "Leap");
+        gClipboard = "\"Unknown\"";
+        open_field_menu(editor, rig.panel, rig.scope, SPRITE, kit::widget_kind::PROPERTY_ROW, "/clip");
+        CHECK_FALSE(can_choose(PASTE_VALUE_ITEM));
+        close_menu(editor, rig.panel, rig.scope);
+        rig.action("/speed", RESET_VALUE_ITEM);
+        CHECK(value_of(editor, object, "sprite_animation.speed").root().as_f32() == 1.0f);
+        rig.action("/loop", RESET_VALUE_ITEM);
+        CHECK(value_of(editor, object, "sprite_animation.loop").root().as_bool());
+        rig.action("/clip", RESET_VALUE_ITEM);
+        CHECK(row_in(SPRITE, "/loop") == nullptr);
+        (void) editor.ok("history.undo");
+        CHECK(rig.clip(object) == "Leap");
+    }
+
+    TEST_CASE("inspector_panel - mixed Sprites share names and return to their own clips in one Undo") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        const auto first = rig.add(rig.sheet(), "Leap");
+        const auto second = rig.add(rig.sheet("Bird.png", "Fly"), "Fly");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, second})}}));
+        rig.show();
+        CHECK(section_of(POSE) == nullptr);
+        rig.open_choices("/clip");
+        CHECK(rig.choice("Leap") == 0);
+        CHECK(rig.choice("Fly") == 0);
+        REQUIRE(rig.choice("Rest") != 0);
+        activate(editor, rig.panel, rig.scope, rig.choice("Rest"));
+        CHECK(rig.clip(first) == "Rest");
+        CHECK(rig.clip(second) == "Rest");
+        (void) editor.ok("history.undo");
+        rig.show();
+        const auto count = editor.context().undo().cursor();
+        rig.tick();
+        CHECK(editor.context().undo().cursor() == count + 1);
+        CHECK(rig.clip(first) == core::string_id{}.to_string());
+        CHECK(rig.clip(second) == core::string_id{}.to_string());
+        rig.tick();
+        CHECK(editor.context().undo().cursor() == count + 2);
+        CHECK(rig.clip(first) == "Leap");
+        CHECK(rig.clip(second) == "Fly");
+        (void) editor.ok("component.remove", core::json::object({{"entity", first}, {"type", POSE}}));
+        rig.show();
+        rig.tick();
+        CHECK(rig.clip(first) == "Leap");
+        CHECK(rig.clip(second) == "Fly");
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(has_component(editor, first, POSE));
+        CHECK(rig.clip(second) == "Fly");
+    }
+
+    TEST_CASE("inspector_panel - Animated pins Clip and only a kept edit brings its remembered choice home") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        const auto object = rig.add(rig.sheet(), "Leap");
+        rig.inspect(object);
+        for (const bool keep : {false, true}) {
+            (void) editor.ok("play.start");
+            rig.show();
+            rig.tick();
+            CHECK(editor.context().user_settings().spriteClips.empty());
+            if (keep) {
+                alt_click_row(editor, rig.panel, rig.scope, SPRITE, "/animated");
+                REQUIRE(pins(editor).size() == 1);
+                CHECK(pins(editor).front().component == POSE);
+                CHECK(pins(editor).front().pointer == "/clip");
+            }
+            (void) editor.ok("play.stop");
+            CHECK(editor.context().user_settings().spriteClips.size() == (keep ? 1u : 0u));
+            CHECK(rig.clip(object) == (keep ? core::string_id{}.to_string() : "Leap"));
+        }
+        rig.show();
+        rig.tick();
+        CHECK(rig.clip(object) == "Leap");
+    }
+
+    TEST_CASE("inspector_panel - Sprite pin covers its added pose and removing that pin releases both parts") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        const auto object = rig.add(rig.sheet());
+        rig.inspect(object);
+        (void) editor.ok("play.start");
+        rig.show();
+        rig.tick();
+        alt_click_row(editor, rig.panel, rig.scope, SPRITE, "/clip");
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor).front().component == POSE);
+        CHECK(pins(editor).front().scope == persist_scope::COMPONENT);
+        activate(editor, rig.panel, rig.scope, header_pin(SPRITE));
+        REQUIRE(pins(editor).size() == 2);
+        activate(editor, rig.panel, rig.scope, header_pin(SPRITE));
+        CHECK(pins(editor).empty());
+        activate(editor, rig.panel, rig.scope, header_pin(SPRITE));
+        (void) editor.ok("play.stop");
+        CHECK(rig.clip(object) == "Rest");
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(has_component(editor, object, POSE));
+        CHECK(has_component(editor, object, SPRITE));
+    }
 #endif
 
     TEST_CASE("inspector_panel - an unreadable component names the section and gives the reason") {

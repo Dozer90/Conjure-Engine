@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -92,6 +93,8 @@ namespace conjure::editor {
             mutable persist_list mPersist = {};         // live paths follow script instances during Play
             play_edit_log mEdits = {};                  // who changed what in this session (the "Changed by" column)
             edit_origin mUiOrigin = edit_origin::EDITOR;   // what the UI's commands (client 0) are now
+            friend struct sprite_choices;
+            std::map<std::pair<core::uuid, std::string>, std::string> mSpriteClips = {};
             persist_report mLastPersist = {};           // what the last stop() did with them
             std::vector<core::uuid> mTouched = {};      // sorted: entities editor commands changed during play
             // Snapshot components decoded for this play session, by guid and component id.
