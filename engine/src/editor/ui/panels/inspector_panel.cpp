@@ -7,6 +7,7 @@
 #include "editor/kit/widget_look.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/clip_kinds.h"
+#include "editor/ui/component_values.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/skylight_rows.h"
@@ -2066,7 +2067,7 @@ namespace conjure::editor::ui {
             const kit::id_scope pinOwner(mActionScope);
             draw_entity_pin(context, guid, pinButton);
         }
-        draw_settings(settingsButton);
+        draw_settings(context, settingsButton);
 
         if (showPrefab) {
             // The prefab banner, then Revert and Apply side by side. The mockup's Open is left out: the editor cannot
@@ -2187,9 +2188,10 @@ namespace conjure::editor::ui {
         }
     }
 
-    void inspector_panel::draw_settings(const kit::rect &bounds) {
-        // Editor UX round 2, item 12: the inspector's settings, a menu under the button whose one item is Advanced.
+    void inspector_panel::draw_settings(editor_context &context, const kit::rect &bounds) {
+        const kit::id_scope owner(mActionScope);
         if (kit::icon_button(SETTINGS_KEY, settings_props(), bounds)) {
+            mComponentClipboard = component_values::read(context);
             kit::open_popup(SETTINGS_MENU_KEY);
         }
         (void) kit::tooltip(SETTINGS_TEXT);
@@ -2200,6 +2202,8 @@ namespace conjure::editor::ui {
         if (kit::menu_item(ADVANCED_ITEM, {.label = ADVANCED_ITEM, .checked = mAdvanced})) {
             mAdvanced = !mAdvanced;
         }
+        kit::menu_separator();
+        (void) component_values::draw(context, mComponentClipboard, mSelection.get(), {}, {});
     }
 
     void inspector_panel::draw_entity_section(
@@ -3383,6 +3387,7 @@ namespace conjure::editor::ui {
             mMenuAnchor = kit::rect{section.menu_at(), section.menu_at()};
             mMenuOwner = mActionScope;
             mMenuAttachment = attachment;
+            mComponentClipboard = component_values::read(context);
             kit::open_popup(COMPONENT_MENU_KEY);
         } else if (mMenuOwner != mActionScope || mMenuAttachment != attachment) {
             // Section keys repeat across objects and a script slot can acquire another copy of the same class.
@@ -3404,6 +3409,10 @@ namespace conjure::editor::ui {
                 support::fire_command(context, "script.open", open_script_args(entry, true));
             }
         }
+        if (component_values::draw(context, mComponentClipboard, mSelection.get(), typeName, shown)) {
+            return true;
+        }
+        kit::menu_separator();
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);
         const core::result<ecs::component_id> id = access::resolve_component_type(context.components(), typeName);

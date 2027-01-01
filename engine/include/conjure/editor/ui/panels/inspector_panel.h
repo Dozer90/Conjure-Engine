@@ -28,7 +28,8 @@
 // - The entity block shows the object count in place of the name for several objects. Its first row has
 //   the enabled checkbox, the name field (TITLE, 26 px; entity.rename on a commit), while playing or paused the entity
 //   pin (an icon-only button named by its state, with its menu: pin with children, unpin the entity, unpin everything
-//   on it), and always the settings button (an icon button, "Inspector settings") whose menu holds Advanced, a check
+//   on it), and always the settings button (an icon button, "Inspector settings") whose menu offers
+//   Paste Component Values as New and Advanced, a check
 //   item off at every launch (panel state, never saved or on the protocol); for a prefab instance's root the prefab
 //   banner (the prefab's path, kept outside Advanced as it names what Revert and Apply act on, and the overrides
 //   prefab.revert would drop, counted once per scene revision) with Revert (prefab.revert, disabled without an
@@ -44,7 +45,7 @@
 //   the disabled tag are the entity's, which its own pin keeps).
 // - A section per component the entity was given (a script's entries a section each, titled by their class, its
 //   namespace as their tag), with the component's icon where the kit has one, its rows through the drawers and a
-//   context menu (Remove, Copy as JSON) on its header. Asset references show the asset's name outside Advanced and
+//   context menu for component values, Copy as JSON and Remove. Asset references show their name outside Advanced and
 //   their guid in it. The entity's own components (name, guid, parent, disabled, layer, prefab markers) are never
 //   drawn here: the entity block and the Entity section show them.
 // - Add Component groups the types the entity lacks by registration and lists matches as you type.
@@ -158,6 +159,7 @@ namespace conjure::editor::ui {
             scene_edit mSceneEdit = {};
             void draw_scene(editor_context &context);
 
+            core::json::document mComponentClipboard = {};
             kit::rect mMenuAnchor = {};                         // where the open section menu was asked for
             u64 mMenuOwner = 0;
             u64 mMenuAttachment = 0;
@@ -325,7 +327,7 @@ namespace conjure::editor::ui {
         private:
             void draw_entity_block(editor_context &context, kit::property_grid &grid, const core::uuid &guid);
             void draw_entity_pin(editor_context &context, const core::uuid &guid, const kit::rect &bounds);
-            void draw_settings(const kit::rect &bounds);
+            void draw_settings(editor_context &context, const kit::rect &bounds);
             void draw_entity_section(editor_context &context, kit::property_grid &grid, const core::uuid &guid);
             void draw_layer(
               editor_context &context,

@@ -456,7 +456,7 @@ namespace {
         for (const auto &row : record().items()) {
             if (row.kind == kit::widget_kind::MENU_ITEM) {
                 order.emplace_back(text_of(row));
-            } else if (!order.empty() && order.back() == "Copy as JSON" && row.kind == kit::widget_kind::SEPARATOR) {
+            } else if (!order.empty() && order.back() != "Remove" && row.kind == kit::widget_kind::SEPARATOR) {
                 order.emplace_back("|");
             }
         }
@@ -464,7 +464,10 @@ namespace {
         if (script) {
             expected = {"Open Script", "Open in Explorer"};
         }
-        expected.insert(expected.end(), {"Copy as JSON", "|", "Remove"});
+        expected.insert(expected.end(), {
+          "Copy Component Values", "Paste Component Values", "Paste Component Values as New", "|",
+          "Copy as JSON", "|", "Remove",
+        });
         CHECK(order == expected);
         const auto &remove = CONJURE_REQUIRE_NOT_NULL(menu_item(inspector_panel::REMOVE_ITEM));
         CHECK(remove.text == kit::colours_of(kit::tone::ERR).text);
@@ -1060,6 +1063,229 @@ namespace {
 }
 
 TEST_SUITE("editor/ui/panels/inspector_panel") {
+    namespace {
+        constexpr std::string_view COPY_VALUES = "Copy Component Values";
+        constexpr std::string_view PASTE_VALUES = "Paste Component Values";
+        constexpr std::string_view PASTE_NEW = "Paste Component Values as New";
+
+        struct component_menu_rig {
+            editor_test::headless_editor editor = {};
+            property_drawer_registry drawers = {};
+            inspector_panel panel{drawers};
+            imgui_frame_scope scope{display()};
+            editor_test::ui_kit uiKit{};
+
+            component_menu_rig() {
+                capture_clipboard();
+            }
+
+            void refresh() {
+                draw(editor, panel, scope);
+                draw(editor, panel, scope);
+            }
+
+            void inspect(const std::string &guid) {
+                select(editor, guid);
+                refresh();
+            }
+
+            void both(const std::string &one, const std::string &two) {
+                (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({one, two})}}));
+                refresh();
+            }
+
+            void menu(std::string_view section) {
+                const auto &header = CONJURE_REQUIRE_NOT_NULL(section_of(section));
+                right_click(editor, panel, scope, centre_of(header));
+            }
+
+            void settings() {
+                const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::SETTINGS_KEY));
+                activate(editor, panel, scope, button.id);
+                refresh();
+            }
+
+            void choose(std::string_view command) {
+                REQUIRE(can_choose(command));
+                click_menu_item(editor, panel, scope, command);
+                refresh();
+            }
+        };
+    }
+
+    TEST_CASE("inspector_panel - component values use one clipboard snapshot and the local Transform") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        const auto parent = editor.create_entity("Parent");
+        move_to(editor, parent, 80, 0, 0);
+        const auto source = editor.create_entity("Child", parent);
+        const auto other = editor.create_entity("Root");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", source}, {"position", core::json::array({3, 4, 5})},
+          {"rotation", core::json::array({0, 0, 1, 0})}, {"scale", core::json::array({2, 3, 4})},
+        }));
+        rig.inspect(source);
+        rig.menu(TRANSFORM);
+        rig.choose(COPY_VALUES);
+        CHECK(clipboard_json().root()["type"].as_string() == TRANSFORM);
+        const auto expected = value_of(editor, source, TRANSFORM);
+        rig.inspect(other);
+        const auto original = value_of(editor, other, TRANSFORM);
+        const auto cursor = editor.context().undo().cursor();
+        gClipboardReads = 0;
+        rig.menu(TRANSFORM);
+        CHECK_FALSE(can_choose(PASTE_NEW));
+        CHECK(gClipboardReads == 1);
+        gClipboard = "changed in another program";
+        rig.refresh();
+        rig.choose(PASTE_VALUES);
+        CHECK(gClipboardReads == 1);
+        CHECK(value_of(editor, other, TRANSFORM) == expected);
+        CHECK(editor.context().undo().cursor() == cursor + 1);
+        (void) editor.ok("history.undo");
+        CHECK(value_of(editor, other, TRANSFORM) == original);
+        (void) editor.ok("history.redo");
+        CHECK(value_of(editor, other, TRANSFORM) == expected);
+    }
+
+    TEST_CASE("inspector_panel - broken and untyped clipboard text stays silent and cannot paste") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        const auto target = editor.create_entity("Target");
+        rig.inspect(target);
+        SUBCASE("truncated") {
+            gClipboard = "{\"conjureComponentValues\":";
+        }
+        SUBCASE("foreign") {
+            gClipboard = R"({"type":"conjure.scene.local_transform","value":{}})";
+        }
+        SUBCASE("unsupported version") {
+            gClipboard = R"({"conjureComponentValues":2,"type":"conjure.scene.local_transform",)"
+              R"("enabled":true,"value":{"position":[9,9,9]}})";
+        }
+        SUBCASE("unmarked Transform") {
+            rig.menu(TRANSFORM);
+            rig.choose(inspector_panel::COPY_JSON_ITEM);
+        }
+        const auto revision = editor.context().revision();
+        const testing::log_capture logs;
+        rig.menu(TRANSFORM);
+        rig.refresh();
+        CHECK_FALSE(can_choose(PASTE_VALUES));
+        CHECK_FALSE(can_choose(PASTE_NEW));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(editor.context().revision() == revision);
+    }
+
+    TEST_CASE("inspector_panel - Paste as New skips owners and adds one component across the selection") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        const auto first = select_lamp(editor);
+        const auto second = editor.create_entity("Empty");
+        rig.inspect(first);
+        rig.menu(LAMP);
+        rig.choose(COPY_VALUES);
+        rig.both(first, second);
+        rig.menu(TRANSFORM);
+        CHECK_FALSE(can_choose(COPY_VALUES));
+        CHECK_FALSE(can_choose(PASTE_VALUES));
+        const auto cursor = editor.context().undo().cursor();
+        const testing::log_capture logs;
+        rig.choose(PASTE_NEW);
+        CHECK(logs.contains(core::log_level::INFO, "skipped 1 object"));
+        CHECK(value_of(editor, second, LAMP) == value_of(editor, first, LAMP));
+        CHECK(editor.context().undo().cursor() == cursor + 1);
+        (void) editor.ok("history.undo");
+        CHECK(has_component(editor, first, LAMP));
+        CHECK_FALSE(has_component(editor, second, LAMP));
+        (void) editor.ok("history.redo");
+        rig.refresh();
+        rig.settings();
+        CHECK_FALSE(can_choose(PASTE_NEW));
+    }
+
+    TEST_CASE("inspector_panel - Paste as New retains known members beside retired fields") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        register_mixer(editor);
+        const auto [source, target] = create_pair(editor);
+        (void) editor.ok("component.add", core::json::object({{"entity", source}, {"type", MIXER}}));
+        rig.inspect(source);
+        rig.menu(MIXER);
+        rig.choose(COPY_VALUES);
+        auto text = clipboard_json();
+        auto sourceValues = core::json::document::from_value(text.root()["value"]);
+        sourceValues.set("retired", 5);
+        sourceValues.set("tone", core::json::object({{"low", 0.25f}, {"high", 0.75f}, {"old", 8}}));
+        text.set("value", sourceValues);
+        gClipboard = text.to_string();
+        rig.inspect(target);
+        const testing::log_capture logs;
+        rig.settings();
+        CHECK_FALSE(logs.contains("Paste skipped fields"));
+        rig.choose(PASTE_NEW);
+        const auto mixer = value_of(editor, target, MIXER);
+        CHECK(mixer.root()["tone"]["low"].as_f32() == doctest::Approx(0.25f));
+        CHECK(mixer.root()["tone"]["high"].as_f32() == doctest::Approx(0.75f));
+        CHECK(logs.contains(core::log_level::WARN, "Paste skipped fields no longer present: retired, tone.old"));
+    }
+
+    TEST_CASE("inspector_panel - pasting shared component values is atomic even when Undo refuses") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        const auto [left, right] = create_pair(editor);
+        const auto source = editor.create_entity("Source");
+        move_to(editor, source, 7, 0, 0);
+        move_to(editor, left, 1, 0, 0);
+        move_to(editor, right, 2, 0, 0);
+        rig.inspect(source);
+        rig.menu(TRANSFORM);
+        rig.choose(COPY_VALUES);
+        rig.both(left, right);
+        bool refuse = false;
+        SUBCASE("both fit") {}
+        SUBCASE("no room for the step") {
+            editor.context().undo().set_size_limit(1);
+            refuse = true;
+        }
+        const auto cursor = editor.context().undo().cursor();
+        rig.menu(TRANSFORM);
+        rig.choose(PASTE_VALUES);
+        if (!refuse) {
+            CHECK(position_of(editor, left).root()[0].as_f32() == doctest::Approx(7.0f));
+            CHECK(position_of(editor, right).root()[0].as_f32() == doctest::Approx(7.0f));
+            CHECK(editor.context().undo().cursor() == cursor + 1);
+            (void) editor.ok("history.undo");
+        }
+        CHECK(editor.context().undo().cursor() == cursor);
+        CHECK(position_of(editor, left).root()[0].as_f32() == doctest::Approx(1.0f));
+        CHECK(position_of(editor, right).root()[0].as_f32() == doctest::Approx(2.0f));
+    }
+
+    TEST_CASE("inspector_panel - Stop keeps only the pinned part of a pasted Transform") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        const auto source = editor.create_entity("Source");
+        const auto target = editor.create_entity("Target");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", source}, {"position", core::json::array({3, 0, 0})}, {"scale", core::json::array({4, 4, 4})},
+        }));
+        rig.inspect(source);
+        rig.menu(TRANSFORM);
+        rig.choose(COPY_VALUES);
+        rig.inspect(target);
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.persist", core::json::object({{"entity", target}, {"path", "transform.position"}}));
+        rig.refresh();
+        rig.menu(TRANSFORM);
+        rig.choose(PASTE_VALUES);
+        CHECK(value_of(editor, target, "transform.scale").root()[0].as_f32() == doctest::Approx(4.0f));
+        (void) editor.ok("play.stop");
+        CHECK(position_of(editor, target).root()[0].as_f32() == doctest::Approx(3.0f));
+        CHECK(value_of(editor, target, "transform.scale").root()[0].as_f32() == doctest::Approx(1.0f));
+    }
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     constexpr std::string_view SCRIPT_SECTION = "conjure.scripting.script_component[0]";
 #endif
@@ -1166,6 +1392,111 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
                 return std::string(value_of(editor, guid, "sprite_animation.clip").root().as_string());
             }
         };
+    }
+
+    TEST_CASE("inspector_panel - Paste Component Values transfers both Sprite parts and their switches") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        capture_clipboard();
+        const auto texture = rig.sheet();
+        const auto source = rig.add(texture, "Leap");
+        const auto target = rig.add(texture);
+        for (const auto type : {SPRITE, POSE}) {
+            (void) editor.ok("component.set_enabled", core::json::object({
+              {"entity", source}, {"type", type}, {"enabled", false},
+            }));
+        }
+        rig.inspect(source);
+        right_click(editor, rig.panel, rig.scope, centre_of(CONJURE_REQUIRE_NOT_NULL(section_of(SPRITE))));
+        SUBCASE("marked") {
+            click_menu_item(editor, rig.panel, rig.scope, COPY_VALUES);
+        }
+        SUBCASE("pair from Copy as JSON") {
+            click_menu_item(editor, rig.panel, rig.scope, inspector_panel::COPY_JSON_ITEM);
+        }
+        rig.inspect(target);
+        const auto cursor = editor.context().undo().cursor();
+        right_click(editor, rig.panel, rig.scope, centre_of(CONJURE_REQUIRE_NOT_NULL(section_of(SPRITE))));
+        REQUIRE(can_choose(PASTE_VALUES));
+        click_menu_item(editor, rig.panel, rig.scope, PASTE_VALUES);
+        const auto enabled = [&](std::string_view type) {
+            const auto id = editor.context().components().find(core::string_id(type));
+            return editor.scene().world().is_component_enabled(editor.scene().find_guid(uuid_of(target)), id);
+        };
+        CHECK_FALSE(enabled(SPRITE));
+        CHECK_FALSE(enabled(POSE));
+        CHECK(value_of(editor, target, POSE) == value_of(editor, source, POSE));
+        CHECK(editor.context().undo().cursor() == cursor + 1);
+        (void) editor.ok("history.undo");
+        CHECK(enabled(SPRITE));
+        CHECK_FALSE(has_component(editor, target, POSE));
+        (void) editor.ok("history.redo");
+        CHECK(rig.clip(target) == "Leap");
+    }
+
+    TEST_CASE("inspector_panel - a pasted still clears only Clip and remembers it on the Sprite") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        capture_clipboard();
+        const auto texture = rig.sheet();
+        const auto still = rig.add(texture);
+        const auto running = rig.add(texture, "Leap");
+        rig.inspect(still);
+        right_click(editor, rig.panel, rig.scope, centre_of(CONJURE_REQUIRE_NOT_NULL(section_of(SPRITE))));
+        click_menu_item(editor, rig.panel, rig.scope, COPY_VALUES);
+        rig.inspect(running);
+        right_click(editor, rig.panel, rig.scope, centre_of(CONJURE_REQUIRE_NOT_NULL(section_of(SPRITE))));
+        click_menu_item(editor, rig.panel, rig.scope, PASTE_VALUES);
+        const auto data = value_of(editor, running, POSE);
+        CHECK(rig.clip(running) == core::string_id{}.to_string());
+        CHECK(data.root()["speed"].as_f32() == doctest::Approx(2.0f));
+        CHECK_FALSE(data.root()["loop"].as_bool(true));
+        CHECK(data.root()["frame"].as_string() == "Stand");
+        rig.show();
+        rig.tick();
+        CHECK(rig.clip(running) == "Leap");
+    }
+
+    TEST_CASE("inspector_panel - adding Sprite values on a prefab keeps the asset link and can be reverted") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        capture_clipboard();
+        const auto source = rig.add(rig.sheet(), "Leap");
+        const auto target = editor.create_entity("Fox");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", target}, {"path", "prefabs/fox"}}));
+        rig.inspect(source);
+        right_click(editor, rig.panel, rig.scope, centre_of(CONJURE_REQUIRE_NOT_NULL(section_of(SPRITE))));
+        click_menu_item(editor, rig.panel, rig.scope, COPY_VALUES);
+        rig.inspect(target);
+        const auto &settings = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::SETTINGS_KEY));
+        activate(editor, rig.panel, rig.scope, settings.id);
+        click_menu_item(editor, rig.panel, rig.scope, PASTE_NEW);
+        CHECK(rig.clip(target) == "Leap");
+        rig.show();
+        const auto &revert = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::REVERT_PREFAB_KEY));
+        activate(editor, rig.panel, rig.scope, revert.id);
+        CHECK_FALSE(has_component(editor, target, SPRITE));
+        CHECK_FALSE(has_component(editor, target, POSE));
+    }
+
+    TEST_CASE("inspector_panel - paste names a missing Sprite texture once and retains its guid") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        const auto [source, target] = create_pair(editor);
+        const auto missing = editor.create_entity("Not an asset");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", source}, {"type", "sprite"}, {"value", core::json::object({{"texture", missing}})},
+        }));
+        rig.inspect(source);
+        rig.menu(SPRITE);
+        rig.choose(COPY_VALUES);
+        rig.inspect(target);
+        const testing::log_capture logs;
+        rig.settings();
+        CHECK_FALSE(logs.contains("Pasted with missing references"));
+        rig.choose(PASTE_NEW);
+        CHECK(value_of(editor, target, SPRITE).root()["texture"].as_string() == missing);
+        CHECK(logs.contains(core::log_level::WARN, "Pasted with missing references: texture (" + missing));
     }
 
     TEST_CASE("inspector_panel - Add Component offers Sprite alone and preserves standalone animation") {
@@ -5300,6 +5631,180 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
         FAIL("missing choice ", text);
         return 0;
+    }
+
+    TEST_CASE("inspector_panel - script paste updates the chosen class alone with its own switch") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        load_script_classes(editor, {declared_class("Other", {{"Count"}}), declared_class("Run", {{"Speed"}})});
+        const auto [source, target] = create_pair(editor);
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", source}, {"className", "Run"}, {"fields", core::json::object({{"Speed", 7}})},
+        }));
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", source}, {"type", "script"}, {"script", 0}, {"enabled", false},
+        }));
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", target}, {"className", "Other"}, {"fields", core::json::object({{"Count", 9}})},
+        }));
+        (void) editor.ok("script.attach", core::json::object({{"entity", target}, {"className", "Run"}}));
+        rig.inspect(source);
+        rig.menu(SCRIPT_SECTION);
+        SUBCASE("marked") { rig.choose(COPY_VALUES); }
+        SUBCASE("one script from Copy as JSON") { rig.choose(inspector_panel::COPY_JSON_ITEM); }
+        rig.inspect(target);
+        rig.menu(SCRIPT_SECTION);
+        CHECK_FALSE(can_choose(PASTE_VALUES));
+        CHECK_FALSE(can_choose(PASTE_NEW));
+        const auto copied = gClipboard;
+        rig.choose(inspector_panel::COPY_JSON_ITEM);
+        gClipboard = copied;
+        rig.menu("conjure.scripting.script_component[1]");
+        const auto cursor = editor.context().undo().cursor();
+        rig.choose(PASTE_VALUES);
+        const auto after = value_of(editor, target, SCRIPT);
+        CHECK(after.root()["scripts"][0]["fields"]["Count"].as_i64() == 9);
+        CHECK(after.root()["scripts"][1]["fields"]["Speed"].as_i64() == 7);
+        CHECK_FALSE(after.root()["scripts"][1]["enabled"].as_bool(true));
+        CHECK(editor.context().undo().cursor() == cursor + 1);
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(own_fields(editor, target, 1).root().contains("Speed"));
+        CHECK(value_of(editor, target, SCRIPT).root()["scripts"][1]["enabled"].as_bool(true));
+    }
+
+    TEST_CASE("inspector_panel - Paste as New counts the script even when disabled or missing") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        register_script_class(editor, "Game.Run", {"Speed"});
+        const auto [source, target] = create_pair(editor);
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", source}, {"className", "Game.Run"}, {"fields", core::json::object({{"Speed", 7}})},
+        }));
+        rig.inspect(source);
+        rig.menu(SCRIPT_SECTION);
+        rig.choose(COPY_VALUES);
+        SUBCASE("disabled") {
+            (void) editor.ok("component.set_enabled", core::json::object({
+              {"entity", source}, {"type", "script"}, {"script", 0}, {"enabled", false},
+            }));
+        }
+        SUBCASE("missing") { load_script_classes(editor, {}); }
+        rig.both(source, target);
+        rig.menu(TRANSFORM);
+        const auto cursor = editor.context().undo().cursor();
+        rig.choose(PASTE_NEW);
+        CHECK(value_of(editor, source, SCRIPT).root()["scripts"].size() == 1);
+        CHECK(own_fields(editor, target).root()["Speed"].as_i64() == 7);
+        CHECK(editor.context().undo().cursor() == cursor + 1);
+        rig.inspect(source);
+        rig.settings();
+        CHECK_FALSE(can_choose(PASTE_NEW));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(has_component(editor, target, SCRIPT));
+    }
+
+    TEST_CASE("inspector_panel - Paste as New adds a different script beside the existing one") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        load_script_classes(editor, {declared_class("Run", {{"Speed"}}), declared_class("Turn", {{"Angle"}})});
+        const auto [source, target] = create_pair(editor);
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", source}, {"className", "Run"}, {"fields", core::json::object({{"Speed", 7}})},
+        }));
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", target}, {"className", "Turn"}, {"fields", core::json::object({{"Angle", 8}})},
+        }));
+        rig.inspect(source);
+        rig.menu(SCRIPT_SECTION);
+        rig.choose(COPY_VALUES);
+        rig.inspect(target);
+        rig.menu(SCRIPT_SECTION);
+        CHECK_FALSE(can_choose(PASTE_VALUES));
+        rig.choose(PASTE_NEW);
+        CHECK(own_fields(editor, target, 0).root()["Angle"].as_i64() == 8);
+        CHECK(own_fields(editor, target, 1).root()["Speed"].as_i64() == 7);
+        (void) editor.ok("history.undo");
+        CHECK(value_of(editor, target, SCRIPT).root()["scripts"].size() == 1);
+        CHECK(own_fields(editor, target).root()["Angle"].as_i64() == 8);
+    }
+
+    TEST_CASE("inspector_panel - a script paste after reload names retired fields on one line") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        register_script_class(editor, "Run", {"Speed", "Old", "Older"});
+        const auto [source, target] = create_pair(editor);
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", source}, {"className", "Run"},
+          {"fields", core::json::object({{"Speed", 2}, {"Old", 8}, {"Older", 6}})},
+        }));
+        rig.inspect(source);
+        rig.menu(SCRIPT_SECTION);
+        rig.choose(COPY_VALUES);
+        register_script_class(editor, "Run", {"Speed"});
+        rig.inspect(target);
+        const testing::log_capture logs;
+        rig.settings();
+        CHECK_FALSE(logs.contains("Paste skipped fields"));
+        rig.choose(PASTE_NEW);
+        CHECK(own_fields(editor, target) == core::json::object({{"Speed", 2}}));
+        CHECK(logs.contains(core::log_level::WARN, "Paste skipped fields no longer present: Old, Older"));
+    }
+
+    TEST_CASE("inspector_panel - script object values travel by guid including lists and never paste local handles") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        using kind = scripting::script_field_kind;
+        load_script_classes(editor, {declared_class("Link", {
+          {"Target", kind::ENTITY}, {"Links", kind::LIST, "[]", false, kind::ENTITY},
+        })});
+        const auto [source, target] = create_pair(editor);
+        const auto door = editor.create_entity("Door");
+        const auto handle = editor.scene().find_guid(uuid_of(door)).to_u64();
+        (void) editor.ok("script.attach", core::json::object({
+          {"entity", source}, {"className", "Link"},
+          {"fields", core::json::object({{"Target", handle}, {"Links", core::json::array({handle, 0})}})},
+        }));
+        rig.inspect(source);
+        rig.menu(SCRIPT_SECTION);
+        SUBCASE("unmarked packed handles cannot cross scenes") {
+            rig.choose(inspector_panel::COPY_JSON_ITEM);
+            rig.inspect(target);
+            rig.settings();
+            CHECK_FALSE(can_choose(PASTE_NEW));
+        }
+        SUBCASE("a script reload must not turn an old packed handle into a number") {
+            rig.choose(inspector_panel::COPY_JSON_ITEM);
+            load_script_classes(editor, {declared_class("Link", {{"Target", kind::INT64}})});
+            rig.inspect(target);
+            rig.settings();
+            CHECK_FALSE(can_choose(PASTE_NEW));
+        }
+        SUBCASE("missing in the destination") {
+            rig.choose(COPY_VALUES);
+            const auto text = clipboard_json();
+            CHECK(text.root()["value"]["fields"]["Target"].as_string() == door);
+            CHECK(text.root()["value"]["fields"]["Links"][0].as_string() == door);
+            (void) editor.ok("entity.destroy", core::json::object({{"entity", door}}));
+            rig.inspect(target);
+            const testing::log_capture logs;
+            rig.settings();
+            CHECK_FALSE(logs.contains("Pasted with missing references"));
+            rig.choose(PASTE_NEW);
+            const auto fields = own_fields(editor, target);
+            CHECK(fields.root()["Target"].as_u64() != 0);
+            CHECK(fields.root()["Links"][0].as_u64() == fields.root()["Target"].as_u64());
+            CHECK(fields.root()["Links"][1].as_u64(1) == 0);
+            CHECK(logs.contains(core::log_level::WARN, "Links (" + door + "), Target (" + door + ")"));
+            CHECK(text_of(script_control("Target", kit::widget_kind::DROPDOWN)).find("Missing Object") !=
+              std::string_view::npos);
+        }
+        SUBCASE("the target still exists") {
+            rig.choose(COPY_VALUES);
+            rig.inspect(target);
+            rig.settings();
+            rig.choose(PASTE_NEW);
+            CHECK(own_fields(editor, target).root()["Target"].as_u64() == handle);
+        }
     }
 
     struct script_list_rig {
@@ -11124,6 +11629,33 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
 #endif
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("inspector_panel - a pasted joint names a missing partner instead of connecting to the world") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        const auto [source, target] = create_pair(editor);
+        const auto frame = editor.create_entity("Frame");
+        (void) editor.ok("component.add", core::json::object({
+          {"entity", source}, {"type", "joint"}, {"value", core::json::object({{"other", frame}, {"toWorld", false}})},
+        }));
+        constexpr std::string_view JOINT = "conjure.physics.joint";
+        rig.inspect(source);
+        rig.menu(JOINT);
+        rig.choose(COPY_VALUES);
+        (void) editor.ok("entity.destroy", core::json::object({{"entity", frame}}));
+        rig.inspect(target);
+        const testing::log_capture logs;
+        rig.settings();
+        CHECK_FALSE(logs.contains("Pasted with missing references"));
+        rig.choose(PASTE_NEW);
+        const auto joint = value_of(editor, target, JOINT);
+        CHECK(joint.root()["other"].is_null());
+        CHECK_FALSE(joint.root()["toWorld"].as_bool(true));
+        CHECK(logs.contains(core::log_level::WARN, "Pasted with missing references: Other (" + frame));
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(JOINT, "/other"));
+        const auto &field = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::DROPDOWN, row.bounds));
+        CHECK(text_of(field).find("Missing Object") != std::string_view::npos);
+    }
+
     TEST_CASE("inspector_panel - a deleted joint partner shows Missing Object until Undo restores the link") {
         editor_test::headless_editor editor = {};
         const auto door = editor.create_entity("Door");

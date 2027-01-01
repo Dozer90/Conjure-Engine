@@ -751,6 +751,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/property_edit.h
     ui/skylight_rows.cpp
     ui/skylight_rows.h
+    ui/component_values.h
+    ui/component_values.cpp
     ui/sprite_rows.cpp
     ui/sprite_rows.h
     ui/volume_rows.cpp
