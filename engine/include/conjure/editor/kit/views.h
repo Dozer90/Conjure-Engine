@@ -1054,7 +1054,8 @@ namespace conjure::editor::kit {
     /// with a least size at 100 %, as a column template's "150" and "1fr" give: row_layout::from_template), how its
     /// header and text cells align, and whether a click on its header sorts by it and a drag of its header's trailing
     /// edge resizes it (FIXED and FIT columns: a FILL column takes what the others leave, so a column after the FILL
-    /// one is resized by its leading edge, the boundary that moves).
+    /// one is resized by its leading edge, the boundary that moves). 'least' is for a table too narrow for all its
+    /// columns: on the FILL column the width the others leave it, on another column how narrow it gets for that.
     /// </summary>
     struct table_column {
         std::string_view header = {};
@@ -1062,7 +1063,15 @@ namespace conjure::editor::kit {
         text_align align = text_align::LEFT;
         bool sortable = false;
         bool resizable = false;
+        f32 least = 0.0f;                       // pixels at 100 %; 0: a FILL column's is its track's or
+                                                // TABLE_MIN_COLUMN, and another column never gives way
     };
+
+    /// <summary>
+    /// The width, in pixels at 100 %, the other columns leave the FILL column 'column' while they can: the most of its
+    /// 'least', its track's size and TABLE_MIN_COLUMN.
+    /// </summary>
+    [[nodiscard]] CONJURE_API f32 fill_least(const table_column &column) noexcept;
 
     /// <summary>
     /// A sort order.
@@ -1092,10 +1101,10 @@ namespace conjure::editor::kit {
     /// Where a table's columns land across 'width' from 'origin': PAD_CONTROL at both ends and GAP_LOG (10) between
     /// columns, each column its track at the tokens' scale, or its width in 'widths' (pixels at 100 %, one per column)
     /// where that is above 0: the width the user dragged it to. Where the dragged widths would leave a FILL column
-    /// under its least (TABLE_MIN_COLUMN, or its track's own where it is more; a table narrowed after a drag), the
-    /// columns dragged wider than their track are placed narrower, each giving back in proportion to what it was
-    /// widened by, down to its track at most, until every FILL column has its least; 'widths' itself is unchanged,
-    /// so they come back as the table widens again. Pure.
+    /// under its least (fill_least; a table narrowed after a drag), the columns dragged wider than their track are
+    /// placed narrower, each giving back in proportion to what it was widened by, down to its track at most, until
+    /// every FILL column has its least. Where that is not enough, the columns with a 'least' narrow to it, the last
+    /// one first. 'widths' itself is unchanged, so they come back as the table widens again. Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API row_arrangement arrange_columns(
       std::span<const table_column> columns,

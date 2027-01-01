@@ -592,12 +592,13 @@ namespace conjure::editor::kit {
             {"entryPressed", "A history entry clicked (history look)."},
         }};
 
-        constexpr std::array<prop_desc, 5> TABLE_COLUMN_PROPS = {{
+        constexpr std::array<prop_desc, 6> TABLE_COLUMN_PROPS = {{
             {"header", STRING, "", {}, BOUND, "The header cell's text."},
             {"track", RECORD, "{}", {}, FIXED, "The column's width: fixed, fit or fill (a slot)."},
             {"align", ENUM, "left", TEXT_ALIGNS, FIXED, "The cells' alignment."},
             {"sortable", BOOL, "false", {}, FIXED, "A click on the header sorts by the column."},
             {"resizable", BOOL, "false", {}, FIXED, "The header's ruled edge drags the width."},
+            {"least", NUMBER, "0", {}, FIXED, "How narrow it gets where the table is too narrow; 0: it stays."},
         }};
 
         constexpr std::array<item_desc, 1> TABLE_VIEW_ITEMS = {{

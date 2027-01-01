@@ -9,10 +9,12 @@
 #include "editor_test_support.h"
 
 #include "kit/support/kit_test_support.h"
+#include "kit/text/bundled_font_support.h"
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
 #include "editor/kit/edit_session.h"
+#include "editor/kit/typography.h"
 #include "editor/ui/panels/asset_tile.h"
 
 #include "conjure/assets/asset_database.h"
@@ -7050,6 +7052,72 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         panel.set_open(true);
         frames(scope, panel, editor, 2);
         CHECK(header(false)[2].bounds.width() == doctest::Approx(140.0f));
+    }
+
+    TEST_CASE("asset_browser_panel - #538 a narrow list shows at least 12 letters of a name, a wide one is as before") {
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
+        editor_test::headless_editor editor = {};
+        constexpr std::string_view NAME = "abcdefghijklmnopqrstuvwxyz.png";
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / NAME);
+        (void) editor.ok("asset.import", core::json::object({{"source", std::string(NAME)}}));
+        for (const f32 scale : {1.0f, 2.0f}) {
+            CAPTURE(scale);
+            asset_browser_panel panel = {};
+            imgui_frame_scope scope(math::vec2(2000.0f, 1200.0f));
+            editor_test::ui_kit uiKit;
+            const theme &midnight = editor.context().themes().active();
+            uiKit.kit().apply_theme(midnight, scale);
+            const std::array<std::filesystem::path, 1> folders = {fonts};
+            CONJURE_REQUIRE_OK(uiKit.kit().type().try_rebuild(midnight, scale, folders));
+            uiKit.kit().set_metrics(nullptr);
+            frames(scope, panel, editor, 2);
+            const auto draw_at = [&](f32 width) {
+                for (int frame = 0; frame < 3; ++frame) {
+                    panel.update(editor.context());
+                    scope.begin_frame();
+                    {
+                        const editor_test::kit_frame kitFrame(editor.context());
+                        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                        ImGui::SetNextWindowSize(ImVec2(width, 500.0f * scale), ImGuiCond_Always);
+                        panel.draw(editor.context());
+                    }
+                    scope.end_frame();
+                }
+            };
+            const auto columns = [] {
+                std::vector<kit::rect> found = {};
+                for (const kit::record_item &item : items_of(kit::widget_kind::TABLE_HEADER)) {
+                    if (record().key_of(item) != "resize") {
+                        found.push_back(item.bounds);
+                    }
+                }
+                REQUIRE(found.size() == 3);
+                return found;
+            };
+            const auto letters = [&] {
+                const std::optional<usize> row = listed_row(NAME);
+                REQUIRE(row.has_value());
+                const kit::rect name = columns().front();
+                kit::rect cell = items_of(kit::widget_kind::TABLE_ROW)[*row].bounds;
+                cell.min.x = name.min.x;
+                cell.max.x = name.max.x;
+                return glyph_widths_in(cell, uiKit.kit().tokens().colour(kit::colour_token::BODY_TEXT)).size();
+            };
+            // The owner's picture of 1 January: a panel 567 px wide at 100 %, the tree open beside the list.
+            draw_at(567.0f * scale);
+            CHECK(columns()[0].width() >= 159.0f * scale);
+            CHECK(columns()[1].width() >= 63.0f * scale);
+            CHECK(columns()[1].width() < 180.0f * scale);
+            CHECK(columns()[2].width() == doctest::Approx(64.0f * scale));
+            const usize shown = letters();
+            CHECK(shown >= 12);
+            CHECK(shown < NAME.size());
+            // Wide enough for everything, Type and Status have their full widths and the name is whole.
+            draw_at(980.0f * scale);
+            CHECK(columns()[1].width() == doctest::Approx(180.0f * scale));
+            CHECK(columns()[2].width() == doctest::Approx(110.0f * scale));
+            CHECK(letters() == NAME.size());
+        }
     }
 
     TEST_CASE("asset_browser_panel - in the gap before Type or Status a row keeps its menu and its uuid tooltip") {

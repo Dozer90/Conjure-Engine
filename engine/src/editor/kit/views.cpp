@@ -65,7 +65,8 @@ namespace conjure::editor::kit {
         /// <summary>
         /// A row of columns before it is placed (arrange_columns, arrange_log_line): each column's slot (a dragged
         /// column FIXED at its dragged width), its own width (what it has undragged; its slot's size where it is not
-        /// dragged) and, for a FILL column, its least.
+        /// dragged) and its least: what a FILL column asks the others to leave it, and how narrow another column gets
+        /// to leave it that (its own width where it never gives way).
         /// </summary>
         struct column_plan {
             std::array<slot, MAX_ROW_SLOTS> slots = {};
@@ -73,7 +74,11 @@ namespace conjure::editor::kit {
             std::array<f32, MAX_ROW_SLOTS> least = {};
             usize count = 0;
 
-            void add(const slot &value, f32 ownWidth, f32 leastWidth = 0.0f) noexcept {
+            void add(const slot &value, f32 ownWidth) noexcept {
+                add(value, ownWidth, ownWidth);
+            }
+
+            void add(const slot &value, f32 ownWidth, f32 leastWidth) noexcept {
                 if (count >= MAX_ROW_SLOTS) {
                     return;
                 }
@@ -112,10 +117,11 @@ namespace conjure::editor::kit {
         /// dragged wider than their own would leave a FILL column under its least, they give back what they were
         /// widened by, each in proportion to it, until every FILL column has its own least (the row shares its free
         /// width among them by weight) or every dragged column is back to its own width, never narrower. So the FILL
-        /// column keeps its least and the grips stay in view wherever the undragged columns fit; a row too narrow even
-        /// for those is laid out as if nothing were dragged wider. Only the layout gives the width back: the widths
-        /// the user dragged to are kept, and come back as the row widens again (as a property grid's label column).
-        /// An infinite 'width' places the plan as it is.
+        /// column keeps its least and the grips stay in view wherever the undragged columns fit. A row too narrow even
+        /// for those narrows the columns that have a least (#538, table_column::least), the last one first, each down
+        /// to it; what is missing after that the FILL column goes without. Only the layout gives the width back: the
+        /// widths the user dragged to are kept, and come back as the row widens again (as a property grid's label
+        /// column). An infinite 'width' places the plan as it is.
         /// </summary>
         [[nodiscard]] row_layout fitted_row(column_plan plan, f32 width, const token_set &tokens) noexcept {
             const row_layout row = row_of(plan, tokens);
@@ -124,15 +130,17 @@ namespace conjure::editor::kit {
             }
             f32 weights = 0.0f;
             f32 widened = 0.0f;
+            f32 spare = 0.0f;
             for (usize index = 0; index < row.size(); ++index) {
                 const slot &placed = row.at(index);
                 if (placed.kind == slot_kind::FILL) {
                     weights += placed.weight;
                 } else {
                     widened += std::max(0.0f, placed.size - plan.own[index]);
+                    spare += std::max(0.0f, std::min(placed.size, plan.own[index]) - plan.least[index]);
                 }
             }
-            if (!(weights > 0.0f) || !(widened > 0.0f)) {
+            if (!(weights > 0.0f) || !(widened + spare > 0.0f)) {
                 return row;
             }
             // The free width the row needs for each FILL column to come to its least, from which the row's own falls
@@ -149,11 +157,20 @@ namespace conjure::editor::kit {
             if (!(shortfall > 0.0f)) {
                 return row;
             }
-            const f32 share = std::min(shortfall, widened) / widened;
+            const f32 share = widened > 0.0f ? std::min(shortfall, widened) / widened : 0.0f;
             for (usize index = 0; index < row.size(); ++index) {
                 const slot &placed = row.at(index);
                 if (placed.kind != slot_kind::FILL) {
                     plan.slots[index].size = placed.size - std::max(0.0f, placed.size - plan.own[index]) * share;
+                }
+            }
+            f32 missing = shortfall - widened * share;
+            for (usize index = plan.count; index-- > 0 && missing > 0.0f;) {
+                slot &column = plan.slots[index];
+                if (column.kind != slot_kind::FILL) {
+                    const f32 given = std::min(missing, std::max(0.0f, column.size - plan.least[index]));
+                    column.size -= given;
+                    missing -= given;
                 }
             }
             return row_of(plan, tokens);
@@ -432,6 +449,10 @@ namespace conjure::editor::kit {
     /*===========================================================================*/
     // Table columns
 
+    f32 fill_least(const table_column &column) noexcept {
+        return std::max({TABLE_MIN_COLUMN, column.track.size, column.least});
+    }
+
     row_arrangement arrange_columns(
       std::span<const table_column> columns,
       f32 origin,
@@ -444,25 +465,23 @@ namespace conjure::editor::kit {
         for (usize index = 0; index < count; ++index) {
             const table_column &column = columns[index];
             const f32 own = view_px(std::max(0.0f, column.track.size), tokens);
+            const f32 least = column.least > 0.0f ? view_px(column.least, tokens) : own;
             const f32 dragged = index < widths.size() ? widths[index] : 0.0f;
             if (std::isfinite(dragged) && dragged > 0.0f && column.track.kind != slot_kind::FILL) {
-                plan.add(slot{slot_kind::FIXED, view_px(std::max(dragged, TABLE_MIN_COLUMN), tokens), 1.0f}, own);
+                const f32 shown = view_px(std::max(dragged, TABLE_MIN_COLUMN), tokens);
+                plan.add(slot{slot_kind::FIXED, shown, 1.0f}, own, least);
                 continue;
             }
             switch (column.track.kind) {
                 case slot_kind::FILL:
-                    plan.add(
-                      slot{slot_kind::FILL, own, column.track.weight},
-                      own,
-                      view_px(std::max(TABLE_MIN_COLUMN, column.track.size), tokens)
-                    );
+                    plan.add(slot{slot_kind::FILL, own, column.track.weight}, own, view_px(fill_least(column), tokens));
                     break;
                 case slot_kind::FIT:
-                    plan.add(slot{slot_kind::FIT, own, 1.0f}, own);
+                    plan.add(slot{slot_kind::FIT, own, 1.0f}, own, least);
                     break;
                 case slot_kind::FIXED:
                 default:
-                    plan.add(slot{slot_kind::FIXED, own, 1.0f}, own);
+                    plan.add(slot{slot_kind::FIXED, own, 1.0f}, own, least);
                     break;
             }
         }

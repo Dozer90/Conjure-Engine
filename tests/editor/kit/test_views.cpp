@@ -597,6 +597,16 @@ namespace {
     };
 
     /// <summary>
+    /// The Assets list's columns (asset_browser_panel, #538): Name takes what the others leave and asks for 160, Type
+    /// and Status give way down to 64.
+    /// </summary>
+    constexpr std::array<table_column, 3> ASSET_COLUMNS = {{
+        {.header = "Name", .track = {slot_kind::FILL, 0.0f, 1.0f}, .least = 160.0f},
+        {.header = "Type", .track = {slot_kind::FIXED, 180.0f}, .resizable = true, .least = 64.0f},
+        {.header = "Status", .track = {slot_kind::FIXED, 110.0f}, .resizable = true, .least = 64.0f},
+    }};
+
+    /// <summary>
     /// The Persist table of the mockup (3.16.3): entity, value, the edit before to now, changed by, and an unpin icon
     /// button, on the template "150 170 1fr 150 26".
     /// </summary>
@@ -1066,6 +1076,96 @@ TEST_SUITE("editor/kit/views") {
         CHECK(shared.box(2).extent >= 40.0f);
         CHECK(shared.box(2).end() == doctest::Approx(290.0f));
         CHECK(shared.box(0).extent == doctest::Approx(300.0f - 20.0f - 20.0f - 4.0f * TABLE_MIN_COLUMN - 40.0f));
+    }
+
+    TEST_CASE("fill_least - the most of a FILL column's least, its track's size and TABLE_MIN_COLUMN") {
+        const auto least_of = [](f32 track, f32 least) {
+            return fill_least(table_column{.header = "Name", .track = {slot_kind::FILL, track, 1.0f}, .least = least});
+        };
+        CHECK(least_of(0.0f, 0.0f) == TABLE_MIN_COLUMN);
+        CHECK(least_of(0.0f, TABLE_MIN_COLUMN - 4.0f) == TABLE_MIN_COLUMN);
+        CHECK(least_of(40.0f, 0.0f) == 40.0f);
+        CHECK(least_of(40.0f, 30.0f) == 40.0f);
+        CHECK(least_of(40.0f, 160.0f) == 160.0f);
+    }
+
+    TEST_CASE("arrange_columns - #538 in a narrow table the columns with a least give way, the last one first") {
+        // The Assets list: Status gives way before Type, each down to its least, so Name keeps room for its letters.
+        struct placed_widths {
+            f32 table;
+            f32 name;
+            f32 type;
+            f32 status;
+        };
+        constexpr std::array<placed_widths, 8> EXPECTED = {{
+            {700.0f, 370.0f, 180.0f, 110.0f},   // wide: as without a least
+            {490.0f, 160.0f, 180.0f, 110.0f},   // the narrowest that holds every full width
+            {460.0f, 160.0f, 180.0f, 80.0f},    // Status gives way alone
+            {444.0f, 160.0f, 180.0f, 64.0f},    // Status at its least
+            {400.0f, 160.0f, 136.0f, 64.0f},    // then Type
+            {328.0f, 160.0f, 64.0f, 64.0f},     // both at their least
+            {300.0f, 132.0f, 64.0f, 64.0f},     // narrower than all the leasts: Name goes without
+            {190.0f, 22.0f, 64.0f, 64.0f},
+        }};
+        for (const f32 scale : {1.0f, 1.5f, 2.0f}) {
+            CAPTURE(scale);
+            const token_set tokens = make_token_set(kit_test::builtin("Midnight"), scale);
+            for (const placed_widths &expected : EXPECTED) {
+                CAPTURE(expected.table);
+                const row_arrangement placed = arrange_columns(ASSET_COLUMNS, 0.0f, expected.table * scale, tokens);
+                REQUIRE(placed.count == 3);
+                CHECK(std::abs(placed.box(0).extent - expected.name * scale) <= 1.0f);
+                CHECK(std::abs(placed.box(1).extent - expected.type * scale) <= 1.0f);
+                CHECK(std::abs(placed.box(2).extent - expected.status * scale) <= 1.0f);
+                CHECK(placed.box(0).start == doctest::Approx(10.0f * scale));
+                CHECK(placed.box(2).end() == doctest::Approx((expected.table - 10.0f) * scale));
+                CHECK(placed.overflow == 0.0f);
+            }
+        }
+    }
+
+    TEST_CASE("arrange_columns - #538 a column without a least, or a table without a FILL column, never gives way") {
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        std::array<table_column, 3> columns = ASSET_COLUMNS;
+        columns[1].least = 0.0f;
+        const row_arrangement placed = arrange_columns(columns, 0.0f, 400.0f, tokens);
+        CHECK(placed.box(1).extent == doctest::Approx(180.0f));
+        CHECK(placed.box(2).extent == doctest::Approx(64.0f));
+        CHECK(placed.box(0).extent == doctest::Approx(116.0f));
+        // A least above the column's own width asks for nothing: the column keeps its width.
+        columns[1].least = 240.0f;
+        CHECK(arrange_columns(columns, 0.0f, 400.0f, tokens).box(1).extent == doctest::Approx(180.0f));
+        // A FIT column gives way as a fixed one does.
+        columns = ASSET_COLUMNS;
+        columns[2].track.kind = slot_kind::FIT;
+        CHECK(arrange_columns(columns, 0.0f, 460.0f, tokens).box(2).extent == doctest::Approx(80.0f));
+        // Nothing takes the width in a table without a FILL column, so nothing is given.
+        const std::array<table_column, 2> fixed = {ASSET_COLUMNS[1], ASSET_COLUMNS[2]};
+        const row_arrangement kept = arrange_columns(fixed, 0.0f, 200.0f, tokens);
+        CHECK(kept.box(0).extent == doctest::Approx(180.0f));
+        CHECK(kept.box(1).extent == doctest::Approx(110.0f));
+    }
+
+    TEST_CASE("arrange_columns - #538 dragged widths go back to the columns' own before any column gives way") {
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        // Type dragged 70 wider and Status 40: at 520 they give back 80 of the 110 in proportion, neither under its
+        // own width, and Name has its least.
+        const std::array<f32, 3> wider = {0.0f, 250.0f, 150.0f};
+        const row_arrangement back = arrange_columns(ASSET_COLUMNS, 0.0f, 520.0f, tokens, wider);
+        CHECK(back.box(0).extent == doctest::Approx(160.0f));
+        CHECK(back.box(1).extent == doctest::Approx(250.0f - 80.0f * 70.0f / 110.0f));
+        CHECK(back.box(2).extent == doctest::Approx(150.0f - 80.0f * 40.0f / 110.0f));
+        // At 444 both are back at their own, and Status gives way from there.
+        const row_arrangement own = arrange_columns(ASSET_COLUMNS, 0.0f, 444.0f, tokens, wider);
+        CHECK(own.box(0).extent == doctest::Approx(160.0f));
+        CHECK(own.box(1).extent == doctest::Approx(180.0f));
+        CHECK(own.box(2).extent == doctest::Approx(64.0f));
+        // Dragged narrower than its least, a column stays as it was dragged and the next one gives way.
+        const std::array<f32, 3> narrower = {0.0f, 0.0f, 40.0f};
+        const row_arrangement kept = arrange_columns(ASSET_COLUMNS, 0.0f, 400.0f, tokens, narrower);
+        CHECK(kept.box(0).extent == doctest::Approx(160.0f));
+        CHECK(kept.box(1).extent == doctest::Approx(160.0f));
+        CHECK(kept.box(2).extent == doctest::Approx(40.0f));
     }
 
     TEST_CASE("measure and arrange_empty_state - icon, line and action centred, one under the other") {
@@ -3115,6 +3215,90 @@ TEST_SUITE("editor/kit/views") {
             frames(frame, body, 2);
             CHECK(header_cells(frame)[0].width() == doctest::Approx(150.0f * scale));
             CHECK(header_cells(frame)[1].width() == doctest::Approx(270.0f * scale));
+        }
+    }
+
+    TEST_CASE("table_view - #538 in a narrow table the edges follow the pointer and stop at the FILL column's least") {
+        for (const f32 scale : SCALES) {
+            CAPTURE(scale);
+            kit_test::kit_test_frame frame(WIDE_DISPLAY);
+            frame.kit().apply_theme(kit_test::builtin("Midnight"), scale);
+            f32 width = 400.0f * scale;
+            const std::function<void()> body = [&] {
+                table_view table("assets", {.columns = ASSET_COLUMNS, .rows = 2, .size = math::vec2(width, 300.0f)});
+                while (table.step()) {
+                    for (usize index = table.first(); index < table.last(); ++index) {
+                        const table_row row(table, index, {});
+                        row.text(0, "BoardView.cs");
+                    }
+                }
+            };
+            const auto check_widths = [&](f32 name, f32 type, f32 status) {
+                std::vector<f32> cells = {};
+                for (const record_item &item : frame.kit().record().items()) {
+                    if (item.kind == widget_kind::TABLE_HEADER && frame.kit().record().key_of(item) != "resize") {
+                        cells.push_back(item.bounds.width() / scale);
+                    }
+                }
+                CAPTURE(name);
+                check_grips(cells, {name, type, status}, 1.0f);
+            };
+            frames(frame, body, 2);
+            check_widths(160.0f, 136.0f, 64.0f);
+            REQUIRE(all_grips(frame).size() == 2);
+            const std::vector<f32> rest = centres_of(all_grips(frame));
+            const f32 y = all_grips(frame)[0].bounds.centre().y;
+
+            // A press on either edge, let go without moving, keeps every full width for a wider table.
+            for (const f32 edge : rest) {
+                hold_at(frame, math::vec2(edge, y), body);
+                check_grips(centres_of(all_grips(frame)), rest, 0.5f);
+                let_go(frame, math::vec2(edge, y), body);
+                wait(frame, body);
+            }
+            width = 700.0f * scale;
+            frames(frame, body, 2);
+            check_widths(370.0f, 180.0f, 110.0f);
+            width = 400.0f * scale;
+            frames(frame, body, 2);
+
+            // Type's edge dragged right: it follows the pointer while held, Name takes what Type gives, and Status
+            // stays as it is shown, also once the table is wider.
+            const math::vec2 type(rest[0], y);
+            hold_at(frame, type, body);
+            for (const f32 by : {10.0f, 30.0f}) {
+                move_held(frame, type + math::vec2(by * scale, 0.0f), body);
+                check_grips(centres_of(all_grips(frame)), {rest[0] + by * scale, rest[1]}, 1.0f);
+            }
+            let_go(frame, type + math::vec2(30.0f * scale, 0.0f), body);
+            check_widths(190.0f, 106.0f, 64.0f);
+            wait(frame, body);
+            width = 700.0f * scale;
+            frames(frame, body, 2);
+            check_widths(490.0f, 106.0f, 64.0f);
+
+            // A double click on each edge gives its column the full width back in a wide table.
+            for (usize index = 0; index < 2; ++index) {
+                const math::vec2 at = all_grips(frame)[index].bounds.centre();
+                click(frame, at, body);
+                click(frame, at, body);
+                frames(frame, body, 2);
+                wait(frame, body);
+            }
+            check_widths(370.0f, 180.0f, 110.0f);
+            width = 400.0f * scale;
+            frames(frame, body, 2);
+
+            // Both edges dragged left: Name has nothing left to give, so they stay, and nothing wider is remembered.
+            for (const f32 edge : rest) {
+                drag_by(frame, math::vec2(edge, y), math::vec2(-50.0f * scale, 0.0f), body);
+                check_grips(centres_of(all_grips(frame)), rest, 1.0f);
+                wait(frame, body);
+            }
+            check_widths(160.0f, 136.0f, 64.0f);
+            width = 700.0f * scale;
+            frames(frame, body, 2);
+            check_widths(460.0f, 136.0f, 64.0f);
         }
     }
 

@@ -106,11 +106,12 @@ namespace conjure::editor::ui {
 
         // Name takes what Type and Status leave (3.16.5's column template, "1fr 180 110"); Type and Status widen by the
         // grips before them (their leading edges) for a long type name or importer id, as the stock table's columns
-        // did, never past what leaves Name TABLE_MIN_COLUMN.
+        // did, never past what leaves Name its least. The name comes first in a narrow panel too (#538): Status gives
+        // way, then Type, until Name has room for an icon and at least 12 letters.
         constexpr std::array<kit::table_column, 3> COLUMNS = {{
-            {.header = "Name", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}},
-            {.header = "Type", .track = {kit::slot_kind::FIXED, 180.0f}, .resizable = true},
-            {.header = "Status", .track = {kit::slot_kind::FIXED, 110.0f}, .resizable = true},
+            {.header = "Name", .track = {kit::slot_kind::FILL, 0.0f, 1.0f}, .least = 160.0f},
+            {.header = "Type", .track = {kit::slot_kind::FIXED, 180.0f}, .resizable = true, .least = 64.0f},
+            {.header = "Status", .track = {kit::slot_kind::FIXED, 110.0f}, .resizable = true, .least = 64.0f},
         }};
 
         // The cooked type may still belong to a previous importer.

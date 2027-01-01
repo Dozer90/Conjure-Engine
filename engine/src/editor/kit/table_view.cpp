@@ -97,10 +97,10 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// As a drag of column 'pressed''s grip first moves: each other column dragged to a width (in 'state', under
-        /// table 'view') that 'placed' shows narrower, as in a table narrowed after the drag, takes the width shown as
-        /// its dragged width, so the row fits as it is shown and the pressed column alone changes as the pointer moves
-        /// (#327). Columns shown at their dragged width are left as they are.
+        /// As a drag of column 'pressed''s grip first moves: each other column that 'placed' shows narrower than its
+        /// dragged width (in 'state', under table 'view'), or than its track where nobody dragged it (#538, a column
+        /// with a least), takes the width shown as its dragged width, so the row fits as it is shown and the pressed
+        /// column alone changes as the pointer moves (#327). Columns shown at their full width are left as they are.
         /// </summary>
         void keep_shown_widths(
           ImGuiStorage &state,
@@ -114,12 +114,13 @@ namespace conjure::editor::kit {
             for (usize index = 0; index < columns.size() && index < placed.count; ++index) {
                 const ImGuiID key = state_key(view, WIDTH_STATE, index);
                 const f32 dragged = state.GetFloat(key, 0.0f);
-                if (index == pressed || columns[index].track.kind == slot_kind::FILL || !std::isfinite(dragged) ||
-                    !(dragged > 0.0f)) {
+                if (index == pressed || columns[index].track.kind == slot_kind::FILL) {
                     continue;
                 }
+                const bool isDragged = std::isfinite(dragged) && dragged > 0.0f;
+                const f32 full = isDragged ? std::max(dragged, TABLE_MIN_COLUMN) : columns[index].track.size;
                 const f32 shown = placed.box(index).extent;
-                if (shown < view_px(std::max(dragged, TABLE_MIN_COLUMN), tokens) - TABLE_VIEW_NARROWED_TOLERANCE) {
+                if (shown < view_px(full, tokens) - TABLE_VIEW_NARROWED_TOLERANCE) {
                     state.SetFloat(key, shown / scale);
                 }
             }
@@ -436,20 +437,19 @@ namespace conjure::editor::kit {
         // A column after the FILL one is dragged by its leading edge (grip_places).
         const f32 gripWidth = std::max(line, gap);
         const std::array<grip_place, MAX_ROW_SLOTS> places = grip_places(mProps.columns, mColumns, gripWidth);
-        // What the FILL columns can give up before they come to their least (TABLE_MIN_COLUMN, or their track's own
-        // where it is more): the most a drag widens a column by, so the FILL column keeps its least and the columns
-        // after it stay in view, a leading grip stopping where it is once the FILL column is at its least (#327). A
-        // table without a FILL column has nothing to take from, and its drags no upper bound. The room is summed over
-        // the FILL columns, which is exact for one (no resizable table has two); with several, arrange_columns still
-        // keeps each its own least, so a column dragged past it shows no wider. A panel narrowed after a drag is
-        // arrange_columns' too: it places the dragged columns narrower, so a drag starts from the width shown, and
-        // as it moves the other dragged columns keep the widths shown (keep_shown_widths).
+        // What the FILL columns can give up before they come to their least (fill_least): the most a drag widens a
+        // column by, so the FILL column keeps its least and the columns after it stay in view, a leading grip stopping
+        // where it is once the FILL column is at its least (#327). A table without a FILL column has nothing to take
+        // from, and its drags no upper bound. The room is summed over the FILL columns, which is exact for one (no
+        // resizable table has two); with several, arrange_columns still keeps each its own least, so a column dragged
+        // past it shows no wider. A narrowed panel is arrange_columns' too: it places the columns narrower, so a drag
+        // starts from the width shown, and as it moves the other columns keep the widths shown (keep_shown_widths).
         f32 fillRoom = 0.0f;
         bool hasFill = false;
         for (usize index = 0; index < mProps.columns.size() && index < mColumns.count; ++index) {
             const slot &track = mProps.columns[index].track;
             if (track.kind == slot_kind::FILL) {
-                const f32 least = view_px(std::max(TABLE_MIN_COLUMN, track.size), tokens);
+                const f32 least = view_px(fill_least(mProps.columns[index]), tokens);
                 fillRoom += std::max(0.0f, mColumns.box(index).extent - least);
                 hasFill = true;
             }
