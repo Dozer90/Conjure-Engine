@@ -382,6 +382,9 @@ props so they take the row's persisted, read-only, and mixed marks.
   the menu, and Shift + left click, released where it was pressed, is `paste_requested()`. A Shift drag still changes
   the number, and the field being typed in keeps its clicks. `property_group` has both for the whole group. What is
   copied and whether it fits is the caller's to decide.
+- **Locking the checkbox.** Set `property_section_props::checked` to the current value and
+  `checkDisabled` to true to show the state without letting a click change it. Give the reason in
+  `checkHint`. The header still folds, so a read-only section can show its fields.
 - **Opening what a section stands for.** `property_section::open_requested()` is true in the frame a double click on the
   header ends, when both clicks were on that header and outside its pin and checkbox. Each click folds or unfolds the
   section as one alone does, so it ends as it was.
@@ -480,6 +483,11 @@ colour and position under the bar. The Theme editor uses it for a theme's
   stats card and cursor chip, the Inspector's prefab banner). **`picture(key, props)`** shows a texture of the ImGui
   renderer over its backdrop, with the play border, as the Scene and Game panels do.
 
+When a panel can show different documents, call `panel_shell::set_subject` with the document's
+stable ID once per frame, after a visible `begin()` and before drawing the body. The shell holds the
+ID scope until the content closes. The Hierarchy and Inspector use each open prefab's token so a
+switch between prefabs keeps their scroll positions, open rows, and edits separate.
+
 > [!WARNING]
 > A strip's `spacer()` needs the width of everything after it, which an immediate-mode strip learns only at its end.
 > The strip keeps the last frame's total, so a centred cluster lands one frame after a width change, and in a
@@ -567,6 +575,9 @@ void draw_rename(std::string &name, const std::string &problem, const std::funct
   `DESTRUCTIVE` one: then it presses only the button that has the keyboard. A `DESTRUCTIVE` button never takes Enter. It
   needs a click, or Space while it has the keyboard. Escape presses the last `PLAIN` one, or the `PRIMARY` one when
   there is none. `set_enter_presses(false)` is for a step a person has to take on purpose, such as trusting a project.
+- **Dropdown choices.** `prompt_option::detail` adds text to the right of the choice in the open
+  list. Set `enabled` to false to prevent selection. Attach Script uses the detail to explain why
+  a class already attached to every selected object is unavailable.
 - **Names of files.** Build a line with a `string_builder` and name an asset with `append_asset_ref(path)`: it shows the
   asset's icon and name, its path in a tooltip, and the file itself in the Assets panel after a click. When the
   file is gone, the tooltip says that it is missing and a click does nothing. `append_name(name, icon)` is for what is
@@ -600,12 +611,17 @@ how many rows there are, draws the rows the view asks for in a `while (view.step
 
 | View | Use |
 |---|---|
-| `tree_view` | a hierarchy: selection, expansion, keyboard moves, drag and drop, inline rename; `events()` reports what the user asked for. A `tree_row` ends with its count, then a pin (`pinned`) and the change dot; with `markers` it keeps the pin and dot columns even when empty, so they line up down the tree |
+| `tree_view` | a hierarchy with selection, expansion, keyboard moves, drag and drop, and inline rename. A `tree_row` can show a count, a pin (`pinned`), a change dot, and an open arrow. Set `markers` to reserve the pin and dot columns even when empty |
 | `grid_view` | tiles with thumbnails or type icons, dragged out as `GRID_DRAG_PAYLOAD`. With `bands` a tile stands on a strip in its `band` colour and its icon is large; with `notes` it has a second line, `note`; `mark` puts an icon in its corner. `toTop` and `reveal(index)` scroll. Enter activates once however long it is held |
 | `list_view` | console lines (`LOG`) or undo history entries (`HISTORY`), optionally following the bottom; with `list_view_props::resizable` a `LOG` list's time, level and category columns resize, one unbroken 1 px `line2` line down each gap, and `arrange_log_line` takes the dragged widths; a line with `log_line::pressable` shows the pointer, and `line()` returns true when it is clicked. A line with more than one of `occurrences` shows an arrow and the count, and the caller adds a row per occurrence under it while it is `expanded`. When rows come or go above what is read, `rowShift` keeps the reader's row in place, with `first_visible()` naming the first row in view |
 | `table_view`, `table_row` | sortable, resizable columns of cells: a resizable column shows one unbroken 1 px `line2` line from the header's top through every row, and one after the `FILL` column is dragged by its leading edge |
 | `split_view` | two panes side by side with a divider to drag. Draw the first `first_width()` wide, call `second()`, and draw the second in the room left |
 | `empty_state` | an icon, one line, and an optional action where there is nothing to show |
+
+Set `tree_row::openHint` to the tooltip for an extra arrow at the right of the row. Clicking it or
+pressing Ctrl+Enter reports the row index in `events().open`. Enter still reports `events().activate`,
+and the arrow on the left still expands or folds the row. In the prefab tree, activation focuses
+the object and the extra arrow opens its nested prefab.
 
 Every view scrolls under the kit's overlay scrollbar, which lies over the rows' right edge and shows while the
 pointer is over the view or it scrolls.

@@ -592,6 +592,9 @@ keyboard focused.
   arranged by the pure `arrange_status()` when it closes. The `panel_shell` and the dock chrome begin each panel's
   window as `<spacers>###<registry name>` in the chrome font, so ImGui's docking keeps its behaviour while the kit
   paints every tab, header, and overline at the end of the workspace draw.
+- **Document state.** `panel_shell::set_subject` gives the body and its scrolling content an ID scope
+  for the document on display. In a read-only Inspector, `property_section_props::checkDisabled`
+  locks only the checkbox. The header still folds.
 - **Property containers.** A `property_grid` holds `property_section`s, which hold `property_row`s and
   `property_group`s. A `property_row` arranges a status column, the label `GAP_ROW` after it, and the values after
   half of `GAP_ROW`, the divider's line and `PAD_CONTROL`. In a 340 px Inspector the defaults are 11, 78, and 211 px. A
@@ -626,14 +629,17 @@ keyboard focused.
   focus only after a navigation key moved it there, and never while the item is held, a mouse button is down, or the
   pointer has not moved since a popup closed or a press. The editor's questions and messages are one class above the
   kit, `ui::prompt`, which draws on a modal dialog ([Prompts](editor/guides/widget-kit.md#prompts)).
+- **Prompt options.** The editor passes `ui::prompt_option::detail` to the popup list. A disabled
+  choice can show its reason alongside its name.
 - **Data views** (`conjure/editor/kit/views.h`): the tree view, grid view, list view, table view, and empty state. A
   view opens a scrolling child window and submits only the rows ImGui's list clipper shows; the caller owns the
   data, draws the rows the view asks for by index, and applies the events the view reports. A keyed tree keys its rows
   by the caller's identity, so a drag or rename follows its row when rows above it change. A `tree_row`'s trailing
-  parts, from the row's end inwards, are the 6 px change dot, the 11 px pin (`pinned`, `persist.pin` in persist), a
-  count, and a badge (`arrange_tree_row`); with `markers` the dot's and the pin's columns are kept even when empty,
-  so a tree's pins and dots line up down its rows (the Hierarchy in play). Every view scrolls under the kit's overlay
-  scrollbar, and steady frames allocate nothing.
+  parts, from the row's end inwards, are an optional open arrow, the 6 px change dot, the 11 px pin
+  (`pinned`, `persist.pin` in persist), a count, and a badge. With `markers`, `arrange_tree_row` reserves the
+  dot and pin columns even when empty. A non-empty `openHint` supplies the arrow's tooltip. Clicking the
+  arrow or pressing Ctrl+Enter raises `events().open`. Every view scrolls under the kit's overlay scrollbar,
+  and steady frames allocate nothing.
 - **Input** (`conjure/editor/kit/input.h`): the pointer and the keyboard as the current frame sees them, for surfaces
   that read more than a `widget_scope` reports, such as the Scene view's camera drags. `leave_input_to_engine()` gives
   the next frame's events to the engine; `kit::shortcut` claims a key route.

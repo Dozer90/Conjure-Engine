@@ -860,6 +860,12 @@ event when a window changes monitor). Handbook: `user-interface.md`, "Themes in 
 
 ## The widget kit
 
+The prefab Hierarchy and Inspector call `panel_shell::set_subject` before drawing a document's body.
+A nested prefab's `tree_row::openHint` gives the right arrow its tooltip. The arrow and Ctrl+Enter
+report `events().open` separately from activation. In read-only sections,
+`property_section_props::checkDisabled` locks the switch but leaves the fold available.
+Attach Script uses `ui::prompt_option::detail` to explain a disabled choice in the dropdown.
+
 An Inspector picker can filter a popup list by name or detail and keep its None row.
 Each opening measures its rows once. Search stays above the scrolling results, filters on a change,
 and takes the first enabled match after None on Enter.
