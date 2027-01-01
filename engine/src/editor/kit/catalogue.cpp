@@ -462,7 +462,7 @@ namespace conjure::editor::kit {
         /*===================================================================*/
         // Views (views.h)
 
-        constexpr std::array<prop_desc, 23> TREE_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 24> TREE_ROW_PROPS = {{
             {"name", STRING, "", {}, BOUND, "The row's name."},
             {"icon", ICON, "", {}, BOUND, "A type icon; none when empty."},
             {"badge", STRING, "", {}, BOUND, "Trailing text in the badge's tone."},
@@ -486,6 +486,7 @@ namespace conjure::editor::kit {
             {"iconSpace", BOOL, "false", {}, FIXED, "Without an icon, keeps its column."},
             {"nameDotKey", STRING, "", {}, FIXED, "The key of a status dot after the name; none when empty."},
             {"payload", STRING, "", {}, BOUND, "What a drag of the row carries to other views; none when empty."},
+            {"openHint", STRING, "", {}, BOUND, "Shows an arrow that opens the row; its tooltip."},
         }};
 
         constexpr std::array<item_desc, 1> TREE_VIEW_ITEMS = {{
@@ -501,10 +502,11 @@ namespace conjure::editor::kit {
             {"firstKeyRow", INTEGER, "0", {}, FIXED, "The first row the keyboard moves to."},
         }};
 
-        constexpr std::array<event_desc, 6> TREE_VIEW_EVENTS = {{
+        constexpr std::array<event_desc, 7> TREE_VIEW_EVENTS = {{
             {"select", "A row clicked or moved to by a key, with the mode (replace, toggle, range, clear)."},
             {"toggle", "A row's chevron or Left and Right: expand or collapse it."},
             {"activate", "A double click or Enter on a row."},
+            {"open", "A row's arrow at the right clicked, or Ctrl+Enter on the row."},
             {"context", "The right button released on a row (or below the rows), with where."},
             {"drop", "A dragged row dropped before, after or inside another."},
             {"rename", "The rename field's edit (started, changed, committed, cancelled)."},
