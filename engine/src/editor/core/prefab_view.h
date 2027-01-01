@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/editor/editor_camera.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/scene_assets.h"
 
 #include "conjure/assets/asset_types.h"
@@ -32,6 +33,11 @@ namespace conjure::editor {
         ecs::world world;
         scene::scene scene;
         editor_camera camera = {};
+        editor_context::view_mode mode = editor_context::view_mode::THREE_D;
+        editor_context::shading_mode shading = editor_context::shading_mode::LIT;
+        editor_context::debug_draw_flags flags = {};
+        editor_user_settings options = {};
+        selection_set selection = {};
         ecs::entity root = {};
         ecs::entity selected = {};
 

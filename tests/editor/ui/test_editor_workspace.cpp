@@ -88,6 +88,7 @@
 #include "conjure/engine/project.h"
 #include "conjure/engine/project_scripts.h"
 #include "conjure/platform/window.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
@@ -1373,6 +1374,160 @@ TEST_SUITE("editor/ui/editor_workspace") {
     /*===========================================================================*/
     /*===========================================================================*/
     // Panels
+
+    TEST_CASE("editor_workspace - opening a prefab locks editing and Play until Back") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Lamp");
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "Lamp"}}));
+        const auto other = editor.create_entity("Table");
+        select_only(editor, other);
+        auto &context = editor.context();
+        const auto steps = context.undo().size();
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        const auto disabled = [&](std::string_view key) {
+            return CONJURE_REQUIRE_NOT_NULL(record.find(key)).has(kit::item_state_flags::DISABLED);
+        };
+        frame();
+        frame();
+        REQUIRE(menu_item_enabled(editor, workspace, scope, "Edit", "Undo"));
+        REQUIRE(menu_item_enabled(editor, workspace, scope, "File", "Save scene"));
+        REQUIRE_FALSE(disabled(toolbar_panel::PLAY_KEY));
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        frame();
+        frame();
+        CHECK(disabled(toolbar_panel::PLAY_KEY));
+        CHECK(disabled(toolbar_panel::TOOL_KEYS[1]));
+        CHECK(disabled(inspector_panel::ADD_COMPONENT_KEY));
+        CHECK(disabled("##name"));
+        CHECK(record.text_of(CONJURE_REQUIRE_NOT_NULL(record.find("##name"))) == "Lamp");
+        const auto &position = CONJURE_REQUIRE_NOT_NULL(record.find("/position"));
+        const auto controls = record.items();
+        const auto field = std::ranges::find_if(controls, [&](const kit::record_item &row) {
+            return row.kind == kit::widget_kind::NUMBER_FIELD && position.bounds.contains(row.bounds.centre());
+        });
+        REQUIRE(field != controls.end());
+        CHECK(field->has(kit::item_state_flags::DISABLED));
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Edit", "Undo"));
+        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "File", "Save scene"));
+        (void) open_menu(editor, workspace, scope, "Play");
+        const auto items = record.items();
+        const auto play = std::ranges::find_if(items, [&](const kit::record_item &row) {
+            return row.kind == kit::widget_kind::MENU_ITEM && record.key_of(row) == "Play";
+        });
+        REQUIRE(play != items.end());
+        CHECK(play->has(kit::item_state_flags::DISABLED));
+        close_menus(editor, workspace, scope);
+        REQUIRE(context.prefab_depth() == 1);
+        press_escape(editor, workspace, scope);
+        REQUIRE(context.prefab_depth() == 0);
+        frame();
+        CHECK_FALSE(disabled(toolbar_panel::PLAY_KEY));
+        CHECK(menu_item_enabled(editor, workspace, scope, "Edit", "Undo"));
+        CHECK(menu_item_enabled(editor, workspace, scope, "File", "Save scene"));
+        CHECK(context.undo().size() == steps);
+        CHECK(context.scene_dirty());
+    }
+
+    TEST_CASE("editor_workspace - the nested arrow and Back keep each prefab's selection and view controls") {
+        editor_test::headless_editor editor = {};
+        const auto wheel = editor.create_entity("Wheel");
+        (void) editor.create_entity("Hub", wheel);
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", wheel}, {"path", "Wheel"}}));
+        scene::prefab_file car = {};
+        car.name = "Car";
+        scene::file_instance instance = {};
+        instance.guid = core::uuid(1, 23);
+        instance.prefab = core::uuid::parse(made.root()["uuid"].as_string()).value();
+        instance.name = "Front wheel";
+        instance.place.order = scene::ORDER_STEP;
+        car.instances.push_back(instance);
+        const auto written = scene::write_prefab_file(car);
+        CONJURE_REQUIRE_OK(written);
+        const auto parsed = core::json::document::parse(written.value());
+        CONJURE_REQUIRE_OK(parsed);
+        CONJURE_REQUIRE_OK(parsed.value().write_file(editor.project_directory() / "assets" / "Car.prefab.json"));
+        const auto imported = editor.ok("asset.import", core::json::object({{"source", "Car.prefab.json"}}));
+        const auto vehicle = core::uuid::parse(imported.root()["uuid"].as_string()).value();
+        const auto other = editor.create_entity("Table");
+        select_only(editor, other);
+        auto &context = editor.context();
+        const auto steps = context.undo().size();
+        const auto levelGrid = context.debug_draw().grid;
+        const auto levelProjection = context.camera().is_orthographic();
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        const auto clickAt = [&](math::vec2 point) {
+            for (const bool down : {false, true, false}) {
+                scope.set_mouse(point, down);
+                frame();
+            }
+        };
+        const auto click = [&](std::string_view key) {
+            clickAt(CONJURE_REQUIRE_NOT_NULL(record.find(key)).bounds.centre());
+        };
+        const auto rowOf = [&](std::string_view name) {
+            const auto rows = record.items();
+            const auto item = std::ranges::find_if(rows, [&](const kit::record_item &row) {
+                return row.kind == kit::widget_kind::TREE_ROW && record.text_of(row).starts_with(name);
+            });
+            REQUIRE(item != rows.end());
+            return item->bounds;
+        };
+        frame();
+        frame();
+        CONJURE_REQUIRE_OK(context.open_prefab(vehicle));
+        frame();
+        frame();
+        auto &parent = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        const bool grid = parent.flags.grid;
+        const bool orthographic = parent.camera.is_orthographic();
+        click(viewport_panel::GRID_KEY);
+        click(viewport_panel::ORTHOGRAPHIC_KEY);
+        CHECK(parent.flags.grid != grid);
+        CHECK(parent.camera.is_orthographic() != orthographic);
+        clickAt(rowOf("Hub").centre());
+        frame();
+        CHECK(parent.scene.name_of(parent.selected).view() == "Hub");
+        CHECK(record.text_of(CONJURE_REQUIRE_NOT_NULL(record.find("##name"))) == "Hub");
+        kit::tree_row copy = {};
+        copy.openHint = "Open Prefab";
+        const auto parts = kit::arrange_tree_row(
+            copy, rowOf("Front wheel"), uiKit.kit().metrics(), uiKit.kit().tokens()
+        );
+        clickAt(parts.open.centre());
+        REQUIRE(context.prefab_depth() == 2);
+        frame();
+        frame();
+        const auto &child = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        CHECK(child.id == instance.prefab);
+        CHECK(child.path.ends_with("Car / Wheel"));
+        CHECK(record.text_of(CONJURE_REQUIRE_NOT_NULL(record.find("##name"))) == "Wheel");
+        click("prefab_back");
+        REQUIRE(context.prefab_depth() == 1);
+        REQUIRE(context.viewed_prefab() == &parent);
+        frame();
+        frame();
+        CHECK(parent.flags.grid != grid);
+        CHECK(parent.camera.is_orthographic() != orthographic);
+        CHECK(record.text_of(CONJURE_REQUIRE_NOT_NULL(record.find("##name"))) == "Hub");
+        click("prefab_back");
+        REQUIRE(context.prefab_depth() == 0);
+        frame();
+        CHECK(context.debug_draw().grid == levelGrid);
+        CHECK(context.camera().is_orthographic() == levelProjection);
+        CHECK(context.selection().primary().to_string() == other);
+        CHECK(context.undo().size() == steps);
+        CHECK(context.scene_dirty());
+    }
 
     TEST_CASE("editor_workspace - the instance arrow and Back preserve the level and its open branches") {
         editor_test::headless_editor editor = {};

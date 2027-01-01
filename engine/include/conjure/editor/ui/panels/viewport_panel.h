@@ -87,6 +87,7 @@ namespace conjure::editor::ui {
 
     class CONJURE_API viewport_panel final : public editor_panel {
         friend class editor_workspace;
+        friend class prefab_screen;
 
         public:
             // The kit keys of the panel's widgets (the frame record and the tests find them by these).

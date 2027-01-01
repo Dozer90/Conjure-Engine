@@ -1,6 +1,7 @@
 #include "conjure/editor/ui/editor_workspace.h"
 
 #include "editor/ui/own_layouts.h"
+#include "editor/ui/prefab_screen.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/kit/containers.h"
@@ -977,6 +978,23 @@ namespace conjure::editor::ui {
             mPanelToShow.clear();
         }
         // Asked before the panel draws: it may open another one, which moves the list 'entry' is in.
+        if (mPrefabScreen && entry.name != "assets" && entry.name != "console") {
+            if (!entry.panel->is_open()) {
+                return;
+            }
+            kit::panel_shell shell(entry.panel->mChrome);
+            shell.set_icon(entry.panel->icon());
+            shell.set_flush(true);
+            shell.set_scrollable(entry.name != "viewport");
+            if (shell.begin()) {
+                mPrefabScreen->draw(context, entry.name, shell);
+            }
+            if (shell.close_requested()) {
+                entry.panel->set_open(false);
+            }
+            return;
+        }
+
         auto *preferences = entry.name == preferences_panel::REGISTRY_NAME ?
           dynamic_cast<preferences_panel *>(entry.panel.get()) : nullptr;
         entry.panel->draw(context);

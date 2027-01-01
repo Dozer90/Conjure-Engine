@@ -343,23 +343,10 @@ namespace conjure::editor::ui {
         }
         // The dock chrome on this frame's context: the floating nodes of the next NewFrame take its font and metrics.
         mDockChrome.begin_frame();
-        if (context.viewed_prefab()) {
-            // Keep the level's docking nodes, panel caches, selection, and camera parked together.
-            // An external drop over this read-only view must not import files after Back.
-            mDroppedFiles.clear();
-            mDropWaitFrames = 0;
-            submit_dockspace(true);
-            if (!mPrefabScreen) {
-                mPrefabScreen = std::make_unique<prefab_screen>();
-            }
-            mPrefabScreen->draw(context);
-            draw_dialogs(context);
-            draw_import_wait(context);
-            draw_prompts();
-            ++mFramesDrawn;
-            return;
+        if (!context.viewed_prefab() && mPrefabScreen) {
+            mPrefabScreen->release(context);
+            mPrefabScreen.reset();
         }
-        mPrefabScreen.reset();
         // A panel hidden since the last frame ended (an agent, a module) leaves its node before the dockspace lays
         // the node's bar out.
         retire_closed_tabs();
@@ -424,8 +411,11 @@ namespace conjure::editor::ui {
         draw_menu_bar(context);
         mToolbar.draw(context, scene_gizmo());
         syncText();     // the menu or toolbar can start or stop Play before the Inspector draws
-        if (context.safe_mode() && safe_mode_bar::draw()) {
-            trust_and_reload(context);
+        if (context.safe_mode()) {
+            const kit::disabled_scope locked(context.viewed_prefab() != nullptr);
+            if (safe_mode_bar::draw()) {
+                trust_and_reload(context);
+            }
         }
         mStatusBar.draw(context);
         update_play_tabs(!context.play().is_editing(), context.user_settings().showOnPlay, built);
@@ -434,6 +424,35 @@ namespace conjure::editor::ui {
             scene->mGameKeys = game_takes_keys();
         }
         // Files dropped on the window go to the Assets panel, which imports them if they were dropped on it.
+        if (context.viewed_prefab()) {
+            // Leave edits, selection, the camera and all other panel state on the level.
+            mDroppedFiles.clear();
+            mDropWaitFrames = 0;
+            if (!mPrefabScreen) {
+                mPrefabScreen = std::make_unique<prefab_screen>();
+            }
+            if (mPrefabScreen->begin(context)) {
+                // An asset's Properties may be in front of the Inspector when opened from Assets.
+                if (const auto *panel = find_panel("inspector"); panel && panel->is_open()) {
+                    (void) bring_forward("inspector");
+                }
+                (void) show_panel("viewport");
+            }
+            for (auto &entry : mInstances) {
+                draw_panel(context, entry);
+            }
+            hide_requested_panels();
+            settle_default_tabs();
+            settle_front_panel();
+            draw_dialogs(context);
+            draw_import_wait(context);
+            draw_prompts();
+            paint_dock_chrome();
+            retire_closed_tabs();
+            mPrefabScreen->finish(context);
+            ++mFramesDrawn;
+            return;
+        }
         const bool dropOffered = offer_drop_if_placed();
         // Source from the preceding frame, so either panel may draw first on the release frame.
         auto *inspector = dynamic_cast<inspector_panel *>(find_panel("inspector"));
@@ -461,6 +480,9 @@ namespace conjure::editor::ui {
         for (usize index = 0; index < mInstances.size(); ++index) {
             syncText();     // an earlier panel can open another scene
             draw_panel(context, mInstances[index]);
+            if (context.viewed_prefab()) {
+                break;      // finish the level frame, then draw all of the new document together
+            }
         }
         // Opening the Inspector or Assets can append a panel. Handle the requests after drawing all current panels.
         if (auto *tree = dynamic_cast<hierarchy_panel *>(find_panel("hierarchy")); tree && tree->mInspectScene) {
@@ -511,8 +533,10 @@ namespace conjure::editor::ui {
             reveal_created(context);
         }
         // A scene the Assets panel opened goes through the unsaved-changes question, as File > Open scene does.
-        take_asset_scene_request(context);
-        handle_global_shortcuts(context, modalAtStart);
+        if (!context.viewed_prefab()) {
+            take_asset_scene_request(context);
+            handle_global_shortcuts(context, modalAtStart);
+        }
         // A Scene menu or F2 can request the Hierarchy even when its tab is hidden or closed. Open it after the
         // panel loop to avoid extending the list under a drawing panel or retaining a pointer to another tab.
         if (viewport != nullptr && viewport->mRequestRename) {
@@ -557,7 +581,7 @@ namespace conjure::editor::ui {
         retire_closed_tabs();
         // A rebuilt default is written at once; anything else when ImGui says the layout changed (after
         // io.IniSavingRate seconds, so a dragged splitter is written once, not every frame).
-        if (built || layout_save_due()) {
+        if (!context.viewed_prefab() && (built || layout_save_due())) {
             save_layout_now(context);
         }
         ++mFramesDrawn;

@@ -26,7 +26,8 @@ namespace conjure::editor {
 
     prefab_view::prefab_view(editor_context &context) :
         world(context.components()),
-        scene(world, context.assets()) {
+        scene(world, context.assets()),
+      options(context.user_settings()) {
         assets.attach(context.assets(), context.asset_database());
     }
 

@@ -4,6 +4,7 @@
 #include "editor/core/box_select.h"
 #include "editor/core/overlay_shapes.h"
 #include "editor/core/play_placement.h"
+#include "editor/core/prefab_view.h"
 #include "editor/core/scene_view.h"
 #include "editor/core/scene_view_items.h"
 #include "editor/core/view_placement.h"
@@ -14,6 +15,7 @@
 #include "editor/ui/light_handles.h"
 #include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/panels/entity_menu.h"
+#include "editor/ui/prefab_screen.h"
 #include "editor/ui/scene_overlays.h"
 #include "editor/ui/scene_picture.h"
 #include "editor/ui/ui_common.h"
@@ -517,6 +519,32 @@ namespace conjure::editor::ui {
     };
 
     namespace {
+        // Only the Scene panel follows the foreground document. Commands still address the parked level.
+        [[nodiscard]] editor_camera &panel_camera(editor_context &context) {
+            auto *preview = context.viewed_prefab();
+            return preview ? preview->camera : context.camera();
+        }
+
+        [[nodiscard]] editor_context::view_mode panel_mode(editor_context &context) {
+            const auto *preview = context.viewed_prefab();
+            return preview ? preview->mode : context.current_view_mode();
+        }
+
+        [[nodiscard]] editor_context::debug_draw_flags &panel_flags(editor_context &context) {
+            auto *preview = context.viewed_prefab();
+            return preview ? preview->flags : context.debug_draw();
+        }
+
+        [[nodiscard]] editor_context::shading_mode panel_shading(editor_context &context) {
+            const auto *preview = context.viewed_prefab();
+            return preview ? preview->shading : context.current_shading_mode();
+        }
+
+        [[nodiscard]] editor_user_settings &panel_settings(editor_context &context) {
+            auto *preview = context.viewed_prefab();
+            return preview ? preview->options : context.user_settings();
+        }
+
         constexpr f32 ORBIT_RADIANS_PER_PIXEL = 0.005f;
         constexpr f32 ZOOM_PER_WHEEL_TICK = 0.9f;
 
@@ -1628,7 +1656,7 @@ namespace conjure::editor::ui {
         const auto &kit = kit::require_kit();
         const auto &tokens = kit.tokens();
         const auto &metrics = kit.metrics();
-        const bool occlusion = context.current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION;
+        const bool occlusion = panel_shading(context) == editor_context::shading_mode::AMBIENT_OCCLUSION;
         kit::button_props shaded = {};
         shaded.icon = occlusion ? "view.shading.occlusion" : "view.shading";
         shaded.name = occlusion ? "Shading: Ambient occlusion" : "Shading: Lit";
@@ -1671,7 +1699,7 @@ namespace conjure::editor::ui {
             (void) kit::tooltip(tip.empty() ? name : tip);
             return pressed;
         };
-        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+        const bool twoD = panel_mode(context) == editor_context::view_mode::TWO_D;
         {
             // Like transform space, this names the current mode. Neither mode is a pressed state.
             const kit::toggle_props view = {
@@ -1680,18 +1708,33 @@ namespace conjure::editor::ui {
               .showLabel = true,
             };
             if (kit::toggle(TWO_D_KEY, view, take(width, side))) {
-                support::fire_command(context, "view.set_mode", core::json::object({{"mode", twoD ? "3d" : "2d"}}));
+                if (auto *doc = context.viewed_prefab()) {
+                    doc->mode = twoD ? editor_context::view_mode::THREE_D : editor_context::view_mode::TWO_D;
+                    doc->camera.set_orthographic(!twoD);
+                    if (!twoD) {
+                        const auto target = doc->camera.target_2d();
+                        doc->camera.set_look_at(target + math::vec3(0.0f, 0.0f, 10.0f), target);
+                        doc->focus(doc->selected);
+                    }
+                } else {
+                    const auto args = core::json::object({{"mode", twoD ? "3d" : "2d"}});
+                    support::fire_command(context, "view.set_mode", args);
+                }
             }
             (void) kit::tooltip(twoD ? "2D view" : "3D view");
         }
         {
             // The 2D view is always orthographic: view.set_mode makes it so, and its camera only pans.
             const kit::disabled_scope locked(twoD);
-            const bool orthographic = context.camera().is_orthographic();
+            const bool orthographic = panel_camera(context).is_orthographic();
             const std::string_view tip = twoD ? "Orthographic (always on in 2D)" : "Orthographic";
             if (strip_toggle(ORTHOGRAPHIC_KEY, "view.orthographic", "Orthographic", orthographic, tip)) {
-                const core::json::document args = core::json::object({{"orthographic", !orthographic}});
-                support::fire_command(context, "view.set_camera", args);
+                if (auto *doc = context.viewed_prefab()) {
+                    doc->camera.set_orthographic(!orthographic);
+                } else {
+                    const auto args = core::json::object({{"orthographic", !orthographic}});
+                    support::fire_command(context, "view.set_camera", args);
+                }
             }
         }
         if (kit::button(SHADED_KEY, shaded, take(menuWidth, menu.y))) {
@@ -1742,45 +1785,63 @@ namespace conjure::editor::ui {
         }
         cursor = rightGroup;
 
-        // The flags are the editor context's own, as view.debug_draw reports them.
-        editor_context::debug_draw_flags &flags = context.debug_draw();
+        auto &flags = panel_flags(context);
+        const auto change = [&](std::string_view key, bool &flag) {
+            if (context.viewed_prefab()) {
+                flag = !flag;
+            } else {
+                support::fire_command(context, "view.debug_draw", core::json::object({{key, !flag}}));
+            }
+        };
         if (strip_toggle(GRID_KEY, "view.grid", "Grid", flags.grid)) {
-            support::fire_command(context, "view.debug_draw", core::json::object({{"grid", !flags.grid}}));
+            change("grid", flags.grid);
         }
         if (strip_toggle(BOUNDS_KEY, "view.bounds", "Bounds", flags.bounds)) {
-            support::fire_command(context, "view.debug_draw", core::json::object({{"bounds", !flags.bounds}}));
+            change("bounds", flags.bounds);
         }
         if (strip_toggle(PHYSICS_KEY, "view.physics", "Physics", flags.physics)) {
-            support::fire_command(context, "view.debug_draw", core::json::object({{"physics", !flags.physics}}));
+            change("physics", flags.physics);
         }
         if (strip_toggle(ICONS_KEY, "view.icons", "Icons", flags.icons)) {
-            support::fire_command(context, "view.debug_draw", core::json::object({{"icons", !flags.icons}}));
+            change("icons", flags.icons);
         }
         if (strip_toggle(GIZMOS_KEY, "view.gizmos", "Gizmos", flags.gizmos)) {
-            support::fire_command(context, "view.debug_draw", core::json::object({{"gizmos", !flags.gizmos}}));
+            change("gizmos", flags.gizmos);
         }
         // The stats card and the cursor chip (editor UX round 2, item 8), off by default.
         if (strip_toggle(INFO_KEY, "view.info", "Info", flags.info)) {
-            support::fire_command(context, "view.debug_draw", core::json::object({{"info", !flags.info}}));
+            change("info", flags.info);
         }
     }
 
     void viewport_panel::draw_shading_menu(editor_context &context) {
-        const bool occlusion = context.current_shading_mode() == editor_context::shading_mode::AMBIENT_OCCLUSION;
+        const bool occlusion = panel_shading(context) == editor_context::shading_mode::AMBIENT_OCCLUSION;
         // Under the button (the item submitted last; the tooltip's window gives it back).
         const kit::popup_menu menu(SHADED_MENU_KEY);
         if (!menu.open()) {
             return;
         }
+        const auto choose = [&](editor_context::shading_mode mode) {
+            if (auto *doc = context.viewed_prefab()) {
+                doc->shading = mode;
+            } else {
+                support::fire_command(context, "view.set_debug_view", core::json::object({{"mode", to_string(mode)}}));
+            }
+        };
         if (kit::menu_item(LIT_ITEM, {.label = LIT_ITEM, .checked = !occlusion})) {
             const editor_context::shading_mode lit = editor_context::shading_mode::LIT;
-            support::fire_command(context, "view.set_debug_view", core::json::object({{"mode", to_string(lit)}}));
+            choose(lit);
         }
         if (kit::menu_item(AMBIENT_OCCLUSION_ITEM, {.label = AMBIENT_OCCLUSION_ITEM, .checked = occlusion})) {
             const editor_context::shading_mode chosen = editor_context::shading_mode::AMBIENT_OCCLUSION;
-            support::fire_command(context, "view.set_debug_view", core::json::object({{"mode", to_string(chosen)}}));
+            choose(chosen);
         }
         kit::menu_separator();
+        if (context.viewed_prefab()) {
+            (void) kit::menu_item("match_exposure", {.label = "Match game exposure", .enabled = false});
+            (void) kit::tooltip("Choose Back to match the Game camera in the scene.");
+            return;
+        }
         const bool match = context.user_settings().matchGameExposure;
         if (!kit::menu_item("match_exposure", {.label = "Match game exposure", .checked = match})) {
             return;
@@ -1810,18 +1871,18 @@ namespace conjure::editor::ui {
         // painted between the backdrop and the picture, so the scene covers it. An editor mark: no grid without a
         // scene, where the picture says that none is open.
         mGridLines = 0;
-        if (!context.debug_draw().grid || !context.has_scene()) {
+        if (!panel_flags(context).grid || (!context.has_scene() && !context.viewed_prefab())) {
             return;
         }
         const kit::painter paint = kit::painter::window();
-        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
-        const std::optional<grid_layout> layout = arrange_grid(context.camera(), twoD, picture, paint.tokens());
+        const bool twoD = panel_mode(context) == editor_context::view_mode::TWO_D;
+        const std::optional<grid_layout> layout = arrange_grid(panel_camera(context), twoD, picture, paint.tokens());
         if (!layout.has_value()) {
             return;
         }
         const theme &colours = shown_theme(context);
-        const math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
-        const view_range range = view_range_of(context.camera());
+        const math::mat4 clipFromWorld = editor_clip_from_world(panel_camera(context), mRectSize);
+        const view_range range = view_range_of(panel_camera(context));
         const kit::clip_scope clip(paint, picture);
         const theme_colour &minor = colours.chrome.grid;
         const theme_colour &major = colours.chrome.gridMajor;
@@ -1842,7 +1903,7 @@ namespace conjure::editor::ui {
         mRinged.clear();
         mCameraFrame = false;
         mCameraLabelLength = 0;
-        if (!context.has_scene()) {
+        if (!context.has_scene() && !context.viewed_prefab()) {
             return;
         }
         const kit::painter paint = kit::painter::window();
@@ -1865,7 +1926,10 @@ namespace conjure::editor::ui {
             }
         }
         std::sort(mRinged.begin(), mRinged.end());
-        if (context.debug_draw().gizmos) {
+        if (context.viewed_prefab()) {
+            return;     // The prefab picture supplies its own outline. Never draw the level camera here.
+        }
+        if (panel_flags(context).gizmos) {
             draw_camera_frame(context, picture);
         }
 
@@ -1876,7 +1940,7 @@ namespace conjure::editor::ui {
         if (outlined.empty()) {
             return;
         }
-        const math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
+        const math::mat4 clipFromWorld = editor_clip_from_world(panel_camera(context), mRectSize);
         const kit::token_set &tokens = paint.tokens();
         const scene::scene &scene = context.scene();
         const pick_components pickable = overlay_pick_components(scene);
@@ -1914,17 +1978,19 @@ namespace conjure::editor::ui {
     void viewport_panel::draw_editor_overlays(editor_context &context, const kit::rect &picture) {
         // Use the camera fitted when the panel collected its Bounds. Paint those boxes first so a
         // coincident collider stays visible. Joints share the Physics walk and its line budget.
-        const editor_context::debug_draw_flags &flags = context.debug_draw();
+        const editor_context::debug_draw_flags &flags = panel_flags(context);
         if (!flags.bounds && !flags.physics) {
             return;
         }
         const kit::painter paint = kit::painter::window();
-        const math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
-        const view_range range = view_range_of(context.camera());
+        const math::mat4 clipFromWorld = editor_clip_from_world(panel_camera(context), mRectSize);
+        const view_range range = view_range_of(panel_camera(context));
         if (flags.bounds) {
             // draw_bounds asks the range itself, by what each object draws and not by the upright box around it.
             overlay_painter bounds(paint, clipFromWorld, view_range{}, picture);
-            const overlay_walk walk = mItems->draw_bounds(context.selection(), bounds, range);
+            const auto *preview = context.viewed_prefab();
+            const auto &selection = preview ? preview->selection : context.selection();
+            const overlay_walk walk = mItems->draw_bounds(selection, bounds, range);
             mBoundsDrawn = walk.shapes;
             mBoundsPartial = !walk.complete;
         }
@@ -1932,7 +1998,9 @@ namespace conjure::editor::ui {
             overlay_painter colliders(paint, clipFromWorld, range, picture);
             mHulls->begin_frame();
             const auto *simulation = context.play().is_editing() ? nullptr : context.physics();
-            const overlay_walk walk = emit_colliders(context.scene(), *mHulls, colliders, simulation);
+            const auto *preview = context.viewed_prefab();
+            const auto &source = preview ? preview->scene : context.scene();
+            const overlay_walk walk = emit_colliders(source, *mHulls, colliders, simulation);
             mCollidersDrawn = walk.shapes;
             mCollidersPartial = !walk.complete;
         }
@@ -1971,6 +2039,9 @@ namespace conjure::editor::ui {
     }
 
     bool viewport_panel::shows_selected(editor_context &context, const core::uuid &guid) const {
+        if (const auto *preview = context.viewed_prefab()) {
+            return preview->selection.contains(guid);
+        }
         return is_drawing_box() ?
           std::binary_search(mBox->sortedPreview.begin(), mBox->sortedPreview.end(), guid) :
           context.selection().contains(guid);
@@ -1978,7 +2049,7 @@ namespace conjure::editor::ui {
 
     void viewport_panel::draw_object_shapes(editor_context &context, const kit::rect &picture) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        if (!mItems->volumes().empty() && !picture.empty()) {
+        if (!context.viewed_prefab() && !mItems->volumes().empty() && !picture.empty()) {
             if (!mLightHandles) {
                 mLightHandles = std::make_unique<light_handles>();
             }
@@ -1990,16 +2061,17 @@ namespace conjure::editor::ui {
             );
         }
         const std::span<const object_shape> shapes = mItems->shapes();
-        if (!context.debug_draw().icons || shapes.empty()) {
+        const auto &flags = panel_flags(context);
+        if (!flags.icons || (context.viewed_prefab() && !flags.gizmos) || shapes.empty()) {
             return;
         }
         // The marks reach past the view's far limit, which fits the scene's objects and not a camera's view: without a
         // range, and with a depth in the middle everywhere, only the picture's sides and the eye cut them.
-        math::mat4 clipFromWorld = editor_clip_from_world(context.camera(), mRectSize);
+        math::mat4 clipFromWorld = editor_clip_from_world(panel_camera(context), mRectSize);
         for (i32 column = 0; column < 4; ++column) {
             clipFromWorld[column][2] = clipFromWorld[column][3] * 0.5f;
         }
-        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+        const bool twoD = panel_mode(context) == editor_context::view_mode::TWO_D;
         const f32 aspect = game_aspect(context);
         const kit::painter paint = kit::painter::window();
         overlay_painter lines(paint, clipFromWorld, view_range{}, picture);
@@ -2146,7 +2218,7 @@ namespace conjure::editor::ui {
         // without any is not drawn. Info off, none of them is built (no CPU average, no renderer numbers are read). A
         // fifth while the Bounds or Physics overlay leaves shapes out (more than one frame draws), with Info off too,
         // then alone on the card: a missing box or collider is never silent.
-        const bool info = context.debug_draw().info;
+        const bool info = panel_flags(context).info;
         std::array<kit::overlay_span, 7> stats = {};
         usize statsCount = 0;
         bool lineStarted = false;
@@ -2178,22 +2250,24 @@ namespace conjure::editor::ui {
             if (rendered.drawCalls.has_value()) {
                 add_stat(format_count(drawCallsText, "draw calls", *rendered.drawCalls));
             }
-            if (context.has_scene()) {
-                const ecs::world &world = context.world();
+            if (context.viewed_prefab() || context.has_scene()) {
+                const auto *preview = context.viewed_prefab();
+                const auto &scene = preview ? preview->scene : context.scene();
+                const ecs::world &world = scene.world();
                 // The renderer registers the sprite component; a build without it has no sprites to count. Looked up
                 // by a name hashed at compile time, so the steady frame allocates nothing.
-                const ecs::component_id sprite = overlay_pick_components(context.scene()).sprite;
+                const ecs::component_id sprite = overlay_pick_components(scene).sprite;
                 if (sprite.is_valid()) {
                     add_stat(format_count(spritesText, "sprites", world.instance_count(sprite)));
                 }
                 end_line();
                 // The scene's entities, as the Hierarchy's footer counts them: the raw entities a script makes in play
                 // carry no guid, are in no scene file and are listed nowhere.
-                add_stat(format_count(entitiesText, "entities", context.scene().guids().size()));
+                add_stat(format_count(entitiesText, "entities", scene.guids().size()));
                 end_line();
             }
         }
-        if (context.has_scene()) {
+        if (context.viewed_prefab() || context.has_scene()) {
             const std::string_view partial = partial_overlays_text(
               mBoundsPartial, mCollidersPartial, mObjectShapesPartial
             );
@@ -2204,9 +2278,9 @@ namespace conjure::editor::ui {
 
         mCursorPoint = std::nullopt;
         const std::optional<math::vec2> mouse = kit::mouse_position();
-        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+        const bool twoD = panel_mode(context) == editor_context::view_mode::TWO_D;
         if (info && hovered && mouse.has_value()) {
-            const editor_camera &camera = context.camera();
+            const editor_camera &camera = panel_camera(context);
             const math::ray ray = camera.screen_ray((*mouse - picture.min) / mRectSize, mRectSize.x / mRectSize.y);
             // The 2D view's plane faces its camera through the target; the 3D view's is the ground.
             mCursorPoint = twoD ? ray_plane_point(ray, camera.target(), math::vec3(0.0f, 0.0f, 1.0f))
@@ -2227,7 +2301,7 @@ namespace conjure::editor::ui {
         } else if (mCursorPoint.has_value()) {
             cursor[0] = kit::overlay_span{.text = format_cursor(cursorText, *mCursorPoint, twoD)};
             cursorCount = 1;
-            const std::string_view zoom = twoD ? format_zoom(zoomText, context.camera().orthographic_zoom()) :
+            const std::string_view zoom = twoD ? format_zoom(zoomText, panel_camera(context).orthographic_zoom()) :
               std::string_view();
             if (!zoom.empty()) {
                 cursor[1] = kit::overlay_span{.text = zoom, .colour = kit::colour_token::MUTED};
@@ -2247,7 +2321,7 @@ namespace conjure::editor::ui {
         };
         std::array<std::optional<kit::rect>, SCENE_OVERLAY_COUNT> wanted = {};
         wanted[static_cast<usize>(scene_overlay::VIEW_AXES)] = arrange_view_axes(
-          context.camera().view_matrix(),
+          panel_camera(context).view_matrix(),
           picture,
           tokens
         ).disc;
@@ -2300,7 +2374,7 @@ namespace conjure::editor::ui {
                 chip.span(cursor[index]);
             }
         }
-        if (!context.has_scene()) {
+        if (!context.viewed_prefab() && !context.has_scene()) {
             (void) kit::empty_state(NO_SCENE_KEY, {.icon = "entity.scene", .text = "No scene is open"}, picture);
         }
     }
@@ -2321,9 +2395,11 @@ namespace conjure::editor::ui {
             uiKit.record().append_text(arrow.record_index(), NAME);
             if (arrow.pressed()) {
                 mNavigation->optionsMoment = context.moment();
-                mNavigation->optionsCamera = view_placement::alignment_target(context);
-                const auto choice = play_placement::choose(context);
-                mNavigation->optionsStart = choice.has_value() ? choice.value() : play_placement::target{};
+                if (!context.viewed_prefab()) {
+                    mNavigation->optionsCamera = view_placement::alignment_target(context);
+                    const auto choice = play_placement::choose(context);
+                    mNavigation->optionsStart = choice.has_value() ? choice.value() : play_placement::target{};
+                }
                 kit::open_popup(MENU);
             }
             const auto edge = kit::is_popup_open(MENU) ? kit::colour_token::ACCENT :
@@ -2341,7 +2417,7 @@ namespace conjure::editor::ui {
         const auto right = disc.max + math::vec2(0.0f, px(5.0f));
         const kit::rect anchor{math::vec2(right.x - px(260.0f), disc.min.y), right};
         const kit::popup_menu popup(MENU, {.anchor = anchor, .alignRight = true});
-        auto &settings = context.user_settings();
+        auto &settings = panel_settings(context);
         if (!popup.open()) {
             if (mNavigation->sizeBeforeDrag) {
                 settings.sceneIconSize = *mNavigation->sizeBeforeDrag;
@@ -2350,7 +2426,7 @@ namespace conjure::editor::ui {
             return;
         }
         const auto save = [&](auto field) {
-            if (!context.keeps_column_widths()) {
+            if (context.viewed_prefab() || !context.keeps_column_widths()) {
                 return;
             }
             const auto &folder = context.user_config_directory();
@@ -2395,15 +2471,24 @@ namespace conjure::editor::ui {
             const auto area = row(28.0f);
             caption("Field of View", area);
             const kit::layout_guard keep;
-            f32 angle = math::degrees(context.camera().vertical_fov());
+            f32 angle = math::degrees(panel_camera(context).vertical_fov());
             const auto edit = kit::number_field("axis.fov", angle, {
                 .speed = 0.25, .minimum = 1.0, .maximum = 179.0, .unit = "°", .rounded = true,
               }, field(area, 62.0f));
             if (!twoD && (edit.changed || edit.cancelled || edit.committed)) {
-                support::fire_command(context, "view.set_camera", core::json::object({{"fov", angle}}));
+                if (auto *view = context.viewed_prefab()) {
+                    view->camera.set_vertical_fov(math::radians(angle));
+                } else {
+                    support::fire_command(context, "view.set_camera", core::json::object({{"fov", angle}}));
+                }
             }
         }
-        if (context.moment() == mNavigation->optionsMoment) {
+        if (context.viewed_prefab()) {
+            (void) kit::menu_item("camera_to_view", {.label = "Set Game Camera to This View", .enabled = false});
+            (void) kit::tooltip(PREFAB_READ_ONLY);
+            (void) kit::menu_item("play_from_here", {.label = "Play from Here", .enabled = false});
+            (void) kit::tooltip(PREFAB_READ_ONLY);
+        } else if (context.moment() == mNavigation->optionsMoment) {
             entity_menu::draw_camera_action(context, mNavigation->optionsCamera,
               view_placement::alignment_target(context));
             const auto choice = play_placement::choose(context);
@@ -2488,10 +2573,10 @@ namespace conjure::editor::ui {
     void viewport_panel::draw_view_axes(editor_context &context, const kit::rect &picture) {
         kit::kit_context &kit = kit::require_kit();
         const kit::token_set &tokens = kit.tokens();
-        const editor_camera &camera = context.camera();
+        const editor_camera &camera = panel_camera(context);
         const view_axes_layout layout = arrange_view_axes(camera.view_matrix(), picture, tokens);
         // The disc's balls turn the 3D camera to look along their axis; the 2D view's camera only looks down Z.
-        const bool snaps = context.current_view_mode() == editor_context::view_mode::THREE_D;
+        const bool snaps = panel_mode(context) == editor_context::view_mode::THREE_D;
         const kit::layout_guard layoutState;
         {
             kit::widget_scope disc(VIEW_AXES_KEY, layout.disc, passive_options(kit::widget_kind::OVERLAY));
@@ -2566,8 +2651,8 @@ namespace conjure::editor::ui {
             }
             (void) kit::tooltip(name);
             if (pressed) {
-                const auto &settings = context.user_settings();
-                context.camera().start_axis_turn(
+                const auto &settings = panel_settings(context);
+                panel_camera(context).start_axis_turn(
                   axis_direction(axis.axis), axis.endOn, settings.smoothViewChange, settings.orthoOnAxisSelect
                 );
             }
@@ -2696,8 +2781,9 @@ namespace conjure::editor::ui {
         mCameraDrag = camera_drag::ORBIT;
         mNavigation->moment = context.moment();
         mNavigation->rightOrbit = right;
-        context.camera().cancel_axis_turn();
-        mNavigation->pivot = context.camera().orbit_pivot(context.viewport_aspect());
+        panel_camera(context).cancel_axis_turn();
+        const f32 aspect = context.viewed_prefab() ? mRectSize.x / mRectSize.y : context.viewport_aspect();
+        mNavigation->pivot = panel_camera(context).orbit_pivot(aspect);
         mRightPress.reset();
         kit::claim_alt_drag();
     }
@@ -2719,8 +2805,8 @@ namespace conjure::editor::ui {
         using kit::mouse_button;
         using platform::key_modifier_flags;
         auto &nav = *mNavigation;
-        auto &camera = context.camera();
-        const bool twoD = context.current_view_mode() == editor_context::view_mode::TWO_D;
+        auto &camera = panel_camera(context);
+        const bool twoD = panel_mode(context) == editor_context::view_mode::TWO_D;
         const auto *window = context.engine_context().window;
         // Game can change the platform mode between any two input samples. A refused lock still
         // leaves us flying with a visible pointer, but a mode change hands it back to Game.
@@ -2843,6 +2929,9 @@ namespace conjure::editor::ui {
             camera.zoom(std::pow(ZOOM_PER_WHEEL_TICK, wheel));
         }
         // F frames the selection unless a text field has the keyboard (an F typed into the inspector is a letter).
+        if (context.viewed_prefab()) {
+            return;
+        }
         if (!mWorkspaceShortcuts && kit::key_pressed(platform::key::F, true) && !kit::text_input_active() &&
           !kit::any_modal_open() && context.has_scene()) {
             support::fire_command(context, "view.focus", core::json::document::object());

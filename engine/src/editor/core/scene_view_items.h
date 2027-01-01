@@ -30,6 +30,7 @@ namespace conjure::assets {
 namespace conjure::editor {
 
     class editor_context;
+    struct prefab_view;
 
     // Compose from the same axes as scene propagation, including local edits since the last sync.
     // Missing on an object without a local transform. A transformless ancestor contributes identity.
@@ -70,7 +71,9 @@ namespace conjure::editor {
         [[nodiscard]] bool operator==(const scene_icon_scale &) const = default;
     };
 
-    [[nodiscard]] scene_icon_scale icon_scale_for(editor_context &context, f32 height, f32 scale = 1.0f);
+    [[nodiscard]] scene_icon_scale icon_scale_for(
+      editor_context &context, f32 height, f32 scale = 1.0f, const prefab_view *preview = nullptr
+    );
 
     struct scene_icon {
         core::uuid guid = {};
@@ -120,6 +123,7 @@ namespace conjure::editor {
                 const scene::scene *source = nullptr;
                 const assets::asset_manager *assets = nullptr;
                 scene_moment moment = {};
+                u64 previewToken = 0;
                 u64 structure = 0;
                 u32 population = 0;
                 core::uuid primary = {};
@@ -188,7 +192,7 @@ namespace conjure::editor {
 
             void collect(
               editor_context &context, bool overlays = true, bool precise = false, bool includeIcons = true,
-              bool keepRings = false
+              bool keepRings = false, prefab_view *preview = nullptr
             );
 
             [[nodiscard]] std::span<const box_target> targets() const noexcept {

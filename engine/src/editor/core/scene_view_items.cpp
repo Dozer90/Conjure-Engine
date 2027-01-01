@@ -1,5 +1,7 @@
 #include "editor/core/scene_view_items.h"
 
+#include "editor/core/prefab_view.h"
+
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/selection_set.h"
 
@@ -263,29 +265,33 @@ namespace conjure::editor {
     }
 
     void scene_view_items::collect(
-      editor_context &context, bool overlays, bool precise, bool includeIcons, bool keepRings
+      editor_context &context, bool overlays, bool precise, bool includeIcons, bool keepRings, prefab_view *preview
     ) {
         mMarks.clear();
         mVisible = 0;
         mKeepRings = keepRings;
-        auto &camera = context.camera();
-        const bool fit = context.current_view_mode() != editor_context::view_mode::TWO_D;
-        const bool bounds = overlays && context.debug_draw().bounds;
-        const bool icons = includeIcons && (context.debug_draw().icons || keepRings);
-        const core::uuid primary = icons && fit && context.debug_draw().gizmos ?
-          context.selection().primary() : core::uuid{};
-        const bool needed = context.has_scene() && (fit || bounds || icons || precise);
+        auto &camera = preview ? preview->camera : context.camera();
+        const auto mode = preview ? preview->mode : context.current_view_mode();
+        const auto &flags = preview ? preview->flags : context.debug_draw();
+        const auto &selection = preview ? preview->selection : context.selection();
+        const bool fit = mode != editor_context::view_mode::TWO_D;
+        const bool bounds = overlays && flags.bounds;
+        const bool icons = includeIcons && (flags.icons || keepRings);
+        const core::uuid primary = icons && fit && flags.gizmos ? selection.primary() : core::uuid{};
+        const bool needed = (preview || context.has_scene()) && (fit || bounds || icons || precise);
+        auto *document = !needed ? nullptr : preview ? &preview->scene : &context.scene();
         const inputs request = {
-          .source = needed ? &context.scene() : nullptr,
+          .source = document,
           .assets = needed ? context.assets() : nullptr,
           .moment = needed ? context.moment() : scene_moment{},
-          .structure = needed ? context.scene().structure_version() : 0,
-          .population = needed ? context.world().entity_count() : 0,
+          .previewToken = preview ? preview->token : 0,
+          .structure = needed ? document->structure_version() : 0,
+          .population = needed ? document->world().entity_count() : 0,
           .primary = primary,
           .fit = fit,
           .bounds = bounds,
           .icons = icons,
-          .shapes = icons && overlays && context.debug_draw().icons,
+          .shapes = icons && overlays && flags.icons,
           .precise = precise,
         };
         if (needed && request == mInputs && current(*request.source)) {
@@ -533,18 +539,19 @@ namespace conjure::editor {
         };
         // Mutable component access stamps the current version, even between two panel draws
         // in one frame. Open the next interval only after a full placement, never on a hit.
-        mSince = context.world().bump_version();
+        mSince = document->world().bump_version();
         fit_view(camera, true);
     }
 
-    scene_icon_scale icon_scale_for(editor_context &context, f32 height, f32 scale) {
-        const auto &settings = context.user_settings();
+    scene_icon_scale icon_scale_for(editor_context &context, f32 height, f32 scale, const prefab_view *preview) {
+        const auto &settings = preview ? preview->options : context.user_settings();
         const f32 factor = static_cast<f32>(settings.sceneIconSize) / 100.0f;
         if (settings.sameSizeIcons) {
             return {24.0f * scale * factor, false};
         }
         // Half a metre, projected onto half the image height per clip unit. Only perspective divides by depth.
-        const f32 vertical = std::abs(context.camera().projection_matrix(1.0f)[1][1]);
+        const auto &camera = preview ? preview->camera : context.camera();
+        const f32 vertical = std::abs(camera.projection_matrix(1.0f)[1][1]);
         return {0.5f * factor * vertical * (height * 0.5f), true, scale};
     }
 
