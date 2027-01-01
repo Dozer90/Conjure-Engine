@@ -253,9 +253,9 @@ namespace conjure::editor::ui {
             if (entry.name != name) {
                 return false;
             }
-            if (name.starts_with(asset_properties_panel::PICTURE_PREFIX)) {
+            if (asset_properties_panel::file_tab(name)) {
                 entry.panel->set_open(false);
-                mRetiringPictures.push_back(std::move(entry.panel));
+                mRetiringFiles.push_back(std::move(entry.panel));
             }
             return true;
         });
@@ -317,20 +317,20 @@ namespace conjure::editor::ui {
         if (!preview) {
             sync_module_panels(context);
         }
-        for (const auto &panel : mRetiringPictures) {
+        for (const auto &panel : mRetiringFiles) {
             panel->update(context);
             (void) mDockChrome.close(panel->chrome());
         }
-        mRetiringPictures.clear();
+        mRetiringFiles.clear();
         // Leave level updates (including the Scene and Game cameras) alone while viewing a prefab.
         for (panel_instance &entry : mInstances) {
-            if (!preview || entry.name.starts_with(asset_properties_panel::PICTURE_PREFIX)) {
+            if (!preview || asset_properties_panel::file_tab(entry.name)) {
                 entry.panel->update(context);
             }
         }
-        // A picture belongs to this session. Release its jobs and pages in update before retiring the tab.
+        // Release preview jobs, textures and voices before retiring a session-only file tab.
         std::erase_if(mInstances, [this](const panel_instance &entry) {
-            if (entry.panel->is_open() || !entry.name.starts_with(asset_properties_panel::PICTURE_PREFIX)) {
+            if (entry.panel->is_open() || !asset_properties_panel::file_tab(entry.name)) {
                 return false;
             }
             (void) mDockChrome.close(entry.panel->chrome());

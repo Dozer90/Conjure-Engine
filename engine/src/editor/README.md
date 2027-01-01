@@ -114,6 +114,16 @@ Each canvas can use the renderer's resident texture or hold up to 256 preview ti
 including one for the full image. The worker handles file reads. The main thread admits
 at most one tile upload across the tabs per frame.
 
+## Sound Tabs
+
+A Sound tab uses the same file identity and pending edits as Pictures. A low-priority job opens the
+import by payload hash, then scans PCM or decodes a stream in blocks into at most 8,192 peaks per
+channel. Closing the tab or replacing the import cancels the read and stops its voice. The job owns
+the cache location and its answer, so it can finish after the project closes.
+Each tab owns its seek position, loop flag, and listening gain. The editor ends these voices before
+Play starts scripts and before releasing the engine. After Stop, listening waits until the last game
+voices have faded and the mixer gains are back.
+
 ## Prefab Documents
 
 `prefab.open` returns a document number. The dispatcher routes commands carrying that number

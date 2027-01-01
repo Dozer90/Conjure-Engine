@@ -255,7 +255,7 @@ namespace conjure::editor::ui {
             std::unique_ptr<layout_menu_state> mLayouts{};
             std::unique_ptr<asset_picker> mAssetPicker{};
             std::vector<panel_instance> mInstances = {};
-            std::vector<std::unique_ptr<editor_panel>> mRetiringPictures = {};   // release with the renderer at update
+            std::vector<std::unique_ptr<editor_panel>> mRetiringFiles = {};   // release file views at update
             std::shared_ptr<editor_context::pending_import_query> mPendingImportQuery = {};
             std::shared_ptr<editor_context::pending_list_query> mPendingListQuery = {};
             bool mListsFocused = false;

@@ -590,10 +590,12 @@ namespace conjure::editor::ui {
             return;
         }
         const auto id = core::uuid::parse(request->uuid);
-        if (id && request->picture) {
-            const auto name = std::format("{}{}", asset_properties_panel::PICTURE_PREFIX, request->uuid);
+        if (id && (request->picture || request->sound)) {
+            using panel = asset_properties_panel;
+            const auto prefix = request->sound ? panel::SOUND_PREFIX : panel::PICTURE_PREFIX;
+            const auto name = std::format("{}{}", prefix, request->uuid);
             if (find_panel(name) == nullptr) {
-                // The ordinary Properties panel owns pending edits, even when closed. Picture tabs have
+                // The ordinary Properties panel owns pending edits, even when closed. File tabs have
                 // no registry descriptor so neither Window nor the next session reopens a file.
                 auto *properties = workspace_properties(*this);
                 if (properties == nullptr) {
@@ -606,7 +608,8 @@ namespace conjure::editor::ui {
                     }
                     properties->set_open(false);
                 }
-                auto tab = std::make_unique<asset_properties_panel>(*properties, *id);
+                const auto kind = request->sound ? panel::preview_kind::SOUND : panel::preview_kind::PICTURE;
+                auto tab = std::make_unique<panel>(*properties, *id, kind);
                 tab->set_registry_name(name);
                 tab->mSharedPicker = mAssetPicker.get();
                 mInstances.push_back({name, std::move(tab)});

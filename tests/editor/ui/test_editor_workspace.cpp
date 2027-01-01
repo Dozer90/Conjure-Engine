@@ -2897,6 +2897,89 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(panel.shown() == *brick);
     }
 
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("editor_workspace - sound tabs follow files and share one import draft with Properties") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        for (const char *file : {"bell.wav", "door.wav"}) {
+            (void) editor_test::write_silent_wav(editor.project_directory() / "assets" / file, 0.25);
+            (void) editor.ok("asset.import", core::json::object({{"source", file}}));
+        }
+        const auto bell = database.find_by_path("assets://bell.wav");
+        const auto door = database.find_by_path("assets://door.wav");
+        REQUIRE(bell.has_value());
+        REQUIRE(door.has_value());
+        const auto first = "sound_" + bell->to_string();
+        const auto second = "sound_" + door->to_string();
+        imgui_frame_scope scope(math::vec2(1920, 1280));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        const auto open = [&](std::string_view file, std::string_view tab) {
+            math::vec2 at = {};
+            REQUIRE(editor_test::step_until(frame, [&] {
+                for (const auto &item : record.items()) {
+                    if (item.kind == kit::widget_kind::TABLE_ROW && record.text_of(item).starts_with(file)) {
+                        at = item.bounds.centre();
+                        return true;
+                    }
+                }
+                return false;
+            }));
+            for (const bool down : {false, true, false, true, false}) {
+                scope.set_mouse(at, down);
+                frame();
+            }
+            REQUIRE(editor_test::step_until(frame, [&] {
+                return shown_in_node(tab) && record.find("sound_wave") && record.find("normalize_value");
+            }));
+            CHECK(CONJURE_REQUIRE_NOT_NULL(panel_window(tab)).DockNode ==
+              CONJURE_REQUIRE_NOT_NULL(panel_window("viewport")).DockNode);
+        };
+        open("bell.wav", first);
+        auto &sound = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_properties_panel *>(workspace.find_panel(first)));
+        CHECK(sound.icon() == "tile.sound");
+        CHECK(sound.title() == "bell");
+        CHECK(record.find("keep_file") == nullptr);
+        CHECK(workspace.panels().find(first) == nullptr);
+        auto &properties = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_properties_panel *>(workspace.find_panel("asset_properties"))
+        );
+        CHECK_FALSE(properties.is_open());
+        open("door.wav", second);
+        const usize two = workspace.instance_count();
+        open("bell.wav", first);
+        CHECK(workspace.instance_count() == two);
+        CHECK(workspace.find_panel(first) == &sound);
+        REQUIRE(workspace.show_panel("asset_properties"));
+        properties.show(*bell, true);
+        REQUIRE(sound.stage(context, "normalize", core::json::init_value(true).to_document()));
+        CHECK(properties.close_question(context) == "Import settings of bell.wav are not applied");
+        CHECK(properties.undo_focused(context, true));
+        CHECK(sound.waiting_files(context).empty());
+        REQUIRE(properties.stage(context, "normalize", core::json::init_value(true).to_document()));
+        CHECK(sound.undo_focused(context, true));
+        CHECK(properties.close_question(context).empty());
+
+        auto moves = core::json::document::array();
+        moves.push_back(core::json::object({{"from", "assets://bell.wav"}, {"to", "assets://ring.wav"}}));
+        (void) editor.ok("asset.move", core::json::object({{"moves", moves}}));
+        frame();
+        REQUIRE(workspace.find_panel(first) == &sound);
+        CHECK(sound.title() == "ring");
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "ring.wav"}}));
+        frame();
+        CHECK(workspace.find_panel(first) == nullptr);
+        REQUIRE(workspace.find_panel(second) != nullptr);
+        REQUIRE(workspace.close_panel(second));
+        frame();
+        CHECK(workspace.find_panel(second) == nullptr);
+    }
+#endif
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     TEST_CASE("editor_workspace - opening a prefab fronts Scene and leaves the picture usable") {
         editor_test::headless_editor editor = {};

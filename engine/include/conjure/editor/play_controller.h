@@ -286,6 +286,14 @@ namespace conjure::editor {
             }
 
             /// <summary>
+            /// True when a preview can use the editor's mixer. After Stop the last game voices
+            /// must fade out and the saved gains return before a looping preview can start.
+            /// </summary>
+            [[nodiscard]] bool can_listen() const noexcept {
+                return is_editing() && !mSoundBeforePlay;
+            }
+
+            /// <summary>
             /// How many state transitions start(), stop(), pause() and resume() made so far (failed calls do not
             /// count). An asynchronous command compares it at completion with the value at dispatch: equal values
             /// mean the play state never changed in between, even across a stop and a start that ended in the

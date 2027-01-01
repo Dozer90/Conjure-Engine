@@ -12,6 +12,7 @@
 #include "editor/ui/panels/import_changes.h"
 #include "editor/ui/panels/material_properties.h"
 #include "editor/ui/panels/picture_tab.h"
+#include "editor/ui/panels/sound_tab.h"
 #include "editor/ui/panels/sprite_sheet_window.h"
 #include "editor/ui/prefab_screen.h"
 #include "editor/ui/ui_common.h"
@@ -361,7 +362,7 @@ namespace conjure::editor::ui {
         }
 
         void property_head(
-          std::string_view name, std::string_view kind, asset_tile_look look, bool &locked, bool picture
+          std::string_view name, std::string_view kind, asset_tile_look look, bool &locked, bool fileTab
         ) {
             auto &kit = kit::require_kit();
             // Private to the file head, like a module's own glyph. The general icon catalogue is unchanged.
@@ -385,14 +386,14 @@ namespace conjure::editor::ui {
             }
             const kit::layout_guard below;
             const f32 left = area.min.x + 48.0f * scale;
-            const f32 right = std::max(left, area.max.x - (picture ? 8.0f : 44.0f) * scale);
+            const f32 right = std::max(left, area.max.x - (fileTab ? 8.0f : 44.0f) * scale);
             const auto slot = [&](f32 top, f32 height) {
                 return kit::rect::at({left, area.min.y + top * scale}, {right - left, height * scale});
             };
             kit::label({name, kit::type_role::HEADING, kit::colour_token::STRONG}, slot(9.0f, 20.0f));
             (void) kit::tooltip(name);
             kit::label({kind, kit::type_role::CAPTION, kit::colour_token::MUTED}, slot(29.0f, 17.0f));
-            if (picture) {
+            if (fileTab) {
                 return;
             }
             const kit::toggle_props toggle = {.icon = LOCK, .label = "Keep showing this file", .on = locked};
@@ -559,7 +560,10 @@ namespace conjure::editor::ui {
         property_facts facts = {};
         f64 retryAt = 0.0;
         bool focused = false;
-        bool picture = false;
+        bool fileTab = false;
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        std::unique_ptr<sound_tab> listening = {};
+#endif
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         std::unique_ptr<picture_tab> canvas = {};
 #endif
@@ -595,6 +599,11 @@ namespace conjure::editor::ui {
         bool reimport = false;
         bool announced = false;
         bool linear = false;
+
+        [[nodiscard]] bool music() const {
+            const auto chosen = base ? base->root()["kind"].as_string() : std::string_view{};
+            return chosen == "music" || (chosen != "sound" && property_fact(facts, "storage") == "streamed");
+        }
 
         void keep_picture(editor_context &context, assets::asset_id source) {
             if (source != pictureSource || source.is_null()) {
@@ -977,11 +986,19 @@ namespace conjure::editor::ui {
         editor_panel("Properties"),
         mState(std::make_unique<state>()) {}
 
-    asset_properties_panel::asset_properties_panel(asset_properties_panel &properties, assets::asset_id picture) :
-        editor_panel("Picture"),
+    asset_properties_panel::asset_properties_panel(
+      asset_properties_panel &properties, assets::asset_id source, preview_kind kind
+    ) :
+        editor_panel(kind == preview_kind::SOUND ? "Sound" : "Picture"),
         mState(std::make_unique<state>(properties.mState->shared)) {
-        mState->picture = true;
-        mState->id = picture;
+        mState->fileTab = true;
+        mState->id = source;
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        if (kind == preview_kind::SOUND) {
+            mState->listening = std::make_unique<sound_tab>();
+            return;
+        }
+#endif
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         mState->canvas = std::make_unique<picture_tab>();
 #endif
@@ -990,9 +1007,14 @@ namespace conjure::editor::ui {
     asset_properties_panel::~asset_properties_panel() = default;
 
     std::string_view asset_properties_panel::icon() const noexcept {
-        if (!mState->picture) {
+        if (!mState->fileTab) {
             return editor_panel::icon();
         }
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        if (mState->listening) {
+            return mState->music() ? MUSIC_TILE_ICON : SOUND_TILE_ICON;
+        }
+#endif
         return mState->requested.importerId == "conjure.renderer.environment" ? "tile.environment" : TEXTURE_TILE_ICON;
     }
 
@@ -1007,7 +1029,7 @@ namespace conjure::editor::ui {
     }
 
     void asset_properties_panel::show(const assets::asset_id &id, bool explicitOpen) {
-        if (!mState->picture && !id.is_null() && id != shown() &&
+        if (!mState->fileTab && !id.is_null() && id != shown() &&
           (explicitOpen || (is_open() && !mState->locked))) {
             mState->users.cancel();
             mState->id = id;
@@ -1177,19 +1199,30 @@ namespace conjure::editor::ui {
         if (!is_open()) {
             data.users.cancel();
         }
-#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-        if (data.canvas && (!is_open() || !property_source_available(context, shown()))) {
-            data.canvas->clear(context);
+        if (data.fileTab && is_open() && !property_source_available(context, shown())) {
             set_open(false);
         }
-        if (data.canvas && context.viewed_prefab()) {
-            // Let closed tabs release their pictures, but never apply a pending import in the preview.
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        if (data.listening) {
+            data.listening->update(context, is_open() ? shown() : assets::asset_id{});
+        }
+#endif
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (data.canvas && !is_open()) {
+            data.canvas->clear(context);
+        }
+#endif
+        if (data.fileTab && context.viewed_prefab()) {
+            // Release closed views, but never apply a pending import in the prefab preview.
             if (!is_open()) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
                 data.cutting.discard();
+#endif
                 data.keep_picture(context, {});
             }
             return;
         }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         data.paint.update(context, is_open() ? shown() : assets::asset_id{});
         if (!is_open()) {
             data.cutting.discard();
@@ -1253,7 +1286,7 @@ namespace conjure::editor::ui {
 
     void asset_properties_panel::decorate(editor_context &, kit::panel_shell &shell) {
         shell.set_flush(true);
-        if (mState->picture) {
+        if (mState->fileTab) {
             shell.set_scrollable(false);
         }
     }
@@ -1278,6 +1311,14 @@ namespace conjure::editor::ui {
             }
             const auto attempt = database->last_import(file->id).attempt;
             body = data.canvas->draw(context, body, *file, attempt, data.shared->budget);
+        }
+#endif
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        if (data.listening && file) {
+            body = data.listening->draw(context, body, *file, database->last_import(file->id).attempt);
+        }
+#endif
+        if (data.fileTab && file) {
             if (body.empty()) {
                 return;
             }
@@ -1285,7 +1326,6 @@ namespace conjure::editor::ui {
             layout.cursor = body.min;
             kit::restore_layout_state(layout);
         }
-#endif
         if (context.viewed_prefab()) {
             (void) kit::empty_state("prefab_locked", {.text = prefab_panel_notice(context)}, body);
             return;
@@ -1339,14 +1379,11 @@ namespace conjure::editor::ui {
         asset_tile_look look = look_of_asset(registered);
         const bool sound = look.icon == SOUND_TILE_ICON;
         const std::string kind = sound ? "Sound" : registered.empty() ? "File" : display::asset_type_title(registered);
-        if (sound) {
-            const auto chosen = data.base ? data.base->root()["kind"].as_string() : std::string_view();
-            if (chosen == "music" || (chosen != "sound" && property_fact(data.facts, "storage") == "streamed")) {
-                look.icon = MUSIC_TILE_ICON;
-            }
+        if (sound && data.music()) {
+            look.icon = MUSIC_TILE_ICON;
         }
-        property_head(name, look.icon == MUSIC_TILE_ICON ? "Music" : kind, look, data.locked, data.picture);
-        if (!data.picture && look.icon == TEXTURE_TILE_ICON && file->payloadHash != 0) {
+        property_head(name, look.icon == MUSIC_TILE_ICON ? "Music" : kind, look, data.locked, data.fileTab);
+        if (!data.fileTab && look.icon == TEXTURE_TILE_ICON && file->payloadHash != 0) {
             // A click in Assets can change the selection between update and this draw.
             data.keep_picture(context, file->id);
             property_picture(context, data.pictures, *file);

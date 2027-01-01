@@ -836,6 +836,10 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/panels/import_changes.h
     ui/panels/picture_tab.cpp
     ui/panels/picture_tab.h
+    ui/panels/sound_preview.cpp
+    ui/panels/sound_preview.h
+    ui/panels/sound_tab.cpp
+    ui/panels/sound_tab.h
     ui/panels/picture_view.h
     ui/panels/sprite_sheet_window.cpp
     ui/panels/sprite_sheet_window.h
@@ -898,7 +902,7 @@ endif()
 if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
     list(APPEND CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::renderer)
 endif()
-# The Assets panel tells music from sounds by the clips' cooked headers (ui/clip_kinds.cpp).
+# The Assets panel reads the cooked headers. Sound tabs scan imported clips and play listening voices.
 if(CONJURE_WITH_AUDIO AND TARGET conjure::audio)
     list(APPEND CONJURE_EDITOR_UI_PRIVATE_DEPS conjure::audio)
 endif()

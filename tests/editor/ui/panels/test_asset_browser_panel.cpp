@@ -4057,11 +4057,14 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         REQUIRE(opened.has_value());
         CHECK(opened->open);
         CHECK(opened->uuid == uuid);
+        CHECK(opened->sound);
+        CHECK_FALSE(follow->sound);
         click_asset_menu(editor, panel, scope, bell(), asset_browser_panel::PROPERTIES_ITEM);
         const auto menu = panel.take_properties_request();
         REQUIRE(menu.has_value());
         CHECK(menu->open);
         CHECK(menu->uuid == uuid);
+        CHECK_FALSE(menu->sound);
         const auto scenes = listed_row("scenes");
         REQUIRE(scenes.has_value());
         double_click(editor, panel, scope, *scenes);

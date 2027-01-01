@@ -1564,6 +1564,7 @@ namespace conjure::editor {
     }
 
     void editor_context::release_engine_work() {
+        mEndListening.emit();
         // By index: a task's release may complete a reply, and nothing it does adds or removes tasks.
         for (usize index = 0; index < mFrameTasks.size(); ++index) {
             mFrameTasks[index]->release_engine(*this);

@@ -2780,6 +2780,10 @@ namespace conjure::editor::ui {
         } else if (entry.tileIcon == TEXTURE_TILE_ICON || entry.tileIcon == "tile.environment") {
             mPropertiesRequest = properties_request{entry.uuid, true, true};
 #endif
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        } else if (entry.tileIcon == SOUND_TILE_ICON) {
+            mPropertiesRequest = properties_request{.uuid = entry.uuid, .open = true, .sound = true};
+#endif
         } else {
             (void) open_asset(context, entry.path, entry.uuid);
         }

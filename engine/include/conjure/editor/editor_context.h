@@ -504,6 +504,7 @@ namespace conjure::editor {
             u64 mSceneEdits = 0;                            // see scene_edits()
             u64 mAssetFolderRevision = 0;                   // see asset_folder_revision()
             core::event<const asset_folder_moves &> mAssetFoldersMoved = {};
+            core::event<> mEndListening = {};
             core::uuid mDraggedAsset = {};
             std::string mDraggedPath = {};
             bool mMultipleDrag = false;
@@ -1296,6 +1297,13 @@ namespace conjure::editor {
             /// </summary>
             void note_asset_folders_changed() noexcept {
                 ++mAssetFolderRevision;
+            }
+
+            /// <summary>
+            /// Stop listening to editor previews before the game's scripts start or the mixer goes away.
+            /// </summary>
+            [[nodiscard]] core::event<> &on_end_listening() noexcept {
+                return mEndListening;
             }
 
             /// <summary>
