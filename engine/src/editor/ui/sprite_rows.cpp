@@ -413,7 +413,8 @@ namespace conjure::editor::ui::sprite_rows {
           [&](const kit::property_row &row) {
               pressed = kit::checkbox("value", {
                 .label = available ? "" : "Choose a sheet with clips.", .checked = animated,
-                .name = "Animated", .marks = row.field_marks(), .partly = mixed,
+                .name = "Animated", .marks = row.field_marks(), .labelColour = kit::colour_token::MUTED,
+                .partly = mixed,
               }, row.line(0));
           });
         if (available && (pressed || reply.pasted || reply.reset)) {

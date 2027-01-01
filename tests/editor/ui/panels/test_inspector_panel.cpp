@@ -1502,6 +1502,19 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(logs.contains(core::log_level::WARN, "Pasted with missing references: texture (" + missing));
     }
 
+    TEST_CASE("inspector_panel - a Sprite without clips shows a muted hint beside Animated") {
+        sprite_rig rig = {};
+        const auto object = rig.editor.create_entity("Picture");
+        (void) rig.editor.ok("component.add", core::json::object({{"entity", object}, {"type", "sprite"}}));
+        rig.inspect(object);
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(SPRITE, "/animated"));
+        const auto &box = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::CHECKBOX, row.bounds));
+        CHECK(text_of(box) == "Choose a sheet with clips.");
+        CHECK(box.text == kit::colour_token::MUTED);
+        rig.tick();
+        CHECK_FALSE(has_component(rig.editor, object, POSE));
+    }
+
     TEST_CASE("inspector_panel - Add Component offers Sprite alone and preserves standalone animation") {
         sprite_rig rig = {};
         auto &editor = rig.editor;
