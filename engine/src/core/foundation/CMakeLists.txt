@@ -9,6 +9,7 @@ set(CONJURE_CORE_FOUNDATION_SOURCES
     error.cpp
     local_time.h
     log.cpp
+    sha256.cpp
     uuid.cpp
 )
 

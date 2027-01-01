@@ -12,6 +12,13 @@ using namespace conjure::core;
 
 TEST_SUITE("core/hash") {
 
+    TEST_CASE("hash - SHA-256 matches the empty and two-block padding vectors") {
+        CHECK(hash::sha256({}) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        constexpr std::string_view MESSAGE_BYTES = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+        const auto bytes = std::as_bytes(std::span(MESSAGE_BYTES.data(), MESSAGE_BYTES.size()));
+        CHECK(hash::sha256(bytes) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    }
+
     // Published FNV-1a test vectors. Conjure.Managed's NameHash tests use the same table.
     TEST_CASE("hash - fnv1a64 matches the reference vectors") {
         CHECK(hash::fnv1a64("") == 0xCBF29CE484222325ull);

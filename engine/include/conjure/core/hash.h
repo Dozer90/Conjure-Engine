@@ -1,9 +1,11 @@
 #pragma once
 
+#include "conjure/core/api.h"
 #include "conjure/core/types.h"
 
 #include <cstddef>
 #include <span>
+#include <string>
 #include <string_view>
 
 // FNV-1a hashing. These are the engine's canonical content hashes: string_id, error categories,
@@ -12,6 +14,9 @@
 // and are mirrored by Conjure.Managed.
 
 namespace conjure::core::hash {
+
+    /// <summary>SHA-256 of the exact input bytes as 64 lower-case hexadecimal digits.</summary>
+    [[nodiscard]] CONJURE_API std::string sha256(std::span<const std::byte> bytes);
 
     inline constexpr u64 FNV1A64_OFFSET_BASIS = 0xCBF29CE484222325ull;
     inline constexpr u64 FNV1A64_PRIME = 0x00000100000001B3ull;
