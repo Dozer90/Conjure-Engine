@@ -101,6 +101,8 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 #include "conjure/renderer/components.h"
 #include "conjure/renderer/light.h"
+
+#include "engine/subsystems/renderer_components.h"
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
