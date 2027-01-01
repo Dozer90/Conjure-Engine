@@ -711,8 +711,7 @@ TEST_SUITE("editor/prefab_draft") {
         context.imports().set_clock(nullptr);
         editor::scene_autosave::begin(context);
         auto &again = CONJURE_REQUIRE_NOT_NULL(editor::scene_autosave::get(context));
-        REQUIRE(again.offer());
-        const auto name = again.offer()->asset;
+        const auto name = CONJURE_REQUIRE_NOT_NULL(again.offer()).asset;
         CHECK((name == car.to_string() || name == edit.id.to_string()));
         again.later();
         REQUIRE(again.offer());
