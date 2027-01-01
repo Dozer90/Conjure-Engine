@@ -1746,13 +1746,15 @@ namespace conjure::editor::ui {
         draw_entity_block(context, grid, primary);
         draw_entity_section(context, grid, primary);
         const std::vector<ecs::component_id> components = access::components_of(scene.world(), entity);
+        const auto sprite = context.components().find(core::string_id(sprite_rows::PICTURE));
+        const bool hasPicture = mSelection ? mSelection->any_sprite(context) :
+          sprite.is_valid() && scene.world().has_raw(entity, sprite);
         for (const ecs::component_id id : components) {
             if (entity_level_component(scene, id)) {
                 continue;
             }
             const std::string registered = access::component_name(context.components(), id);
-            if (registered == sprite_rows::ANIMATION && (mSelection ?
-              mSelection->any_sprite(context) : sprite_rows::paired(context, primary))) {
+            if (registered == sprite_rows::ANIMATION && hasPicture) {
                 continue;
             }
             // Objects that all hold scripts need not have one in common.
@@ -3406,7 +3408,9 @@ namespace conjure::editor::ui {
         const ecs::entity entity = scene.find_guid(guid);
         const core::result<ecs::component_id> id = access::resolve_component_type(context.components(), typeName);
         if (kit::menu_item(COPY_JSON_ITEM, {.label = COPY_JSON_ITEM, .enabled = !multi})) {
-            if (value != nullptr && scriptEntry.has_value()) {
+            if (typeName == sprite_rows::PICTURE && sprite_rows::paired(context, guid)) {
+                sprite_rows::copy_pair(context, guid);
+            } else if (value != nullptr && scriptEntry.has_value()) {
                 // One script's section copies that script alone, as the component holding it only: still a value
                 // component.set takes, like the section's Remove, which removes that script alone.
                 core::json::document copied = *value;
@@ -3433,7 +3437,11 @@ namespace conjure::editor::ui {
           (!missingScript || context.play().is_editing());
         const kit::menu_item_props remove = {.label = REMOVE_ITEM, .emphasis = kit::tone::ERR, .enabled = removable};
         if (kit::menu_item(REMOVE_ITEM, remove)) {
-            if (sharedScript != nullptr) {
+            if (typeName == sprite_rows::PICTURE && (multi || sprite_rows::paired(context, guid))) {
+                if (!multi || mSelection->ready(context, id.value())) {
+                    sprite_rows::remove(context);
+                }
+            } else if (sharedScript != nullptr) {
                 mSelection->remove_script(context, *sharedScript);
             } else if (multi) {
                 mSelection->remove(context, id.value());

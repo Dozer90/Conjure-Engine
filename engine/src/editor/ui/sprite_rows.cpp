@@ -47,6 +47,37 @@ namespace conjure::editor::ui::sprite_rows {
           scene.world().has_raw(entity, sprite) && scene.world().has_raw(entity, pose);
     }
 
+    void copy_pair(editor_context &context, core::uuid guid) {
+        const auto &scene = context.scene();
+        const auto entity = scene.find_guid(guid);
+        const auto picture = context.components().find(core::string_id(PICTURE));
+        const auto animation = context.components().find(core::string_id(ANIMATION));
+        const auto sprite = access::read_component(scene, entity, picture);
+        const auto pose = access::read_component(scene, entity, animation);
+        if (sprite.has_value() && pose.has_value()) {
+            const auto enabled = core::json::object({
+              {"sprite", scene.world().is_component_enabled(entity, picture)},
+              {"sprite_animation", scene.world().is_component_enabled(entity, animation)},
+            });
+            const auto both = core::json::object({
+              {"sprite", sprite.value()}, {"sprite_animation", pose.value()}, {"enabled", enabled},
+            });
+            kit::set_clipboard_text(both.to_string(true));
+        }
+    }
+
+    void remove(editor_context &context) {
+        std::vector<command_request> steps = {};
+        for (const auto &guid : context.selection().guids()) {
+            const auto target = guid.to_string();
+            if (paired(context, guid)) {
+                steps.push_back({"component.remove", core::json::object({{"entity", target}, {"type", ANIMATION}})});
+            }
+            steps.push_back({"component.remove", core::json::object({{"entity", target}, {"type", PICTURE}})});
+        }
+        entity_menu::edit_selection(context, "Remove Sprite", steps);
+    }
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     namespace {
         // A snapshot for this draw. Never retain pointers across a reimport or structural edit.

@@ -27,6 +27,9 @@ namespace conjure::editor::ui::sprite_rows {
     // A lone animation keeps its ordinary component section, even with no usable texture.
     [[nodiscard]] bool paired(editor_context &context, core::uuid guid);
 
+    void copy_pair(editor_context &context, core::uuid guid);
+    void remove(editor_context &context);
+
     void draw(
       editor_context &context,
       kit::property_section &section,

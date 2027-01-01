@@ -1409,6 +1409,109 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK_FALSE(has_component(editor, object, POSE));
         CHECK(has_component(editor, object, SPRITE));
     }
+
+    TEST_CASE("inspector_panel - Copy as JSON preserves a plain Sprite and includes both parts for a pair") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        const auto object = rig.add(rig.sheet());
+        rig.inspect(object);
+        capture_clipboard();
+        const auto menu = [&](std::string_view item) {
+            const auto &header = CONJURE_REQUIRE_NOT_NULL(section_of(SPRITE));
+            right_click(editor, rig.panel, rig.scope, centre_of(header));
+            check_section_menu(false);
+            click_menu_item(editor, rig.panel, rig.scope, item);
+        };
+        const auto picture = value_of(editor, object, "sprite");
+        menu(inspector_panel::COPY_JSON_ITEM);
+        CHECK(gClipboard == picture.to_string(true));
+        rig.tick();
+        (void) editor.ok("component.set_enabled", core::json::object({
+          {"entity", object}, {"type", POSE}, {"enabled", false},
+        }));
+        rig.show();
+        const auto &tick = CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::CHECKBOX, section_of(SPRITE)->bounds));
+        activate(editor, rig.panel, rig.scope, tick.id);
+        const auto entity = editor.scene().find_guid(uuid_of(object));
+        const auto &world = editor.scene().world();
+        const auto pictureId = editor.context().components().find(core::string_id(SPRITE));
+        const auto poseId = editor.context().components().find(core::string_id(POSE));
+        CHECK_FALSE(world.is_component_enabled(entity, pictureId));
+        CHECK_FALSE(world.is_component_enabled(entity, poseId));
+        // A collapsed section has no values cached for the rows.
+        activate(editor, rig.panel, rig.scope, section_of(SPRITE)->id);
+        menu(inspector_panel::COPY_JSON_ITEM);
+        const auto both = clipboard_json();
+        CHECK(both.root()["sprite"] == picture.root());
+        CHECK(both.root()["sprite_animation"]["clip"].as_string() == "Rest");
+        CHECK_FALSE(both.root()["enabled"]["sprite"].as_bool(true));
+        CHECK_FALSE(both.root()["enabled"]["sprite_animation"].as_bool(true));
+        const auto count = editor.context().undo().cursor();
+        menu(inspector_panel::REMOVE_ITEM);
+        CHECK(editor.context().undo().cursor() == count + 1);
+        CHECK_FALSE(has_component(editor, object, SPRITE));
+        CHECK_FALSE(has_component(editor, object, POSE));
+        (void) editor.ok("history.undo");
+        CHECK(has_component(editor, object, SPRITE));
+        CHECK(rig.clip(object) == "Rest");
+        CHECK_FALSE(world.is_component_enabled(entity, pictureId));
+        CHECK_FALSE(world.is_component_enabled(entity, poseId));
+    }
+
+    TEST_CASE("inspector_panel - Remove Sprite across a selection restores exactly the parts each object had") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        const auto texture = rig.sheet();
+        const auto still = rig.add(texture);
+        const auto running = rig.add(texture, "Leap");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({still, running})}}));
+        rig.show();
+        const auto count = editor.context().undo().cursor();
+        const auto &header = CONJURE_REQUIRE_NOT_NULL(section_of(SPRITE));
+        right_click(editor, rig.panel, rig.scope, centre_of(header));
+        click_menu_item(editor, rig.panel, rig.scope, inspector_panel::REMOVE_ITEM);
+        CHECK(editor.context().undo().cursor() == count + 1);
+        CHECK_FALSE(has_component(editor, still, SPRITE));
+        CHECK_FALSE(has_component(editor, running, SPRITE));
+        CHECK_FALSE(has_component(editor, running, POSE));
+        (void) editor.ok("history.undo");
+        CHECK(has_component(editor, still, SPRITE));
+        CHECK_FALSE(has_component(editor, still, POSE));
+        CHECK(has_component(editor, running, SPRITE));
+        CHECK(rig.clip(running) == "Leap");
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(has_component(editor, running, POSE));
+    }
+
+    TEST_CASE("inspector_panel - Sprite prefab changes keep the added pose and its field paths") {
+        sprite_rig rig = {};
+        auto &editor = rig.editor;
+        const auto object = rig.add(rig.sheet());
+        (void) editor.ok("prefab.create", core::json::object({{"entity", object}, {"path", "prefabs/fox"}}));
+        rig.inspect(object);
+        rig.tick();
+        rig.show();
+        const auto button = [&](std::string_view key) {
+            const auto &item = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+            REQUIRE_FALSE(item.has(kit::item_state_flags::DISABLED));
+            activate(editor, rig.panel, rig.scope, item.id);
+        };
+        button(inspector_panel::REVERT_PREFAB_KEY);
+        CHECK_FALSE(has_component(editor, object, POSE));
+        (void) editor.ok("history.undo");
+        CHECK(rig.clip(object) == "Rest");
+        rig.show();
+        rig.choose("/clip", "Leap");
+        button(inspector_panel::APPLY_PREFAB_KEY);
+        const auto file = editor.project_directory() / "assets" / "prefabs" / "fox.prefab.json";
+        const auto saved = editor_test::read_text_file(file);
+        CHECK(saved.find(POSE) != std::string::npos);
+        CHECK(saved.find("Leap") != std::string::npos);
+        rig.choose("/clip", "Rest");
+        rig.show();
+        button(inspector_panel::REVERT_PREFAB_KEY);
+        CHECK(rig.clip(object) == "Leap");
+    }
 #endif
 
     TEST_CASE("inspector_panel - an unreadable component names the section and gives the reason") {
