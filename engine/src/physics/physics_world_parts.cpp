@@ -7,6 +7,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/math/transform.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/entity_label.h"
 
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
@@ -191,6 +192,7 @@ namespace {
     // One top-level entry per contributing object, even when the object has several colliders.
     // Its index stays with the entry if the acceleration structure changes the traversal order.
     [[nodiscard]] JPH::RefConst<JPH::Shape> assemble(
+      const ecs::world &world,
       ecs::entity owner,
       std::span<const compound_piece> pieces,
       bool queryOnly
@@ -204,7 +206,12 @@ namespace {
             const auto &piece = pieces[i];
             if (bits >= 31 || piece.shape->GetSubShapeIDBitsRecursive() + bits > JPH::SubShapeID::MaxBits) {
                 if (!queryOnly) {
-                    CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: too many subshapes for child {}", owner, piece.entity);
+                    CONJURE_LOG_WARN(
+                      LOG_PHYSICS,
+                      "entity {}: too many subshapes for child {}",
+                      scene::label_of(world, owner),
+                      scene::label_of(world, piece.entity)
+                    );
                 }
                 return {};
             }
@@ -218,7 +225,12 @@ namespace {
         const auto result = compound.Create();
         if (result.HasError()) {
             if (!queryOnly) {
-                CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: child compound failed: {}", owner, result.GetError().c_str());
+                CONJURE_LOG_WARN(
+                  LOG_PHYSICS,
+                  "entity {}: child compound failed: {}",
+                  scene::label_of(world, owner),
+                  result.GetError().c_str()
+                );
             }
             return {};
         }
@@ -656,8 +668,8 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
             CONJURE_LOG_WARN(
               LOG_PHYSICS,
               "entity {}: child {} {} (INVALID_SHAPE_SCALE)",
-              plan.owner,
-              entity,
+              scene::label_of(*world, plan.owner),
+              scene::label_of(*world, entity),
               plan.invalid ? "has invalid geometry, ignored" : "has unsupported scale, built unscaled"
             );
         }
@@ -684,7 +696,7 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
     result.pendingAsset = waiting && group.pieces.empty();
     result.refused = false;
     result.leafKey = 0;
-    result.shape = assemble(input.entity, group.pieces, queryOnly);
+    result.shape = assemble(*world, input.entity, group.pieces, queryOnly);
     if (result.shape != nullptr) {
         result.surfaces = joined_surfaces(*result.shape, group.pieces);
     } else {
@@ -780,7 +792,7 @@ void physics_world::state::flush_retired() {
         auto &group = entry->second;
         std::erase_if(group.pieces, [](const auto &piece) { return piece.retired; });
         group.retired = 0;
-        const auto shape = assemble(row->entity, group.pieces, queryOnly);
+        const auto shape = assemble(*world, row->entity, group.pieces, queryOnly);
         if (shape == nullptr) {
             destroy_for_piece_change(*row, nullptr);
             mark_pending_create(ecs::entity::from_u64(key));

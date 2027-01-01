@@ -1077,9 +1077,9 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
             CAPTURE(key);
             REQUIRE(view.at(key).has(kit::item_state_flags::FOCUSED));
         };
+        // A field Tab reaches can be typed in at once.
         const auto fill = [&](std::string_view key, const char *words) {
             go(key);
-            tap(ImGuiKey_Enter);
             view.type(words);
         };
         fill("##columns", "4");
@@ -1094,7 +1094,6 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
         fill("##last", "4");
         // Escape in a field takes only its edit back.
         go("##fps");
-        tap(ImGuiKey_Enter);
         kit_test::type_text("99");
         view.frame();
         tap(ImGuiKey_Escape);

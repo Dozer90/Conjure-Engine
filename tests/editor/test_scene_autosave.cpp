@@ -797,6 +797,42 @@ TEST_SUITE("editor/scene_autosave") {
         CHECK(std::filesystem::is_empty(autosave_folder(editor.project_directory())));
     }
 
+    TEST_CASE("scene_autosave - Undo back to the saved scene removes its copy, and Redo gets a new one") {
+        core::manual_clock clock = {};
+        editor_test::headless_editor editor = {};
+        editor.context().imports().set_clock(&clock);
+        (void) editor.ok("scene.save");
+        scene_autosave &autosave = begin_session(editor);
+        const auto advance = [&](f64 seconds) {
+            clock.advance(seconds);
+            autosave.tick(editor.context());
+            CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().jobs).wait_idle();
+        };
+        (void) editor.create_entity("Undone");
+        advance(0.0);
+        advance(60.0);
+        REQUIRE(copies_in(editor.project_directory()).size() == 1);
+        (void) editor.ok("history.undo");
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        advance(0.0);
+        CHECK(std::filesystem::is_empty(autosave_folder(editor.project_directory())));
+
+        // What comes back with Redo is unsaved again and waits for a minute of its own.
+        advance(200.0);
+        (void) editor.ok("history.redo");
+        REQUIRE(editor.context().scene_dirty());
+        advance(0.0);
+        advance(59.0);
+        CHECK(copies_in(editor.project_directory()).empty());
+        advance(1.0);
+        REQUIRE(copies_in(editor.project_directory()).size() == 1);
+        // The new copy still knows which file it belongs to.
+        (void) scene_autosave::detach(editor.context());
+        scene_autosave &next = begin_session(editor);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(next.offer()).path == editor.context().scene_path());
+        editor.context().imports().set_clock(nullptr);
+    }
+
     TEST_CASE("scene_autosave - a normal quit removes the open scene's copy, and any other end keeps it") {
         const testing::temp_directory project("scene_autosave_end");
         editor_test::headless_editor_options options = {};

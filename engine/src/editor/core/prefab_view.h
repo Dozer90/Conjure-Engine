@@ -74,9 +74,6 @@ namespace conjure::editor {
         event_broadcaster events = {};
         undo_stack history = {};
         command_dispatcher commands;
-        std::weak_ptr<undo_entry> saved = {};
-        u64 floor = 0;
-        bool atStart = true;
         ecs::entity root = {};
         ecs::entity selected = {};
         core::uuid openChild = {};
@@ -106,6 +103,29 @@ namespace conjure::editor {
             u64 mHistory = 0;
             u64 mRevision = 0;
         public:
+            // During an inner Apply, only the source transaction belongs to the parked project.
+            // Rejoin runs synchronously and the outer target resumes before its reply is delivered.
+            class project_scope {
+                private:
+                    editor_context &mOwner;
+                    prefab_view *mDraft;
+                    bool mAgent = false;
+
+                public:
+                    explicit project_scope(editor_context &context) :
+                        mOwner(context), mDraft(context.mEditingPrefab), mAgent(mDraft && mDraft->agent) {
+                        mOwner.mEditingPrefab = nullptr;
+                    }
+                    ~project_scope() {
+                        mOwner.mEditingPrefab = mDraft;
+                        if (mDraft) {
+                            mDraft->agent = mAgent;
+                        }
+                    }
+                    project_scope(const project_scope &) = delete;
+                    project_scope &operator=(const project_scope &) = delete;
+            };
+
             prefab_target(editor_context &context, const prefab_address &address, bool agent = false);
             ~prefab_target();
             prefab_target(const prefab_target &) = delete;

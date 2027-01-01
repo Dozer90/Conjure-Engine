@@ -93,13 +93,13 @@ namespace conjure::editor::resolving {
         [[nodiscard]] core::result<void> compact_registry(moving::replacement &registry) {
             const auto text = without_mark(registry.after);
             CONJURE_TRY_ASSIGN(const auto patched, core::json::document::parse(text));
-            std::vector<ui::ui_diagnostic> problems = {};
-            auto listed = ui::parse_registry_document(without_mark(registry.before), problems, registry.name);
+            std::vector<conjure::ui::ui_diagnostic> problems = {};
+            auto listed = conjure::ui::parse_registry_document(without_mark(registry.before), problems, registry.name);
             const auto entries = patched.root()["instances"];
             if (!listed.has_value() || listed.value().instances.size() != entries.size()) {
                 return support::invalid_args(std::format("Repair {} before clearing its references.", registry.name));
             }
-            ui::registry_document kept = {};
+            conjure::ui::registry_document kept = {};
             kept.startScreen = listed->startScreen;
             usize index = 0;
             for (const auto entry : entries) {
@@ -111,7 +111,8 @@ namespace conjure::editor::resolving {
                     kept.startScreen.clear();
                 }
             }
-            registry.after.replace(registry.after.size() - text.size(), text.size(), ui::write_registry_document(kept));
+            const auto written = conjure::ui::write_registry_document(kept);
+            registry.after.replace(registry.after.size() - text.size(), text.size(), written);
             return core::status::success();
         }
 

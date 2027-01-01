@@ -480,9 +480,12 @@ TEST_SUITE("editor/asset_move") {
         REQUIRE(active() == editor_test::TEST_SCENE);
         (void) editor.ok("asset.move", move_args(editor_test::TEST_SCENE, RENAMED));
         CHECK(active() == RENAMED);
-        (void) editor.create_entity("Unsaved");
-        CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(context)).tick(context, true);
+        (void) editor.create_entity("Saved");
+        (void) editor.ok("scene.save");
+        // Without the saved entity the scene has an unsaved change again, and the move can be undone below it.
         (void) editor.ok("history.undo");
+        REQUIRE(context.scene_dirty());
+        CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(context)).tick(context, true);
         (void) editor.ok("history.undo");
         auto name = editor_test::TEST_SCENE;
         SUBCASE("after Undo") {}
@@ -501,6 +504,23 @@ TEST_SUITE("editor/asset_move") {
         CHECK(CONJURE_REQUIRE_NOT_NULL(autosave.offer()).path == name);
         CONJURE_REQUIRE_OK(autosave.open_copy(context));
         CHECK(context.scene_path() == name);
+    }
+
+    TEST_CASE("asset.move - Undo of a move leaves no recovery copy of a scene that is as it was saved") {
+        headless_editor editor = {};
+        auto &context = editor.context();
+        (void) editor.ok("scene.save");
+        scene_autosave::begin(context);
+        (void) editor.ok("asset.move", move_args(editor_test::TEST_SCENE, "assets://scenes/renamed.scene.json"));
+        (void) editor.create_entity("Unsaved");
+        CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(context)).tick(context, true);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        REQUIRE(context.scene_path() == editor_test::TEST_SCENE);
+        CHECK_FALSE(context.scene_dirty());
+        (void) scene_autosave::detach(context);
+        scene_autosave::begin(context);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(scene_autosave::get(context)).offer() == nullptr);
     }
 
     TEST_CASE("asset.move - dirty scenes and Play refuse a move before changing files or history") {

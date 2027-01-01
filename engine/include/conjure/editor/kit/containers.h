@@ -518,13 +518,15 @@ namespace conjure::editor::kit {
     // Panel shells and the dock chrome
 
     /// <summary>
-    /// What a panel's dock tab shows besides its title (3.16.8): a 12 px icon of the kit's registry before the title,
-    /// then a badge pill in a tone (a count: the Persist panel's pins), the 7 px connected dot in online (an agent is
-    /// connected) and the 6 px unsaved dot in play (unsaved changes). A panel publishes it every frame through its
-    /// panel_shell; what a frame does not set is not shown.
+    /// What a panel's dock tab shows besides its title (3.16.8): a 12 px icon of the kit's registry before the title
+    /// (in a colour of its own on a file's tab, in the title's otherwise), then a badge pill in a tone (a count: the
+    /// Persist panel's pins), the 7 px connected dot in online (an agent is connected) and the 6 px unsaved dot in play
+    /// (unsaved changes). A panel publishes it every frame through its panel_shell; what a frame does not set is not
+    /// shown.
     /// </summary>
     struct tab_decoration {
         std::string icon = {};
+        std::optional<colour_token> iconColour = {};
         std::string badge = {};
         tone badgeTone = tone::PERSIST;
         bool statusDot = false;
@@ -807,10 +809,11 @@ namespace conjure::editor::kit {
 
         public:
             /// <summary>
-            /// The 12 px icon of the kit's registry before the title ("" for none). Before begin() (this and the other
-            /// decoration setters assert after it, and the call is ignored).
+            /// The 12 px icon of the kit's registry before the title ("" for none), drawn in 'colour' or, without one,
+            /// as the title is. Before begin() (this and the other decoration setters assert after it, and the call is
+            /// ignored).
             /// </summary>
-            void set_icon(std::string_view icon);
+            void set_icon(std::string_view icon, std::optional<colour_token> colour = {});
 
             /// <summary>
             /// A badge pill after the title in a tone's soft fill and text ("" for none): a count, such as the Persist

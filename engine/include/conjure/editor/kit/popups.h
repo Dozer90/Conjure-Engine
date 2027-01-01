@@ -360,13 +360,13 @@ namespace conjure::editor::kit {
         bool checked = false;                   // a check.tick in the mark column
         bool enabled = true;                    // false: drawn disabled, never pressed (inside a disabled_scope too)
         std::optional<bool> expanded = {};       // group heading with a leading chevron, toggled in place
-        bool nested = false;                    // indent a child under an expanded heading
+        bool nested = false;                    // indent a child, its icon too, under an expanded heading
         bool suggested = false;                 // match accepted by Enter from a search field
     };
 
     /// <summary>
-    /// A menu item's natural size: menu_row_width with its own columns (an icon column when it has an icon, a mark
-    /// column when checked) and its shortcut, or its detail without one, by CONTROL_TINY. Pure.
+    /// A menu item's natural size: menu_row_width with its own columns (an icon column when it has an icon and is not
+    /// nested, a mark column when checked) and its shortcut, or its detail without one, by CONTROL_TINY. Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API math::vec2 measure(
       const menu_item_props &props,

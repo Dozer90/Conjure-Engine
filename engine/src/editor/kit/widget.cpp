@@ -65,6 +65,9 @@ namespace conjure::editor::kit {
             if (options.repeat) {
                 flags |= ImGuiItemFlags_ButtonRepeat;
             }
+            if (options.typed) {
+                flags |= ImGuiItemFlags_Inputable;
+            }
             return flags;
         }
     }

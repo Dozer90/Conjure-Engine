@@ -491,6 +491,7 @@ namespace conjure::editor {
             index = mCursor - 1;
             --mCursor;
         }
+        forget_save_point();   // replay could not restore the document on the other side of this step
         subtract_size(*mEntries[index]);
         mEntries.erase(mEntries.begin() + static_cast<isize>(index));
         release_unused_links();
@@ -542,8 +543,8 @@ namespace conjure::editor {
         while (is_over_size() && mCursor > keep) {
             subtract_size(*mEntries.front());
             mEntries.front()->expire_files();
+            mSavedAtStart = mSaved.lock() == mEntries.front();
             mEntries.pop_front();
-            ++mFloor;
             --mCursor;
             ++mRevision;
         }
@@ -640,6 +641,30 @@ namespace conjure::editor {
         return list;
     }
 
+    void undo_stack::mark_saved() noexcept {
+        forget_save_point();
+        // A save in the middle of a group has no cursor of its own. If it ends here the next
+        // edit or replay will remember the finished group while the document is still clean.
+        if (std::ranges::any_of(mTransactions, [](const auto &group) { return !group.second.undo.empty(); })) {
+            return;
+        }
+        mSavedAtStart = mCursor == 0;
+        if (!mSavedAtStart) {
+            const auto &row = mEntries[mCursor - 1];
+            row->coalesceKey = 0;
+            mSaved = row;
+        }
+    }
+
+    bool undo_stack::at_save_point() const noexcept {
+        return mCursor == 0 ? mSavedAtStart : mSaved.lock() == mEntries[mCursor - 1];
+    }
+
+    void undo_stack::forget_save_point() noexcept {
+        mSaved.reset();
+        mSavedAtStart = false;
+    }
+
     void undo_stack::clear() {
         start_new();
         mTransactions.clear();
@@ -654,7 +679,7 @@ namespace conjure::editor {
             entry->expire_files();
         }
         mEntries.clear();
-        ++mFloor;
+        forget_save_point();
         for (auto &pair : mTransactions) {
             pair.second.expire_files();
             pair.second.undo.clear();
@@ -787,8 +812,8 @@ namespace conjure::editor {
             mLinksTrimmed = mLinksTrimmed && !holds_links(oldest);
             subtract_size(oldest);
             oldest.expire_files();
+            mSavedAtStart = mSaved.lock() == mEntries.front();
             mEntries.pop_front();
-            ++mFloor;
             --mCursor;
         } else {
             drop_last_redo(mCursor, true);

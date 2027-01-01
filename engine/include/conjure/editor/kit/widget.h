@@ -65,6 +65,7 @@ namespace conjure::editor::kit {
         bool hoverable = true;          // a passive widget tests the hover (false: never hovered, so a composite's
                                         // frame never takes the hover from the widgets inside it)
         bool focusable = true;          // keyboard navigation (arrows, Tab) may focus it
+        bool typed = false;             // Tab starts its text edit, as a click would, instead of only focusing it
         bool allowOverlap = false;      // a later item may take the hover over it (header actions), passive or not
         bool pressOnClick = false;      // pressed when the button goes down, not when it is released over the item
         bool repeat = false;            // held, it presses again at the key-repeat rate

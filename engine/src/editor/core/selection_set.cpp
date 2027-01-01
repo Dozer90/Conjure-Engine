@@ -1,6 +1,7 @@
 #include "conjure/editor/selection_set.h"
 
 #include <algorithm>
+#include <set>
 
 namespace conjure::editor {
 
@@ -56,20 +57,25 @@ namespace conjure::editor {
     }
 
     void selection_set::remove(std::span<const core::uuid> guids) {
-        bool changed = false;
-        for (const core::uuid &guid : guids) {
-            const auto position = std::lower_bound(mGuids.begin(), mGuids.end(), guid);
-            if (position == mGuids.end() || *position != guid) {
-                continue;
+        if (guids.empty() || mGuids.empty()) {
+            return;
+        }
+        if (guids.size() == 1) {
+            const auto position = std::lower_bound(mGuids.begin(), mGuids.end(), guids.front());
+            if (position == mGuids.end() || *position != guids.front()) {
+                return;
             }
             mGuids.erase(position);
-            changed = true;
+        } else {
+            // A publication can remove one selected part from every copy. Compact the sorted survivors once.
+            const std::set<core::uuid> gone(guids.begin(), guids.end());
+            if (std::erase_if(mGuids, [&](const core::uuid &guid) { return gone.contains(guid); }) == 0) {
+                return;
+            }
         }
-        if (changed) {
-            refresh_primary();
-            mByEntity.clear();
-            mOnChanged.emit();
-        }
+        refresh_primary();
+        mByEntity.clear();
+        mOnChanged.emit();
     }
 
     void selection_set::select_scene() {
@@ -90,21 +96,18 @@ namespace conjure::editor {
 
     void selection_set::rebuild(const scene::scene &target) {
         mByEntity.clear();
-        bool dropped = false;
-        for (usize index = 0; index < mGuids.size();) {
-            const ecs::entity entity = target.find_guid(mGuids[index]);
+        const usize dropped = std::erase_if(mGuids, [&](const core::uuid &guid) {
+            const ecs::entity entity = target.find_guid(guid);
             if (entity.is_null() || !target.contains(entity)) {
-                mGuids.erase(mGuids.begin() + static_cast<isize>(index));
-                dropped = true;
-                continue;
+                return true;
             }
             if (mByEntity.size() <= entity.index) {
                 mByEntity.resize(static_cast<usize>(entity.index) + 1, false);
             }
             mByEntity.set(entity.index);
-            ++index;
-        }
-        if (dropped) {
+            return false;
+        });
+        if (dropped != 0) {
             refresh_primary();
             mOnChanged.emit();
         }

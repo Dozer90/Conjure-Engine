@@ -153,6 +153,7 @@ namespace conjure::editor::kit::detail {
         mOpen = open_view(*mView, "lines", {area.width(), shown}, colour_token::CLEAR, 1.0f, rows, false);
         if (mOpen) {
             mOrigin = {layout_cursor().x + inset.x, layout_cursor().y};
+            mScroll = std::max(0.0f, area.min.y + inset.y - mOrigin.y);
         }
     }
 

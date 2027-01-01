@@ -143,7 +143,7 @@ namespace conjure::editor {
                     mFramesSeen = 0;
                     mMissingFrames = 0;
                     mStale = false;
-                    if (const ui::draw_data *paint = game_ui_alone(request); paint != nullptr) {
+                    if (const conjure::ui::draw_data *paint = game_ui_alone(request); paint != nullptr) {
                         return begin_game_ui(*paint);
                     }
                     // Display-referred, as the runtime's swapchain is, so a game's UI can draw into the picture.
@@ -260,12 +260,12 @@ namespace conjure::editor {
                 /// the player sees is the game UI's alone: its paint, which gives the picture's size. nullptr for
                 /// every other request.
                 /// </summary>
-                [[nodiscard]] const ui::draw_data *game_ui_alone(const screenshot_request &request) {
+                [[nodiscard]] const conjure::ui::draw_data *game_ui_alone(const screenshot_request &request) {
                     if (!request.gameUi || request.camera != "game" || mContext->play().is_editing() ||
                       !mContext->has_scene()) {
                         return nullptr;
                     }
-                    const ui::draw_data *paint = game_ui_paint();
+                    const conjure::ui::draw_data *paint = game_ui_paint();
                     if (paint == nullptr || paint->commands.empty() || paint->viewport.is_empty()
                         || game_camera(*mContext, {}).has_value()) {
                         return nullptr;
@@ -273,9 +273,9 @@ namespace conjure::editor {
                     return paint;
                 }
 
-                [[nodiscard]] const ui::draw_data *game_ui_paint() const noexcept {
-                    const ui::ui_runtime *runtime = mContext->engine_context().ui;
-                    return runtime != nullptr ? runtime->draw_data_of(ui::GAME_CONTEXT) : nullptr;
+                [[nodiscard]] const conjure::ui::draw_data *game_ui_paint() const noexcept {
+                    const conjure::ui::ui_runtime *runtime = mContext->engine_context().ui;
+                    return runtime != nullptr ? runtime->draw_data_of(conjure::ui::GAME_CONTEXT) : nullptr;
                 }
 
                 /// <summary>
@@ -283,7 +283,7 @@ namespace conjure::editor {
                 /// editor) the GAME surface is the window's, and a target of that size takes the game UI until the
                 /// capture. A hidden or closed panel leaves the game UI no picture.
                 /// </summary>
-                core::result<void> begin_game_ui(const ui::draw_data &paint) {
+                core::result<void> begin_game_ui(const conjure::ui::draw_data &paint) {
                     engine::application &app = mContext->engine();
                     engine::game_ui_surface surface = app.current_game_ui_surface();
                     if (surface.mode == engine::game_ui_surface_mode::PICTURE) {
@@ -332,7 +332,7 @@ namespace conjure::editor {
                     if (mContext->play().is_editing()) {
                         return false;
                     }
-                    const ui::draw_data *paint = game_ui_paint();
+                    const conjure::ui::draw_data *paint = game_ui_paint();
                     if (paint == nullptr || paint->commands.empty()) {
                         return false;
                     }

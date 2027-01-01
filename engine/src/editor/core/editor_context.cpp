@@ -1564,6 +1564,7 @@ namespace conjure::editor {
     }
 
     void editor_context::release_engine_work() {
+        mEndListening.emit();
         // By index: a task's release may complete a reply, and nothing it does adds or removes tasks.
         for (usize index = 0; index < mFrameTasks.size(); ++index) {
             mFrameTasks[index]->release_engine(*this);
@@ -1693,6 +1694,7 @@ namespace conjure::editor {
         if (context.scripting != nullptr) {
             // The file still has what the struct lost, until somebody saves over it: closing the scene asks.
             context.scripting->on_component_values_dropped = core::delegate<void()>::bind([this]() {
+                mUndo.forget_save_point();
                 if (!mPlay->is_editing()) {
                     mPlay->dirty_after_stop();
                 } else if (mSceneOpen) {

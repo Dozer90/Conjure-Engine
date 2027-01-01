@@ -321,7 +321,8 @@ namespace conjure::editor::ui {
                   context.play().is_editing() || mPicture->prepare(context.renderer());
             };
             auto &choice = context.user_settings().previews.selected;
-            if (!render() && context.renderer() != nullptr && choice != "free") {
+            const bool holdCamera = mHoldPicture && view.has_value();
+            if (!holdCamera && !render() && context.renderer() != nullptr && choice != "free") {
                 // The driver can run out of memory below its dimension limit. prepare logged its reason.
                 choice = "free";
                 preview = picture_area(context, body);
@@ -430,7 +431,10 @@ namespace conjure::editor::ui {
         if (!context.play().is_editing() && available.x > 0.0f && available.y > 0.0f) {
             surface = engine::make_game_ui_surface(math::rect{mRectMin, mRectMin + mRectSize}, math::vec2(pixels));
             if (surface.mode == engine::game_ui_surface_mode::PICTURE) {
-                surface.pictureTarget = mPicture->target_id();
+                // Keep input and layout live, but do not clear the held game's
+                // colour target to paint the HUD alone over a missing camera.
+                const bool holdCamera = mHoldPicture && mStatus == game_view_status::CAMERA;
+                surface.pictureTarget = holdCamera ? 0 : mPicture->target_id();
             }
         }
         hand_over_game_surface(context, surface);
