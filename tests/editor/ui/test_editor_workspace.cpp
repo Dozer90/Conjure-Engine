@@ -3015,18 +3015,23 @@ TEST_SUITE("editor/ui/editor_workspace") {
             draw_frame(editor, workspace, scope);
         };
         const auto open = [&] {
-            math::vec2 at = {};
+            std::optional<math::vec2> at = std::nullopt;
             REQUIRE(editor_test::step_until(frame, [&] {
+                // The folders come a little later than the files and move them down.
+                bool settled = false;
+                at.reset();
                 for (const auto &item : record.items()) {
-                    if (item.kind == kit::widget_kind::TABLE_ROW && record.text_of(item).starts_with("box.gltf")) {
-                        at = item.bounds.centre();
-                        return true;
+                    if (item.kind == kit::widget_kind::TABLE_ROW) {
+                        if (record.text_of(item).starts_with("box.gltf")) {
+                            at = item.bounds.centre();
+                        }
+                        settled = settled || record.text_of(item).starts_with("prefabs");
                     }
                 }
-                return false;
+                return settled && at.has_value();
             }));
             for (const bool down : {false, true, false, true, false}) {
-                scope.set_mouse(at, down);
+                scope.set_mouse(*at, down);
                 frame();
             }
             REQUIRE(editor_test::step_until(frame, [&] {
@@ -13985,7 +13990,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
             draw_frame(editor, workspace, scope);
             const auto rows = list_rows();
             REQUIRE(rows.size() == 2);
-            CHECK(kit::current()->record().text_of(*rows[0]) == "Gate");
+            // The row says why it cannot be chosen.
+            CHECK(kit::current()->record().text_of(*rows[0]) == "Gate 'Door' already has the script 'Gate'.");
             CHECK(rows[0]->has(kit::item_state_flags::DISABLED));
             CHECK(kit::current()->record().text_of(*rows[1]) == "Hatch");
             CHECK_FALSE(rows[1]->has(kit::item_state_flags::DISABLED));

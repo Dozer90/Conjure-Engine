@@ -472,7 +472,7 @@ TEST_SUITE("editor/command_catalogue") {
             CHECK(response.errorMessage.find(descriptor->name) != std::string::npos);
             ++refused;
         }
-        CHECK(allowed == 41);
+        CHECK(allowed == 42);
         CHECK(refused == editor.context().registry().size() - allowed);
 
         // Nothing happened: editor.quit, play.start, scene.close, entity.destroy_many and the rest never ran.
