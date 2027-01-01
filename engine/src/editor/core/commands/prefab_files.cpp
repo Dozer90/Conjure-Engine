@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <format>
 #include <optional>
+#include <set>
 #include <span>
 #include <utility>
 
@@ -284,11 +285,12 @@ namespace conjure::editor::filing {
                   ids.size()
                 ));
             }
+            const std::set<assets::asset_id> written(ids.begin(), ids.end());
             for (const assets::asset_id &id : ids) {
                 support::refresh_imported_asset(context, id);
             }
             for (const assets::asset_id &changed : imported.value().changed) {
-                if (std::ranges::find(ids, changed) == ids.end()) {
+                if (!written.contains(changed)) {
                     support::refresh_imported_asset(context, changed);
                 }
             }
@@ -955,8 +957,9 @@ namespace conjure::editor::filing {
                 );
             }
             // The question about unsaved changes names the parts this scene handed over, and no others.
-            std::erase_if(saved->handed, [&found](const handed_part &part) {
-                return std::ranges::find(found.handed, part.guid) == found.handed.end();
+            const std::set<core::uuid> handed(found.handed.begin(), found.handed.end());
+            std::erase_if(saved->handed, [&](const handed_part &part) {
+                return !handed.contains(part.guid);
             });
             for (const file &entry : saved->files) {
                 if (entry.is == role::APPLIED || entry.is == role::GENERATED_PREFAB) {
