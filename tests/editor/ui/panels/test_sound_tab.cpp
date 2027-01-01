@@ -4,6 +4,7 @@
 
 #include "editor_test_support.h"
 #include "kit/support/kit_test_support.h"
+#include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
 #include "editor/ui/panels/sound_preview.h"
