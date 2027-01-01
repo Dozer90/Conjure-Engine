@@ -108,6 +108,11 @@ namespace conjure::editor {
             [[nodiscard]] virtual core::result<core::image> capture(const screenshot_request &request) = 0;
 
             /// <summary>
+            /// Releases a cancelled capture on a live backend after its last submitted frame.
+            /// </summary>
+            virtual void release() noexcept;
+
+            /// <summary>
             /// Forgets what begin() set up without touching the engine. The service calls it when it cancels
             /// its waiting requests, which happens when the engine restarts or shuts down: the renderer the
             /// backend drew with may already be gone, and takes its own resources with it. The default does
@@ -153,6 +158,7 @@ namespace conjure::editor {
 
             editor_context *mContext = nullptr;
             std::unique_ptr<screenshot_backend> mBackend = nullptr;
+            std::optional<u64> mCancelledFrame = {};    // wait for the last submitted view to finish
             std::vector<pending> mPending = {};
             std::shared_ptr<bool> mAlive = nullptr;         // completions posted from jobs check it before touching us
             u32 mCompleted = 0;
@@ -193,6 +199,11 @@ namespace conjure::editor {
             /// file cannot be encoded or written); the request behind it is begun in the same call.
             /// </summary>
             void tick();
+
+            /// <summary>
+            /// Cancel pictures still waiting for a frame. Already captured images keep their replies and jobs.
+            /// </summary>
+            void cancel_waiting(std::string_view reason);
 
             /// <summary>
             /// Fails every waiting request with CANCELLED (engine restart, shutdown) and forgets it. Captures

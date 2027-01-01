@@ -365,7 +365,7 @@ namespace conjure::editor {
                 /// Lets go of the request's picture: the GAME surface no longer names a target of the backend's, and
                 /// that target is destroyed.
                 /// </summary>
-                void release() noexcept {
+                void release() noexcept override {
                     if (mSurfaceNamesView) {
                         engine::application &app = mContext->engine();
                         engine::game_ui_surface surface = app.current_game_ui_surface();

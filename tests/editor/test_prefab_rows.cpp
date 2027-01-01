@@ -6,12 +6,14 @@
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
 
+#include "conjure/assets/asset_manager.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/screenshot_service.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/scene/components.h"
@@ -227,9 +229,9 @@ TEST_SUITE("editor/prefab_rows") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();
         const auto asset = import_parts(editor, "Board");
-        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Lights"}}));
+        CONJURE_REQUIRE_OK(context.undo().begin_transaction("Lights", 0));
         CHECK_FALSE(context.open_prefab(asset).has_value());
-        (void) editor.ok("editor.end_transaction");
+        CONJURE_REQUIRE_OK(context.undo().end_transaction(0));
         (void) editor.ok("play.start");
         CHECK_FALSE(context.open_prefab(asset).has_value());
         (void) editor.ok("play.pause");
@@ -249,6 +251,132 @@ TEST_SUITE("editor/prefab_rows") {
         context.leave_prefab();
         (void) editor.ok("play.start");
         (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("Open Prefab - frame waits keep their target while an agent group splits at the open") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto asset = import_parts(editor, "Board");
+        const auto steps = context.undo().size();
+        (void) editor.ok("editor.begin_transaction", core::json::object({{"label", "Lights"}}));
+        const auto first = core::uuid::parse(editor.create_entity("Lamp")).value();
+        editor_test::parked_client waiting(editor);
+        const auto target = context.frame_index() + 4;
+        REQUIRE_FALSE(waiting.dispatch("editor.wait_frames", core::json::object({{"frames", 4}})).has_value());
+        CHECK_FALSE(context.open_prefab(id(99)).has_value());
+        CHECK(context.undo().size() == steps);
+        CONJURE_REQUIRE_OK(context.open_prefab(asset));
+        REQUIRE(context.undo().size() == steps + 1);
+        CHECK(context.undo().entries().back()->label == "Lights");
+        CHECK(context.undo().has_transaction(editor.client_id()));
+        editor.pump(1);
+        CHECK_FALSE(waiting.reply().has_value());
+        const auto reply = waiting.wait();
+        REQUIRE(reply.ok);
+        CHECK(reply.result.root()["frame"].as_u64() >= target);
+        REQUIRE(context.viewed_prefab() != nullptr);
+        context.leave_prefab();
+        const auto second = core::uuid::parse(editor.create_entity("Sun")).value();
+        (void) editor.ok("editor.end_transaction");
+        REQUIRE(context.undo().size() == steps + 2);
+        CHECK(context.undo().entries().back()->label == "Lights");
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(context.scene().find_guid(first).is_null());
+        CHECK(context.scene().find_guid(second).is_null());
+        (void) editor.ok("history.undo");
+        CHECK(context.scene().find_guid(first).is_null());
+    }
+
+    TEST_CASE("Open Prefab - waiting pictures are cancelled before the preview can supply a frame") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto asset = import_parts(editor, "Board");
+        auto &shots = context.screenshots();
+        shots.set_backend(std::make_unique<conjure::editor::memory_screenshot_backend>());
+        const auto path = editor.project_directory() / "pending.png";
+        const auto args = core::json::object({{"path", path.generic_string()}, {"waitFrames", 50}});
+        editor_test::parked_client first(editor);
+        editor_test::parked_client next(editor);
+        REQUIRE_FALSE(first.dispatch("view.screenshot", args).has_value());
+        REQUIRE_FALSE(next.dispatch("view.screenshot", args).has_value());
+        CHECK_FALSE(context.open_prefab(id(99)).has_value());
+        REQUIRE(shots.pending_count() == 2);
+        CONJURE_REQUIRE_OK(context.open_prefab(asset));
+        CHECK(shots.pending_count() == 0);
+        for (auto *client : {&first, &next}) {
+            const auto reply = client->wait();
+            CHECK(reply.errorCode == conjure::editor::protocol_error_code::CANCELLED);
+            CHECK(reply.errorMessage.find("prefab") != std::string::npos);
+        }
+        CHECK_FALSE(std::filesystem::exists(path));
+    }
+
+    TEST_CASE("Open Prefab - Back before the next tick cannot restart a parked command file") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto asset = import_parts(editor, "Board");
+        const auto steps = context.undo().size();
+        const auto file = editor.project_directory() / "later.json";
+        editor_test::write_file_with_folders(file, R"([{"cmd":"entity.create","args":{"name":"Wrong level"}}])");
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("editor.exec_file", core::json::object({
+          {"path", file.generic_string()},
+        })).has_value());
+        CONJURE_REQUIRE_OK(context.open_prefab(asset));
+        context.leave_prefab();
+        const auto reply = client.wait();
+        CHECK(reply.errorCode == conjure::editor::protocol_error_code::CANCELLED);
+        CHECK(reply.errorMessage.find("prefab") != std::string::npos);
+        CHECK(context.scene().roots().empty());
+        CHECK(context.undo().size() == steps);
+    }
+
+    TEST_CASE("Open Prefab - a queued placement cannot land in the level after Back") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto board = import_parts(editor, "Board");
+        const auto wheel = import_parts(editor, "Wheel");
+        auto &manager = CONJURE_REQUIRE_NOT_NULL(context.assets());
+        (void) manager.collect();
+        REQUIRE(manager.state_of(wheel) == assets::asset_state::UNLOADED);
+        const auto steps = context.undo().size();
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("prefab.instantiate", core::json::object({
+          {"prefab", wheel.to_string()},
+        })).has_value());
+        CONJURE_REQUIRE_OK(context.open_prefab(board));
+        context.leave_prefab();
+        const auto reply = client.wait();
+        CHECK(reply.errorCode == conjure::editor::protocol_error_code::CANCELLED);
+        CHECK(context.scene().roots().empty());
+        CHECK(context.undo().size() == steps);
+    }
+
+    TEST_CASE("Open Prefab - an agent request held behind an export is cancelled even before dispatch") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto asset = import_parts(editor, "Board");
+        editor_test::loopback_session session(editor);
+        auto exporting = std::make_shared<bool>(false);
+        context.set_export_cancel_flag(exporting);
+        session.client().send(R"({"id":1,"cmd":"project.close","args":{"discard":true}})");
+        session.client().send(R"({"id":2,"cmd":"entity.create","args":{"name":"Wrong level"}})");
+        editor.pump(2);
+        CHECK(session.client().receive_all().empty());
+        CONJURE_REQUIRE_OK(context.open_prefab(asset));
+        context.leave_prefab();
+        exporting.reset();
+        editor.pump(3);
+        usize cancelled = 0;
+        for (const auto &line : session.client().receive_all()) {
+            if (const auto reply = conjure::editor::parse_response(line); reply.has_value()) {
+                CHECK(reply.value().errorCode == conjure::editor::protocol_error_code::CANCELLED);
+                ++cancelled;
+            }
+        }
+        CHECK(cancelled == 2);
+        CHECK(context.has_scene());
+        CHECK(context.scene().roots().empty());
     }
 
     TEST_CASE("Open Prefab - agents can read the parked scene but cannot change it or its history") {

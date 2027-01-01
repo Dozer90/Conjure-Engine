@@ -18,6 +18,7 @@
 #include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/transform_system.h"
 
+#include <algorithm>
 #include <format>
 #include <span>
 #include <utility>
@@ -74,8 +75,8 @@ namespace conjure::editor {
         if (!play().is_editing()) {
             return support::not_available("Stop Play before opening a prefab.");
         }
-        if (is_dragging() || scene_flying() || undo().has_open_transaction() || mImports.has_waiting_action() ||
-          dispatcher().pending_count() != 0 || mScreenshots->pending_count() != 0 || !mFrameTasks.empty() ||
+        if (is_dragging() || scene_flying() || undo().has_transaction(0) || mImports.has_waiting_action() ||
+          dispatcher().pending_count(0) != 0 ||
           (mHost && mHost->has_pending_project_open())) {
             return support::not_available("Finish the current action before opening a prefab.");
         }
@@ -129,6 +130,28 @@ namespace conjure::editor {
         view->assets.hold(made.assetIds);
         view->selected = view->root;
         view->focus(view->root);
+        // Only a successful open interrupts a client's edits. As for local scene changes, retain the
+        // group's label for edits made after Back, but give those edits a fresh history step.
+        if (!undo().prepare_local_change()) {
+            return support::not_available("Finish the current action before opening a prefab.");
+        }
+        dispatcher().cancel_for_prefab();
+        mScreenshots->cancel_waiting("The screenshot was cancelled because a prefab was opened.");
+
+        // Requests waiting for imports or another command have no dispatcher ticket yet. Do not let a
+        // quick Back turn those into new edits of the level, or answer a query about the wrong document.
+        const auto cancel = [this](const protocol_request &request) {
+            const auto *command = mRegistry.find(request.command);
+            if (request.clientId == 0 || !command ||
+              (!has_flag(command->flags, command_flags::REQUIRES_SCENE) &&
+                !support::blocked_in_prefab(mRegistry, request.command, request.args.root()))) {
+                return false;
+            }
+            dispatcher().refuse(request, protocol_error_code::CANCELLED, "A prefab was opened.");
+            return true;
+        };
+        std::erase_if(mHeldRequests, [&cancel](const held_request &held) { return cancel(held.request); });
+        std::erase_if(mDeferredInbound, cancel);
         if (auto *window = engine_context().window) {
             view->previousTitle = window->title();
             const auto *owner = project();

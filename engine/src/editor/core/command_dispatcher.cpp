@@ -331,6 +331,23 @@ namespace conjure::editor {
         }
     }
 
+    void command_dispatcher::cancel_for_prefab() {
+        // The task checks its ticket before touching the level. Complete now even if Back is pressed
+        // before the next tick. A screenshot that already owns its pixels can still finish encoding.
+        for (usize index = 0; index < mPending.size();) {
+            const auto &pending = mPending[index];
+            if (pending.clientId != 0 && (has_flag(pending.flags, command_flags::MUTATES) ||
+              has_flag(pending.flags, command_flags::REQUIRES_SCENE) || pending.command == "editor.exec_file")) {
+                complete(pending.ticket, make_error_response(
+                  pending.id.root(), protocol_error_code::CANCELLED,
+                  std::format("'{}' was cancelled because a prefab was opened.", pending.command)
+                ));
+                continue;
+            }
+            ++index;
+        }
+    }
+
     void command_dispatcher::cancel_all(protocol_error_code code, std::string_view message) {
         for (pending_request &pending : mPending) {
             protocol_response cancelled = make_error_response(

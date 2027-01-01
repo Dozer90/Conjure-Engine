@@ -151,6 +151,8 @@ namespace conjure::editor {
         return true;
     }
 
+    void screenshot_backend::release() noexcept {}
+
     void screenshot_backend::abandon() noexcept {}
 
     memory_screenshot_backend::memory_screenshot_backend(core::rgba8 colour) :
@@ -185,6 +187,7 @@ namespace conjure::editor {
     }
 
     void screenshot_service::set_backend(std::unique_ptr<screenshot_backend> backend) {
+        mCancelledFrame.reset();
         mBackend = std::move(backend);
     }
 
@@ -330,7 +333,7 @@ namespace conjure::editor {
         // One picture at a time: a backend draws into a single target, so a request made while another waits
         // is begun by tick() when its turn comes. Two begun at once used to share the target, and the first
         // was answered with the second's picture.
-        if (mPending.empty()) {
+        if (mPending.empty() && !mCancelledFrame) {
             const core::result<void> begun = mBackend->begin(value);
             if (!begun.has_value()) {
                 reply.fail(classify_error(begun.get_error()), begun.get_error().message());
@@ -342,6 +345,15 @@ namespace conjure::editor {
     }
 
     void screenshot_service::tick() {
+        if (mCancelledFrame) {
+            if (*mCancelledFrame == mContext->frame_index()) {
+                return;
+            }
+            mCancelledFrame.reset();
+            if (mBackend) {
+                mBackend->release();
+            }
+        }
         // Only the first request is with the backend; the ones behind it wait their turn.
         while (!mPending.empty()) {
             pending &entry = mPending.front();
@@ -398,13 +410,20 @@ namespace conjure::editor {
         }
     }
 
-    void screenshot_service::cancel_pending() {
-        for (pending &entry : mPending) {
-            if (entry.reply.is_valid()) {
-                entry.reply.fail(protocol_error_code::CANCELLED, "the screenshot was cancelled");
-            }
+    void screenshot_service::cancel_waiting(std::string_view reason) {
+        if (!mPending.empty() && mPending.front().begun) {
+            // begin or prepare_frame can already have queued the view. Retiring its target in the
+            // same frame would leave a view pointing at an unknown target.
+            mCancelledFrame = mContext->frame_index();
         }
-        mPending.clear();
+        for (const auto &entry : std::exchange(mPending, {})) {
+            entry.reply.fail(protocol_error_code::CANCELLED, std::string(reason));
+        }
+    }
+
+    void screenshot_service::cancel_pending() {
+        cancel_waiting("the screenshot was cancelled");
+        mCancelledFrame.reset();
         // Requests are cancelled when the engine restarts or shuts down. The renderer the backend holds a
         // target in may be gone by now, so the backend lets go of it without calling into it.
         if (mBackend != nullptr) {

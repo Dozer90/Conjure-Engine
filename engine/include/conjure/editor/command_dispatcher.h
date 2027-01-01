@@ -131,6 +131,12 @@ namespace conjure::editor {
             void cancel_client(u32 clientId);
 
             /// <summary>
+            /// Invalidate parked agent edits, scene queries and command files before entering a prefab.
+            /// Pure frame waits, project jobs and the screenshot service keep their tickets.
+            /// </summary>
+            void cancel_for_prefab();
+
+            /// <summary>
             /// Completes every pending request with the given error (CANCELLED when the engine restarts or
             /// shuts down); the responses are delivered by the next resolve_completed().
             /// </summary>
