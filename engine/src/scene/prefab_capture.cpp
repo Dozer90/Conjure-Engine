@@ -178,6 +178,8 @@ namespace {
             std::vector<core::uuid> guids = {};
             std::map<u32, waiting_part> wants = {};
             std::shared_ptr<const document> text = nullptr;
+            // The components of every entry in 'text'. An index into a JSON array walks it from its start.
+            std::shared_ptr<const std::vector<value>> entryComponents = nullptr;
 
             [[nodiscard]] static core::result<view> make(
               const joined_tree &tree,
@@ -246,6 +248,12 @@ namespace {
                 CONJURE_TRY(ecs::write_archive_json(archive, out));
                 CONJURE_TRY_ASSIGN(document written, document::parse(out.finish()));
                 made.text = std::make_shared<const document>(std::move(written));
+                std::vector<value> rows = {};
+                rows.reserve(count);
+                for (const value row : std::as_const(*made.text).root()["entities"]) {
+                    rows.push_back(row["components"]);
+                }
+                made.entryComponents = std::make_shared<const std::vector<value>>(std::move(rows));
                 return made;
             }
 
@@ -293,6 +301,7 @@ namespace {
                 view part = {};
                 part.tree = tree;
                 part.text = text;
+                part.entryComponents = entryComponents;
                 part.markers = markers;
                 part.guids = guids;
                 part.instance = instance;
@@ -415,7 +424,7 @@ namespace {
             }
 
             [[nodiscard]] value components(u32 entry) const {
-                return text->root()["entities"][entry]["components"];
+                return entry < entryComponents->size() ? (*entryComponents)[entry] : value{};
             }
     };
 

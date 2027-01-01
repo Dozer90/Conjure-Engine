@@ -2561,7 +2561,9 @@ namespace {
                     return slot_of(entry);
                 };
                 document entities = document::array();
-                u32 changedAt = 0;
+                // In step with the loop: an index into a JSON array walks it from its start.
+                const value changedRows = std::as_const(beforeText).root()["entities"];
+                auto changedRow = changedRows.begin();
                 for (const u32 part : viaText) {
                     const node &from = mNodes[part];
                     const detail::number_map fromText = [&](u32 number, std::string_view field) -> std::optional<u32> {
@@ -2591,8 +2593,8 @@ namespace {
                           detail::map_part_numbers(mFile.entities[from.entry].components.root(), mRegistry, fromText);
                         note_switches(from.name, components.root(), components.root(), false);
                     } else {
-                        const value written = beforeText.root()["entities"][changedAt]["components"];
-                        ++changedAt;
+                        const value written = (*changedRow)["components"];
+                        ++changedRow;
                         const document inner = detail::map_part_numbers(written, mRegistry, fromEntry);
                         const document change =
                           detail::map_change_numbers(changed_components(part).root(), mRegistry, fromText);
