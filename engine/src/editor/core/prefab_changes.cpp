@@ -6,6 +6,7 @@
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "editor/core/script_build.h"
+    #include "conjure/scripting/script_class_registry.h"
     #include "conjure/scripting/script_runtime.h"
 #endif
 
@@ -72,7 +73,9 @@ namespace conjure::editor::changes {
             if (!context) {
                 return style;
             }
-            const u64 hash = entry["hash"].as_u64();
+            const auto name = entry["class"].as_string();
+            const u64 hash = entry["hash"].is_number() ? entry["hash"].as_u64() :
+              (name.empty() ? 0 : scripting::script_name_hash(name));
             const auto *scripts = context->scripts();
             const auto *runtime = context->scripting();
             const auto *type = scripts ? scripts->class_info(hash) : runtime ? runtime->classes().find(hash) : nullptr;

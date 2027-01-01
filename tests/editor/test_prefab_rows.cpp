@@ -507,6 +507,56 @@ TEST_SUITE("editor/prefab_rows") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("prefab changes - script assets show every file name and hover path even without a stored hash") {
+        editor_test::headless_editor editor = {};
+        const auto first = import_parts(editor, "Red Paint").to_string();
+        const auto second = import_parts(editor, "Blue Paint").to_string();
+        const auto fields = [](std::string_view a, std::string_view b) {
+            return core::json::object({{"Primary", a}, {"Choices", core::json::array({a, b})}});
+        };
+        using kind = scripting::script_field_kind;
+        scripting::script_class_info type = {};
+        type.fullName = "Game.Finish";
+        type.hash = scripting::script_name_hash(type.fullName);
+        for (const auto name : {std::string_view("Primary"), std::string_view("Choices")}) {
+            auto &field = type.fields.emplace_back();
+            field.name = name;
+            field.hash = scripting::script_name_hash(name);
+            field.kind = name == "Primary" ? kind::ASSET : kind::LIST;
+            field.elementKind = kind::ASSET;
+            field.meta = core::json::object({{"assetType", "conjure.scene.prefab"}});
+        }
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().scripting());
+        auto &classes = runtime.classes_mutable();
+        classes.begin_staging();
+        CONJURE_REQUIRE_OK(classes.stage_class(type));
+        classes.commit_staging();
+        const auto key = "conjure.scripting.script_component";
+        const auto side = [&](std::string_view a, std::string_view b) {
+            const auto entry = core::json::object({{"class", type.fullName}, {"fields", fields(a, b)}});
+            return core::json::object({{key, core::json::object({{"scripts", core::json::array({entry})}})}});
+        };
+        scene::copy_comparison data = {};
+        data.root.ids = {id(1)};
+        auto &part = data.parts.emplace_back();
+        part.edit.part.ids = {id(1), id(2)};
+        part.inherited.emplace().components = side(first, second);
+        part.current.emplace().components = side(second, first);
+        const auto patch = core::json::object({{"hash", type.hash}, {"nth", 0}, {"set", fields(second, first)}});
+        part.edit.components.set(key, core::json::object({{"list", core::json::array({patch})}}));
+        const auto list = editor::changes::lines_of(data, editor.context().components(), &editor.context());
+        REQUIRE(list.rows.size() == 2);
+        const auto &single = find_row(list, "Finish / Primary");
+        CHECK(single.before == "Red Paint");
+        CHECK(single.after == "Blue Paint");
+        CHECK(single.afterHint == "Blue Paint.prefab.json");
+        const auto &choices = find_row(list, "Finish / Choices");
+        CHECK(choices.before == "[Red Paint, Blue Paint]");
+        CHECK(choices.after == "[Blue Paint, Red Paint]");
+        CHECK(choices.afterHint == "Blue Paint.prefab.json\nRed Paint.prefab.json");
+        CHECK(choices.copyValue.root()[1].as_string() == first);
+    }
+
     TEST_CASE("prefab changes - script occurrences keep whole lists, switches and local links separate") {
         editor_test::headless_editor editor = {};
         scene::copy_comparison data = {};
