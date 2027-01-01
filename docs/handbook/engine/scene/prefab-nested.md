@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scene/prefab_nested.h` |
-| C++ guides | N/A |
+| C++ guides | [Scene files, prefabs and snapshots](guides/scene-files-and-prefabs.md) |
 
 <p>Connected prefabs: a prefab or scene file that holds another prefab names it and says what it changed, and no longer carries a copy of its parts. This header is the shared vocabulary of that work and is declared ahead of it: the types are final, the functions have no definition yet, and nothing in the engine calls them.</p>
 

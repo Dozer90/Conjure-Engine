@@ -6,7 +6,7 @@
 |---|---|
 | Name | Scene files, prefabs and snapshots |
 | Module | Scene |
-| `#include` | `conjure/scene/prefab.h`, `conjure/scene/scene_manager.h`, `conjure/scene/scene_serializer.h`, `conjure/scene/scene_snapshot.h` |
+| `#include` | `conjure/scene/prefab.h`, `conjure/scene/prefab_nested.h`, `conjure/scene/scene_manager.h`, `conjure/scene/scene_serializer.h`, `conjure/scene/scene_snapshot.h` |
 | Overview | [Scene](../../scene.md) |
 
 <!-- doc-content:purpose:start -->

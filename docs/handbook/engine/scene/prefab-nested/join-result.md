@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::scene` |
 | Include File Path | `engine/include/conjure/scene/prefab_nested.h` |
 | Source File Path | N/A |
-| C++ guides | N/A |
+| C++ guides | [Scene files, prefabs and snapshots](../guides/scene-files-and-prefabs.md) |
 
 ## Syntax
 

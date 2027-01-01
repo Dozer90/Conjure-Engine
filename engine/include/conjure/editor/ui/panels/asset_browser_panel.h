@@ -56,7 +56,8 @@
 // - The pointer resting on a row shows its whole path and, for an asset, its uuid. A double click on a row, or Enter on
 //   the row the keyboard is on (kit::table_row::activated), opens its asset: a scene is asked of the workspace
 //   (take_open_scene_request), which opens it as File > Open scene does, asking first while the open scene has unsaved
-//   changes. A prefab opens its own read-only view. A script opens by path (script.open).
+//   changes. A prefab opens for editing (a model's prefab read-only). A picture opens in its own tab. A script opens
+//   by path (script.open).
 //   Other files request Properties. A selection follows in that tab only while it is open and unlocked.
 // - An asset's context menu (the right button released over it, which also selects it) starts with Properties.
 //   Scripts then have Open script and Show in folder, followed by a separator. The usual items are Reimport, Change
