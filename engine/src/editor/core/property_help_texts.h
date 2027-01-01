@@ -307,8 +307,8 @@ namespace conjure::editor::help {
           "Let the character slide when the ground starts, stops, or turns quickly. The friction of the character "
           "and the ground controls how quickly it catches up. Walking still responds straight away."},
         {"conjure.physics.character_controller", "counterSlide",
-          "How much walking works against the slide, from 0 to 1. At 0 the slide carries on. At 1 it stops as soon "
-          "as the character walks. At 0.5 half of it is left after every quarter of a second of walking."},
+          "How much walking works against the slide, from 0 to 1. At 0 the slide carries on, and at 1 it stops as "
+          "soon as the character walks. At 0.5 half of it is left after every quarter of a second of walking."},
         {"conjure.physics.character_controller", "whenLeavingAPlatform",
           "Choose how much speed to keep on a jump or a step off the edge. Keep All But Downward Speed gives a "
           "full jump even when the lift goes down."},
