@@ -151,6 +151,10 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/play_placement.h
     core/project_lists.cpp
     core/project_lists.h
+    core/example_packs.cpp
+    core/example_store.cpp
+    core/example_store.h
+    core/example_transfer.cpp
     core/example_transfer.h
     core/starter_content.cpp
     core/starter_content.h

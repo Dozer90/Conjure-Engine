@@ -3,6 +3,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/script_files.h"
 #include "editor/core/commands/starting_objects.h"
+#include "editor/core/example_store.h"
 #include "editor/core/path_text.h"
 
 #include "conjure/editor/editor_context.h"
@@ -47,50 +48,55 @@ namespace conjure::editor::starter {
             return true;
         }
 
-        [[nodiscard]] core::result<std::string> installed(
-          const std::filesystem::path &folder,
-          std::string_view path
-        ) {
-            if (!portable(path)) {
-                return invalid_args(std::format("Invalid starter path '{}'.", path));
-            }
-            auto file = folder;
-            for (const auto part : core::str::split(path, '/')) {
-                const auto parent = vfs::native_kind_of(file);
-                if (!parent.has_value() || parent.value() != kind::DIRECTORY) {
-                    return io_error(std::format("Missing or redirected starter folder '{}'.", shown_path(file)));
-                }
-                file /= path_from(part);
-            }
-            const auto leaf = vfs::native_kind_of(file);
-            if (!leaf.has_value() || leaf.value() != kind::REGULAR_FILE) {
-                return io_error(std::format("Missing or redirected starter file '{}'.", path));
-            }
-            CONJURE_TRY_ASSIGN(const auto info, vfs::identify_native_file(file));
-            if (info.size > 1024 * 1024) {
-                return io_error(std::format("Starter file '{}' is too large.", path));
-            }
-            CONJURE_TRY_ASSIGN(auto bytes, support::read_file_if_there(file));
-            if (!bytes || bytes->size() != info.size) {
-                return io_error(std::format("Could not read starter file '{}'.", path));
-            }
-            return std::move(*bytes);
-        }
+    }
 
-        [[nodiscard]] std::string_view unavailable(const item &entry) {
-#if !defined(CONJURE_WITH_SCRIPTING) || !CONJURE_WITH_SCRIPTING
-            if (entry.pack.empty() || entry.pack == "Scripts") {
-                return "Requires an editor built with scripting.";
-            }
-#endif
-            if (entry.pack == "Scripts") {
-                return {};
-            }
-            if (entry.pack == "Sounds") {
-                return support::NEEDS_AUDIO;
-            }
-            return entry.id == "first-person" ? support::NEEDS_SHAPES : support::NEEDS_RENDERER;
+    [[nodiscard]] core::result<std::string> installed(
+      const std::filesystem::path &folder,
+      std::string_view path
+    ) {
+        if (!portable(path)) {
+            return invalid_args(std::format("Invalid starter path '{}'.", path));
         }
+        auto file = folder;
+        for (const auto part : core::str::split(path, '/')) {
+            const auto parent = vfs::native_kind_of(file);
+            if (!parent.has_value() || parent.value() != kind::DIRECTORY) {
+                return io_error(std::format("Missing or redirected starter folder '{}'.", shown_path(file)));
+            }
+            file /= path_from(part);
+        }
+        const auto leaf = vfs::native_kind_of(file);
+        if (!leaf.has_value() || leaf.value() != kind::REGULAR_FILE) {
+            return io_error(std::format("Missing or redirected starter file '{}'.", path));
+        }
+        CONJURE_TRY_ASSIGN(const auto info, vfs::identify_native_file(file));
+        if (info.size > 1024 * 1024) {
+            return io_error(std::format("Starter file '{}' is too large.", path));
+        }
+        CONJURE_TRY_ASSIGN(auto bytes, support::read_file_if_there(file));
+        if (!bytes || bytes->size() != info.size) {
+            return io_error(std::format("Could not read starter file '{}'.", path));
+        }
+        return std::move(*bytes);
+    }
+
+    [[nodiscard]] std::string_view unavailable(const item &entry) {
+        const auto &group = entry.subgroups.empty() ? entry.pack : entry.subgroups.back();
+#if !defined(CONJURE_WITH_SCRIPTING) || !CONJURE_WITH_SCRIPTING
+        if (entry.pack.empty() || group == "Scripts") {
+            return "Requires an editor built with scripting.";
+        }
+#endif
+        if (group == "Scripts") {
+            return {};
+        }
+        if (group == "Sounds") {
+            return support::NEEDS_AUDIO;
+        }
+        return entry.id == "first-person" ? support::NEEDS_SHAPES : support::NEEDS_RENDERER;
+    }
+
+    namespace {
 
         [[nodiscard]] bool allowed_source(std::string_view path, bool project) {
             if (path.ends_with(".meta")) {

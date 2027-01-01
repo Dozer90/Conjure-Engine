@@ -50,6 +50,11 @@ core/starter_content   Optional starter IDs and game-2d or first-person in proje
                        keep their IDs because each project owns its database. Reject occupied paths and duplicate
                        IDs, publish the project last, and take back only unchanged files on failure. There is no
                        mount into the installed packs and no special export rule.
+core/example_packs     editor_context owns the list across project changes. A click starts a dedicated transfer
+                       thread. The editor reads examples/catalogue.json beside the executable, accepts only the
+                       listed bytes, and publishes one verified directory under the user's examples folder.
+                       project.create takes the same pack lock as Uninstall and copies a fresh verified snapshot.
+                       No command downloads files. Only editor_core includes the system HTTPS backend.
 core/commands/starting_objects  entity.create expands a kind once, including the active main camera decision.
                        Entity and the scene row put roots on the ground. Scene keeps the snapped point in
                        2D and over empty sky. On a 3D surface or the ground, solids and sprites stand on

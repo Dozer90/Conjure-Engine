@@ -2,6 +2,7 @@
 #include "editor/core/commands/script_files.h"
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/component_access.h"
+#include "editor/core/example_store.h"
 #include "editor/core/export_log.h"
 #include "editor/core/export_note.h"
 #include "editor/core/project_lists.h"
@@ -568,10 +569,12 @@ namespace conjure::editor::support {
                     picked.emplace(id.as_string());
                 }
             }
-            const bool game = choice.as_string() == "game-2d" || choice.as_string() == "first-person";
-            if (choice.is_valid() && !simple && !game && choice.as_string() != "empty") {
-                return invalid_args("args.template: expected simple, empty, game-2d, or first-person");
+            if (choice.is_valid() && choice.as_string().empty()) {
+                return invalid_args("args.template: expected a template ID");
             }
+            const bool game = choice.is_valid() && !simple && choice.as_string() != "empty";
+            std::vector<examples::lease> held = {};
+            std::string mainScene(MAIN_SCENE);
             const bool copy = game || !picked.empty();
             starter::sources files = {};
             core::json::document description = core::json::object({{"schema_version", 1}, {"assets_root", "assets"}});
@@ -579,19 +582,22 @@ namespace conjure::editor::support {
                 if (!invocation.context.play().is_editing()) {
                     return core::make_error(protocol_error_code::WRONG_PLAY_STATE, "Stop Play before copying assets.");
                 }
-                const auto installed = invocation.context.engine().engine_directory() / "starter";
-                CONJURE_TRY_ASSIGN(const auto available, starter::read(installed));
                 const auto id = game ? choice.as_string() : std::string_view();
+                CONJURE_TRY_ASSIGN(const auto available, examples::for_creation(invocation.context, id, picked, held));
                 CONJURE_TRY_ASSIGN(files, starter::prepare(invocation.context, available, id, picked));
                 if (game) {
-                    const auto projectFile = files.extract(available.find(id)->name + ".cnjr");
+                    const auto &entry = *available.find(id);
+                    if (!entry.mainScene.empty()) {
+                        mainScene = entry.mainScene;
+                    }
+                    const auto projectFile = files.extract(entry.name + ".cnjr");
                     if (projectFile.empty()) {
                         return io_error("Cannot find the starter project.");
                     }
                     CONJURE_TRY_ASSIGN(description, core::json::document::parse(projectFile.mapped()));
                     if (description.root()["assets_root"].as_string() != "assets" ||
-                        description.root()["startup_scene"].as_string() != MAIN_SCENE) {
-                        return io_error("The starter project needs assets/scenes/main.scene.json.");
+                        description.root()["startup_scene"].as_string() != mainScene) {
+                        return io_error(std::format("The starter project needs assets/{}.", mainScene));
                     }
                 }
                 CONJURE_TRY(starter::check_target(root, files));
@@ -636,7 +642,7 @@ namespace conjure::editor::support {
                                          engine::default_scripts_folder(assets)}) {
                 const auto made = folders.make(directory);
                 if (!made.has_value()) {
-                    const auto target = choice.is_valid() ? assetsRoot / MAIN_SCENE : root / fileName;
+                    const auto target = choice.is_valid() ? assetsRoot / path_from(mainScene) : root / fileName;
                     return io_error(std::format(
                       "Cannot write '{}'. Could not create '{}': {}", shown_path(target), shown_path(root / directory),
                       made.get_error().message()
@@ -2507,13 +2513,14 @@ namespace conjure::editor::support {
             "project.create",
             "Create Project",
             "Pass a folder to derive a .cnjr filename from the project name, or a .cnjr path to choose the file. "
-            "Writes without opening. Set template to simple, empty, game-2d, or first-person for a main scene. "
+            "Writes without opening. Set template to simple, empty, game-2d, first-person, or an installed "
+            "example ID such as grid-sweeper for a main scene. "
             "Omit template for no scene. Pass starter item IDs such as materials.stone or sounds.jump in the "
             "starter array to copy those items and their dependencies. "
             "scene is the older name of template. A project created in a folder that did not exist is trusted "
             "(result.trust); one created in an existing folder, even an empty one, is not, see project.trust.",
             R"({"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"},)"
-            R"("template":{"type":"string","enum":["simple","empty","game-2d","first-person"]},)"
+            R"("template":{"type":"string"},)"
             R"("starter":{"type":"array","items":{"type":"string"}},)"
             R"("scene":{"type":"string","enum":["simple","empty","game-2d","first-person"]}},)"
             R"("required":["path","name"]})",

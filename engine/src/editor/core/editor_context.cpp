@@ -1,5 +1,6 @@
 #include "conjure/editor/editor_context.h"
 
+#include "editor/core/example_store.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
 #include "editor/core/project_rename.h"
@@ -934,7 +935,24 @@ namespace conjure::editor {
         mLastScriptConfiguration = std::move(configuration);
     }
 
+    const example_packs &editor_context::examples() const {
+        if (!mExamples) {
+            mExamples = editor::examples::open(
+              engine().engine_directory(), mUserConfigDirectory, editor::examples::system_source()
+            );
+        }
+        return *mExamples;
+    }
+
+    example_packs &editor_context::examples() {
+        (void) std::as_const(*this).examples();
+        return *mExamples;
+    }
+
     void editor_context::set_user_config_directory(std::filesystem::path directory) {
+        if (mUserConfigDirectory != directory) {
+            mExamples.reset();
+        }
         mUserConfigDirectory = std::move(directory);
         mThemes.set_directory(
           mUserConfigDirectory.empty() ? std::filesystem::path() : mUserConfigDirectory / THEME_FOLDER_NAME
@@ -998,6 +1016,9 @@ namespace conjure::editor {
     }
 
     void editor_context::tick() {
+        if (mExamples) {
+            mExamples->tick();
+        }
         const editing_work work(*this);
         const u64 frame = frame_index();
         mConsole.set_frame(frame);

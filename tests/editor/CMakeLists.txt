@@ -46,6 +46,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_commands_project_trust.cpp
     test_commands_render.cpp
     test_commands_scene_project.cpp
+    test_example_packs.cpp
     test_starter_content.cpp
     test_prefab_rows.cpp
     test_project_lists.cpp
