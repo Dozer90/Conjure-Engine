@@ -180,8 +180,9 @@ namespace conjure::editor::ui::sprite_rows {
                     }
                     const auto key = sprite_choices::key(context, item.guid, item.texture);
                     next = old.empty() ? sprite_choices::last(context, item.guid, key) : std::string_view(old);
-                    if (next.empty() && item.sheet() && !item.sheet()->clips.empty()) {
-                        next = item.sheet()->clips.front().name;
+                    const auto *sheet = item.sheet();
+                    if (next.empty() && sheet != nullptr && !sheet->clips.empty()) {
+                        next = sheet->clips.front().name;
                     }
                     if (next.empty() || !item.picture ||
                       item.picture->sheet_index(core::hash::fnv1a64(next), true) == 0) {
@@ -398,7 +399,8 @@ namespace conjure::editor::ui::sprite_rows {
             return;
         }
         const bool available = sheets && std::ranges::all_of(items, [](const auto &item) {
-            return !item.sheet()->clips.empty();
+            const auto *sheet = item.sheet();
+            return sheet != nullptr && !sheet->clips.empty();
         });
         const bool animated = std::ranges::all_of(items, &sprite_target::animated);
         const bool mixed = !animated && std::ranges::any_of(items, &sprite_target::animated);
