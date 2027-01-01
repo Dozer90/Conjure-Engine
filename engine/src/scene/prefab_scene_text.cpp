@@ -1003,6 +1003,58 @@ core::result<void> name_entities(scene &target) {
     return core::result<void>::success();
 }
 
+core::result<prefab_file_snapshot> snapshot_scene(
+  const scene &source,
+  const scene_text &kept,
+  const prefab_lookup &prefabs,
+  std::span<const ecs::entity> lift
+) {
+    const auto &registry = source.world().registry();
+    kept_versions versions = {.joinedWith = kept.joinedWith, .now = &prefabs};
+    const auto inner = versions.lookup();
+    CONJURE_TRY_ASSIGN(const auto settled, settle_scene(source, kept, inner));
+    const auto &shown = settled.shown;
+    const auto &previous = settled.text(kept);
+    const auto text = file_of(source, shown, previous);
+    prefab_file_snapshot out = {};
+    out.names.reserve(shown.guids.size());
+    for (usize index = 0; index < shown.guids.size(); ++index) {
+        out.names.push_back({shown.tree.table[index].path, shown.guids[index]});
+    }
+    std::vector<u32> parts = {};
+    for (const auto root : lift) {
+        const auto found = shown.byGuid.find(source.guid_of(root).value_or(core::uuid{}));
+        if (found == shown.byGuid.end()) {
+            return core::make_error(scene_error::INVALID_ENTITY, "The object is no longer in this scene.");
+        }
+        if (shown.tree.table[found->second].path.size() > 1) {
+            parts.push_back(found->second);
+        }
+    }
+    if (!parts.empty()) {
+        detail::plan_request request = {};
+        request.scene = text;
+        request.shown = inner;
+        request.lifting = true;
+        request.part = parts.front();
+        request.parts = std::span<const u32>(parts).subspan(1);
+        CONJURE_TRY_ASSIGN(auto plan, detail::plan_take_out(request, {}, registry));
+        for (const auto &part : plan.renamed) {
+            out.names[part.entry].part = part.path;
+        }
+        out.detached = !plan.renamed.empty();
+        out.file = std::move(plan.scene);
+    }
+    if (!out.detached) {
+        CONJURE_TRY_ASSIGN(out.file, detail::capture_file(text, inner, registry));
+    }
+    out.file.name = std::string(source.name());
+    if (detail::canonical_settings(source.settings()) != detail::canonical_settings(previous.file.settings)) {
+        out.file.settings = source.settings();
+    }
+    return out;
+}
+
 core::result<written_scene> write_scene_text(
   const scene &source,
   const scene_text &kept,

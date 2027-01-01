@@ -4,6 +4,7 @@
 #include "editor/core/commands/prefab_draft.h"
 #include "editor/core/commands/prefab_files.h"
 #include "editor/core/component_access.h"
+#include "editor/core/object_commands.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
 #include "editor/core/undo_payload_store.h"
@@ -3889,6 +3890,59 @@ namespace conjure::editor::support {
             return wrap(written.get_error());
         }
         return written;
+    }
+
+    core::status prepare_pasted_prefabs(
+      editor_context &context,
+      const scene::prefab_file &addition,
+      scene::scene_text &kept
+    ) {
+        const auto *database = context.asset_database();
+        std::optional<project_texts> texts = {};
+        if (database != nullptr) {
+            texts.emplace(context, *database);
+        }
+        std::set<assets::asset_id> checked = {};
+        const auto need = [&](const assets::asset_id &id, std::string_view label) -> core::status {
+            if (id.is_null() || !checked.insert(id).second) {
+                return {};
+            }
+            const auto missing = [&](const assets::asset_id &which) {
+                const auto name = database ? prefab_name(*database, which) : which.to_string();
+                return invalid_args(std::format("Cannot paste '{}'. The prefab '{}' is missing.", label, name));
+            };
+            if (database != nullptr && (!database->contains(id) || !has_source(context, id))) {
+                return missing(id);
+            }
+            auto known = std::ranges::find(kept.joinedWith, id, &scene::joined_version::prefab);
+            auto tree = known != kept.joinedWith.end() ? known->tree : nullptr;
+            if (!tree && texts) {
+                tree = texts->tree_of(id);
+            }
+            if (!tree || !tree->archive) {
+                return missing(id);
+            }
+            for (const auto &part : tree->table) {
+                if (part.placeholder) {
+                    return missing(part.originPrefab);
+                }
+            }
+            if (known == kept.joinedWith.end()) {
+                kept.joinedWith.push_back({id, tree});
+            } else if (!known->tree) {
+                known->tree = tree;
+            }
+            return {};
+        };
+        for (const auto &instance : addition.instances) {
+            CONJURE_TRY(need(instance.prefab, instance.name));
+        }
+        for (const auto &change : addition.changes) {
+            if (change.prefab) {
+                CONJURE_TRY(need(*change.prefab, "nested copy"));
+            }
+        }
+        return {};
     }
 
     core::result<core::json::document> scene_text_rows(std::string_view before, std::string_view after) {

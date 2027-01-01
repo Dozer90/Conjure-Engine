@@ -479,6 +479,7 @@ namespace conjure::editor {
         mStepFiles.clear();
         mSavedScene.reset();
         ++mSceneGeneration;
+        mSceneToken = core::uuid::generate();
         mCamera.forget_scene();
         mInbound.clear();
         mResponses.clear();
@@ -750,6 +751,7 @@ namespace conjure::editor {
         mStepFiles.clear();
         mSavedScene.reset();
         ++mSceneGeneration;
+        mSceneToken = core::uuid::generate();
         mCamera.forget_scene();
         // What the scene manager kept of the file it has just loaded. A new scene has no file: it starts with the
         // empty text of today, so every step in it names the parts of its copies.
@@ -1643,6 +1645,7 @@ namespace conjure::editor {
                 mStepFiles.clear();
                 mSavedScene.reset();
                 ++mSceneGeneration;
+                mSceneToken = core::uuid::generate();
                 mCamera.forget_scene();
                 // What its text keeps beside the entities. A scene the engine loaded from its asset kept none, so
                 // its file is read once more for that.

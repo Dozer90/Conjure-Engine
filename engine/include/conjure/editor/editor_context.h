@@ -493,6 +493,7 @@ namespace conjure::editor {
             u32 mViewportHeight = 720;
             f32 mViewportScale = 1.0f;
             u64 mRevision = 0;
+            core::uuid mSceneToken = core::uuid::generate();
             u64 mSceneGeneration = 0;                       // see scene_generation()
             u64 mSceneEdits = 0;                            // see scene_edits()
             u64 mAssetFolderRevision = 0;                   // see asset_folder_revision()
@@ -1244,6 +1245,13 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] u64 scene_generation() const noexcept {
                 return mSceneGeneration;
+            }
+
+            /// <summary>
+            /// Identifies this opening of a scene even across process boundaries. A reopened file gets a new token.
+            /// </summary>
+            [[nodiscard]] core::uuid scene_token() const noexcept {
+                return mSceneToken;
             }
 
             /// <summary>

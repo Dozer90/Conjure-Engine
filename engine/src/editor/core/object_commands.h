@@ -1,0 +1,42 @@
+#pragma once
+
+#include "editor/core/object_text.h"
+
+#include <optional>
+#include <span>
+
+namespace conjure::editor {
+    class command_registry;
+    class editor_context;
+
+    namespace support {
+        // Resolve only by project identity, including prefab files not yet resident in the open scene.
+        [[nodiscard]] core::status prepare_pasted_prefabs(
+          editor_context &context,
+          const scene::prefab_file &addition,
+          scene::scene_text &kept
+        );
+    }
+
+    namespace objects {
+        struct placement {
+            std::optional<core::uuid> parent = {};
+            std::optional<math::vec3> position = {};
+        };
+
+        struct insertion {
+            std::vector<core::uuid> roots = {};
+            std::vector<std::string> warnings = {};
+            std::vector<core::uuid> assets = {};
+        };
+
+        [[nodiscard]] core::result<group> capture(editor_context &context, std::span<const ecs::entity> entities);
+        [[nodiscard]] core::result<insertion> insert(
+          editor_context &context,
+          group &objects,
+          const placement &where,
+          scene::prefab_file_snapshot &destination
+        );
+        void register_commands(command_registry &registry);
+    }
+}

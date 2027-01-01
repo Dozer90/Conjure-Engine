@@ -102,6 +102,7 @@ namespace conjure::scene::detail {
                                                            // when the answer is PREFAB_NOT_LOADED
         bool recursive = false;                            // Unpack: every copy inside the copy, and every copy that
                                                            // hangs below it, is taken apart with it
+        bool lifting = false;                             // take out as if lifted clear of the old parent
         std::span<const u32> parts = {};                   // taking out: the other parts that were moved, beside
                                                            // 'part'. Unpack: the other copies that are taken
                                                            // apart in the same plan

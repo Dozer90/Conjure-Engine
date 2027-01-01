@@ -67,7 +67,7 @@ namespace {
         "scene.get_hierarchy", "scene.set_settings", "scene.restore_text",
         "entity.create", "entity.create_many", "entity.destroy", "entity.destroy_many", "entity.restore",
         "entity.duplicate", "entity.rename", "entity.set_parent", "entity.set_enabled", "entity.set_transform",
-        "entity.get", "entity.find", "entity.bounds",
+        "entity.get", "entity.find", "entity.bounds", "entity.copy", "entity.paste",
         "component.add", "component.remove", "component.set", "component.set_many", "component.set_enabled",
         "component.get", "component.expect", "component.list",
         "asset.import", "asset.importers", "asset.list", "asset.info", "asset.create_folder", "asset.delete",

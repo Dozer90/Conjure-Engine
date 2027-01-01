@@ -40,6 +40,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_commands_asset_properties.cpp
     test_commands_component.cpp
     test_commands_entity.cpp
+    test_object_commands.cpp
     test_object_text.cpp
     test_commands_enum.cpp
     test_commands_input.cpp

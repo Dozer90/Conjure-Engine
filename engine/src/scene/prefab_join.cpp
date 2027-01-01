@@ -359,7 +359,11 @@ namespace {
                 continue;
             }
             const std::string name = std::format("{}.{}", where, key);
+            usize index = 0;
             set_mapped(out, key, item, [&](value one) {
+                if (item.is_array()) {
+                    return map_packed(one, std::format("{}[{}]", name, index++), map);
+                }
                 return map_packed(one, name, map);
             });
         }
@@ -531,6 +535,25 @@ core::json::document conjure::scene::detail::map_change_numbers(
         out.set(name, mapped);
     }
     return out;
+}
+
+void conjure::scene::map_file_links(
+  prefab_file &file,
+  const ecs::component_registry &registry,
+  const std::function<std::optional<u32>(const prefab_path &, u32, std::string_view)> &map
+) {
+    prefab_path part = {};
+    const detail::number_map translate = [&](u32 number, std::string_view field) {
+        return map(part, number, field);
+    };
+    for (auto &entry : file.entities) {
+        part.ids.assign(1, entry.guid);
+        entry.components = detail::map_part_numbers(entry.components.root(), registry, translate);
+    }
+    for (auto &entry : file.changes) {
+        part = entry.part;
+        entry.components = detail::map_change_numbers(entry.components.root(), registry, translate);
+    }
 }
 
 core::result<void> conjure::scene::detail::check_file_values(
@@ -1001,6 +1024,7 @@ namespace {
             std::unordered_map<u32, u32> mSlotOf = {};
             u32 mAnchor = TOP;                                  // what a part without a place hangs on
             u64 mParts = 0;
+            u64 mLimit = 0;
             bool mLed = false;
             bool mDisturbed = false;
 
@@ -1022,14 +1046,19 @@ namespace {
                 mAnyDepth(anyDepth),
                 mIds(scene_component_ids::resolve(registry)) {}
 
-            [[nodiscard]] core::result<join_result> run() {
+            [[nodiscard]] core::status shape(u64 limit) {
+                mLimit = limit;
                 CONJURE_TRY(make_nodes());
                 CONJURE_TRY(apply_kinds());
                 lead_text();
                 hang_parts();
                 move_parts();
                 remove_parts();
-                CONJURE_TRY(order_parts());
+                return order_parts();
+            }
+
+            [[nodiscard]] core::result<join_result> run() {
+                CONJURE_TRY(shape(mFile.kind == prefab_file_kind::PREFAB ? MAX_PREFAB_PARTS : 0));
                 give_guids();
                 return write_result();
             }
@@ -1281,9 +1310,9 @@ namespace {
                 tree_use &use = mUses[useIndex];
                 const joined_tree &tree = *use.tree;
                 const u32 count = static_cast<u32>(tree.table.size());
-                if (mFile.kind == prefab_file_kind::PREFAB) {
+                if (mLimit != 0) {
                     mParts += count - 1;
-                    if (mParts > MAX_PREFAB_PARTS) {
+                    if (mParts > mLimit) {
                         return core::make_error(
                           scene_error::PREFAB_TOO_LARGE,
                           "'{}': with the prefab {} it has more than {} parts",
@@ -1420,7 +1449,7 @@ namespace {
                 }
                 // Even an unavailable prefab occupies one root. Such a file may never call copy_tree.
                 mParts = static_cast<u64>(mFile.entities.size()) + mFile.instances.size();
-                if (prefab && mParts > MAX_PREFAB_PARTS) {
+                if (mLimit != 0 && mParts > mLimit) {
                     return core::make_error(
                       scene_error::PREFAB_TOO_LARGE,
                       "'{}': the prefab has more than {} parts",
@@ -2726,6 +2755,16 @@ core::result<void> detail::check_copy_depth(
         return joined.get_error();
     }
     return core::result<void>::success();
+}
+
+core::status conjure::scene::check_scene_addition(
+  const prefab_file &file,
+  const prefab_lookup &inner,
+  const ecs::component_registry &registry,
+  usize existing
+) {
+    joiner work(file, inner, registry, nullptr);
+    return work.shape(static_cast<u64>(existing) + MAX_PREFAB_PARTS);
 }
 
 core::result<join_result> conjure::scene::join(

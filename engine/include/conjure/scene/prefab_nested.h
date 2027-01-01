@@ -15,6 +15,7 @@
 #include "conjure/ecs/entity_archive.h"
 
 #include <compare>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -685,6 +686,47 @@ namespace conjure::scene {
     /// could break the references to it.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<void> name_entities(scene &target);
+
+    /// <summary>
+    /// A scene ready for a group edit. The names pair each live guid with its address in the file, including
+    /// parts whose guid is derived. A part lifted without its owner becomes independent in this snapshot only.
+    /// </summary>
+    struct prefab_file_snapshot {
+        prefab_file file = {};
+        std::vector<listed_guid> names = {};
+        bool detached = false;
+    };
+
+    /// <summary>
+    /// Captures the scene as the writer does, as if the subtrees in lift had left their parents.
+    /// No live object, prefab or retained text is changed.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<prefab_file_snapshot> snapshot_scene(
+      const scene &source,
+      const scene_text &kept,
+      const prefab_lookup &prefabs,
+      std::span<const ecs::entity> lift = {}
+    );
+
+    /// <summary>
+    /// Rewrites only typed entity fields in a file, including script list edits. A missing number clears the field.
+    /// </summary>
+    CONJURE_API void map_file_links(
+      prefab_file &file,
+      const ecs::component_registry &registry,
+      const std::function<std::optional<u32>(const prefab_path &, u32, std::string_view)> &map
+    );
+
+    /// <summary>
+    /// Checks the hierarchy of a proposed addition before loading components. A new copy must fit at its
+    /// destination without turning into a placeholder. The existing scene does not count against the paste limit.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::status check_scene_addition(
+      const prefab_file &file,
+      const prefab_lookup &inner,
+      const ecs::component_registry &registry,
+      usize existing
+    );
 
     /// <summary>
     /// The text of 'source' as a file, old text first against 'kept', and what stays with the scene once that text

@@ -1,0 +1,41 @@
+{
+  "setup": [
+    {
+      "cmd": "entity.create",
+      "args": {
+        "guid": "09474d6c-1194-5bfd-8b59-6973cf69e781",
+        "name": "Tree"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "entity.copy",
+    "args": {
+      "entities": [
+        "09474d6c-1194-5bfd-8b59-6973cf69e781"
+      ]
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "format": "conjure.objects",
+      "version": 1,
+      "cut": false,
+      "roots": [
+        {
+          "guid": "09474d6c-1194-5bfd-8b59-6973cf69e781"
+        }
+      ],
+      "scene": {
+        "format": "conjure.scene",
+        "version": 2,
+        "entities": [
+          {
+            "guid": "09474d6c-1194-5bfd-8b59-6973cf69e781"
+          }
+        ]
+      }
+    }
+  }
+}

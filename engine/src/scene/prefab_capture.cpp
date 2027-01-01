@@ -3686,7 +3686,7 @@ core::result<detail::prefab_plan> detail::plan_take_out(
               scene_error::INVALID_ENTITY, "'{}': the part that was moved is not there", scene.name
             );
         }
-        const u32 onto = shown.parents[moved];
+        const u32 onto = request.lifting ? NO_PART : shown.parents[moved];
         below.clear();
         open.assign(1, moved);
         while (!open.empty()) {

@@ -1,6 +1,7 @@
 #include "editor/core/commands/command_support.h"
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/component_access.h"
+#include "editor/core/object_commands.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/scene_view_items.h"
 
@@ -1355,6 +1356,7 @@ namespace conjure::editor::support {
     }
 
     void register_entity_commands(command_registry &registry) {
+        objects::register_commands(registry);
         const std::string entityRef = std::string(ENTITY_REF_SCHEMA);
         const std::string parentRef = std::string(OPTIONAL_ENTITY_REF_SCHEMA);
         add_command(
