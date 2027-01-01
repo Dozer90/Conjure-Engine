@@ -3,6 +3,7 @@
 #include "scene/archive_tools.h"
 #include "scene/prefab_join.h"
 
+#include "conjure/scene/entity_label.h"
 #include "conjure/scene/log_category.h"
 #include "conjure/scene/prefab_nested.h"
 
@@ -143,7 +144,7 @@ namespace {
         }
         if (baseDepth + height >= MAX_HIERARCHY_DEPTH) {
             return core::make_error(scene_error::HIERARCHY_TOO_DEEP, "prefab {} would reach depth {} under entity {}",
-              asset.id, baseDepth + height, parentEntity);
+              asset.id, baseDepth + height, label_of(target.world(), parentEntity));
         }
         return detail::check_layers(*asset.archive, ids);
     }

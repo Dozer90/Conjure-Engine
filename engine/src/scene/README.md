@@ -16,6 +16,7 @@ of `docs/design/09_cross_area_resolutions.md`. Public dependencies `conjure::cor
 | `scene_error.h` | `scene_error` (17 codes), `scene_error_name`, category `"scene"` |
 | `components.h` | `parent`, `children`, `local_transform`, `world_transform`, `render_world_transform`, `interpolated_transform`, `transform_state` + `transform_state_flags`, `transform_dirty`, `depth_tag<1..31>`, `name`, `tag`, `layer`, `guid`, `disabled`, `inactive`, `local_bounds`, `prefab_instance`, `prefab_link`, `scene_component_ids`, `MAX_HIERARCHY_DEPTH`, `APPEND_CHILD`, `SCENE_FORMAT_VERSION` |
 | `hierarchy.h` | `hierarchy`: `parent_of`, `children_of`, `sibling_index`, `depth_of`, `is_ancestor_of`, `root_of`, `subtree_height`, `for_each_in_subtree`, `collect_subtree`, `subtree_size` (iterative, never recursive) |
+| `entity_label.h` | `label_of`: how a message names an entity, `2:1 (Sphere)` |
 | `guid_index.h` | `guid_index`: `find`, `contains`, `insert` (first wins), `erase`, `rebind`, `reserve`, `clear` |
 | `scene.h` | `scene_id`, `SCENE_ID_AUTHORED`, `root_entry`, `guid_policy`, `instantiate_options`, `instantiate_report`, `scene` |
 | `transform_system.h` | `propagation_stats`, `transform_system` (`run`, `describe`, `set_interpolation_enabled`, `last_stats`), `compute_world_transform` |
