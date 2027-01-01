@@ -1998,8 +1998,8 @@ namespace conjure::editor::ui {
             overlay_painter colliders(paint, clipFromWorld, range, picture);
             mHulls->begin_frame();
             const auto *simulation = context.play().is_editing() ? nullptr : context.physics();
-            const auto *preview = context.viewed_prefab();
-            const auto &source = preview ? preview->scene : context.scene();
+            auto *preview = context.viewed_prefab();
+            auto &source = preview ? preview->scene : context.scene();
             const overlay_walk walk = emit_colliders(source, *mHulls, colliders, simulation);
             mCollidersDrawn = walk.shapes;
             mCollidersPartial = !walk.complete;
