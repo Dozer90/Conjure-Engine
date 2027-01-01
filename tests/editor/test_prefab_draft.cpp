@@ -544,7 +544,10 @@ TEST_SUITE("editor/prefab_draft") {
         editor_test::write_file_with_folders(edit.path, bytes.value());
         auto &database = *context.asset_database();
         CONJURE_REQUIRE_OK(database.move_asset(edit.id, "assets://Spare.prefab.json"));
-        REQUIRE(editor_test::pump_until(edit.host, [&] { return context.viewed_prefab()->token != address.token; }));
+        REQUIRE(editor_test::pump_until(edit.host, [&] {
+            const auto *shown = context.viewed_prefab();
+            return shown != nullptr && shown->token != address.token;
+        }));
         auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
         CHECK(view.name == "Spare");
         CHECK(view.scene.name_of(view.root).view() == "Spare");
@@ -553,7 +556,10 @@ TEST_SUITE("editor/prefab_draft") {
         (void) local(context, "entity.rename", named(core::uuid(1, 10).to_string(), "Mine"));
         editor_test::write_file_with_folders(edit.path.parent_path() / "Spare.prefab.json", edit.before);
         CONJURE_REQUIRE_OK(database.move_asset(edit.id, "assets://Wheel.prefab.json"));
-        REQUIRE(editor_test::pump_until(edit.host, [&] { return context.viewed_prefab()->conflict; }));
+        REQUIRE(editor_test::pump_until(edit.host, [&] {
+            const auto *shown = context.viewed_prefab();
+            return shown != nullptr && shown->conflict;
+        }));
         REQUIRE(context.viewed_prefab() == &view);
         CHECK(view.dirty);
         CHECK(view.name == "Wheel");
