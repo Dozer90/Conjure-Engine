@@ -1661,8 +1661,8 @@ TEST_SUITE("editor/kit/catalogue") {
         CHECK(member_count<vector_field_props>() == 7);
         CHECK(member_count<colour_picker_props>() == 3);
         // editor UX round 2, item 15: tree_row gains pinned and markers. #489: and the dot after the name.
-        // #458: and what a drag of the row carries.
-        CHECK(member_count<tree_row>() == 23);
+        // #458: and what a drag of the row carries. #461: and the tooltip of the arrow that opens it.
+        CHECK(member_count<tree_row>() == 24);
     }
 
     TEST_CASE("prop_kind - every kind has a lower snake case name, and none outside the enumeration") {

@@ -602,7 +602,8 @@ def everyday_tree_refused(tool) -> None:
     # other tree is not everyday.
     everyday = tool.ROOT / "build" / "windows-msvc-dev"
     expect_error(tool, lambda: tool.check_everyday_tree(everyday, "windows-msvc-dev", False),
-                 "-DCONJURE_TRIM_BUILD_PATHS=OFF -DCONJURE_VERSION_LABEL= -DCONJURE_PACKAGE_PLAYER_BUILD_DIR=")
+                 "-DCONJURE_TRIM_BUILD_PATHS=OFF -DCONJURE_VERSION_LABEL= -DCONJURE_EXAMPLE_TAG= "
+                 "-DCONJURE_PACKAGE_PLAYER_BUILD_DIR=")
     expect_error(tool, lambda: tool.check_everyday_tree(everyday, "windows-msvc-dev", False),
                  "build/package-windows-msvc-dev")
     assert tool.check_everyday_tree(everyday, "windows-msvc-dev", True)
