@@ -13926,6 +13926,75 @@ TEST_SUITE("editor/ui/editor_workspace") {
         }
     }
 
+    TEST_CASE("editor_workspace - all attachment routes trust source over an outdated build [scripting]") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto target = editor.create_entity("Runner");
+        select_only(editor, target);
+        bool menu = false;
+        bool picker = false;
+        bool declared = true;
+        SUBCASE("a drop still attaches a script after an unrelated edit") {}
+        SUBCASE("Add Component still attaches the script") {
+            picker = true;
+        }
+        SUBCASE("Attach Script still attaches the script") {
+            menu = true;
+        }
+        SUBCASE("Attach Script rejects a class identified only by the old assembly") {
+            menu = true;
+            declared = false;
+        }
+        SUBCASE("Add Component rejects a class identified only by the old assembly") {
+            picker = true;
+            declared = false;
+        }
+        (void) editor.ok("script.write", editor_test::script_write_args("Flight.cs", declared ?
+          "namespace Game; class Flight : Conjure.ScriptBehaviour {}" : "namespace Game; class Flight {}"));
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.scripting());
+        REQUIRE(runtime.host().backend() == scripting::script_backend::NULL_HOST);
+        scripting::script_class_info info = {};
+        info.fullName = "Game.Flight";
+        info.hash = scripting::script_name_hash(info.fullName);
+        static_cast<scripting::null_script_host &>(runtime.host()).add_fake_class(std::move(info));
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        (void) editor.ok("script.write", editor_test::script_write_args("Other.cs", "class Plain {}"));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto steps = context.undo().size();
+        const auto guid = core::uuid::parse(target).value();
+        if (menu) {
+            click_menu(editor, workspace, scope, "Entity", "Attach script...");
+            REQUIRE(popup_open(editor, workspace, scope, "attach_script"));
+            click_dialog_button(editor, workspace, scope, "attach_script", "confirm");
+            CHECK(popup_open(editor, workspace, scope, "attach_script") == !declared);
+            if (!declared) {
+                CHECK(workspace.dialog_problem().starts_with("Compile the changed scripts"));
+            }
+        } else if (picker) {
+            script_attachment choice = {};
+            choice.shortcut = true;
+            choice.prepare(context);
+            REQUIRE(choice.classes.size() == 1);
+            CHECK(choice.attach(context, choice.classes.front(), true) == declared);
+            if (!declared) {
+                CHECK(choice.problem.starts_with("Compile the changed scripts"));
+            }
+        } else {
+            const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+            const auto id = database.find_by_path("assets://scripts/Flight.cs");
+            REQUIRE(id.has_value());
+            drop_script(context, *id, guid);
+            CHECK(context.script_request() == nullptr);
+        }
+        const auto entity = context.scene().find_guid(guid);
+        CHECK(runtime.has_script(entity, scripting::script_name_hash("Game.Flight")) == declared);
+        CHECK(context.undo().size() == steps + (declared ? 1u : 0u));
+    }
+
     TEST_CASE("editor_workspace - script drops explain empty sources and refuse stale builds [scripting]") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();

@@ -1232,16 +1232,21 @@ namespace conjure::editor::ui {
             );
             return false;
         }
-        if (shortcut) {
-            const auto *scripts = context.scripts();
-            const bool loaded = context.scripting()->classes().find(name) != nullptr;
-            const bool compiled = scripts && scripts->is_loaded();
-            // script.list can infer a library base from an assembly. Never attach from a stale one.
-            if (loaded != compiled) {
-                problem = loaded ? "Compile the changed scripts before attaching this class." :
-                  "The current build does not contain this script.";
-                return false;
-            }
+        auto *scripts = context.scripts();
+        if (!shortcut && scripts) {
+            (void) scripts->attachment_inputs();
+        }
+        const bool loaded = context.scripting()->classes().find(name) != nullptr;
+        const bool compiled = scripts && scripts->is_loaded();
+        // Only a class inferred from an old assembly needs another build. A declaration in the
+        // sources stands on its own, even when the same name is still in the loaded assembly.
+        if (loaded && !compiled && !script_files::declares_script(context, name)) {
+            problem = "Compile the changed scripts before attaching this class.";
+            return false;
+        }
+        if (shortcut && compiled && !loaded) {
+            problem = "The current build does not contain this script.";
+            return false;
         }
         if (targets.size() == 1) {
             return support::succeeded(

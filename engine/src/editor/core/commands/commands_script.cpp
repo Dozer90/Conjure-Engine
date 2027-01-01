@@ -1784,6 +1784,27 @@ namespace conjure::editor::support {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    bool declares_script(editor_context &context, std::string_view name) {
+        const auto project = require_script_project(context);
+        if (!project) {
+            return false;
+        }
+        // Resolve bases and partials across files exactly as script.list does, without its assembly fallback.
+        const auto listed = project->scripts();
+        const auto sources = read_sources(files_of(listed));
+        for (usize index = 0; index < listed.size(); ++index) {
+            if (listed[index].use != engine::script_use::COMPILED) {
+                continue;
+            }
+            for (const auto &type : sources[index].file.classes) {
+                if (type.fullName == name && type.isScript) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     core::result<void> locate_script(
       editor_context &context,
       u64 fromHash,
