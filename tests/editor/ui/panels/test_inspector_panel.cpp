@@ -59,6 +59,7 @@
 #include "conjure/engine/engine_context.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene_manager.h"
@@ -3098,9 +3099,34 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         press(inspector_panel::CHANGES_PREFAB_KEY);
         REQUIRE(changes(root) == 2);
         REQUIRE(changes(other) == 1);
-        CHECK(std::ranges::any_of(record().items(), [](const auto &item) {
-            return text_of(item).find("prefabs/car.prefab.json") != std::string_view::npos;
-        }));
+        const auto caption = std::ranges::find_if(record().items(), [](const auto &item) {
+            return text_of(item) == "Apply changes Car for every copy.";
+        });
+        REQUIRE(caption != record().items().end());
+        SUBCASE("the path precedes the placement rules on hover") {
+            scope.set_mouse(caption->bounds.centre(), false);
+            for (int frame = 0; frame < 60; ++frame) {
+                draw(editor, panel, scope);
+            }
+            CHECK(std::ranges::any_of(record().items(), [](const auto &item) {
+                return text_of(item).find("prefabs/car.prefab.json\nApply All writes the root name, position, "
+                  "rotation, and scale.") != std::string_view::npos;
+            }));
+            CHECK(editor.context().undo().cursor() == steps);
+        }
+        SUBCASE("Enter invokes the primary Apply All button") {
+            const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find("confirm"));
+            CHECK(button.text == kit::colour_token::ACCENT_FILL_TEXT);
+            kit_test::key(ImGuiKey_Enter, true);
+            draw(editor, panel, scope);
+            kit_test::key(ImGuiKey_Enter, false);
+            draw(editor, panel, scope);
+            CHECK(changes(root) == 0);
+            CHECK(editor.context().undo().cursor() == steps + 1);
+            (void) editor.ok("history.undo");
+            CHECK(changes(root) == 2);
+            CHECK(editor_test::read_text_file(path) == original);
+        }
         SUBCASE("Apply and Revert act on one property") {
             press("Apply");
             const auto saved = editor_test::read_text_file(path);
@@ -3142,6 +3168,80 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             CHECK(editor.context().undo().cursor() == steps);
         }
         CHECK(changes(other) == 1);
+    }
+
+    TEST_CASE("inspector_panel - applying a Wheel change in Car shows how to undo the file edit") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        auto &context = editor.context();
+        const auto create = [&](const std::string &name) {
+            const auto root = editor.create_entity(name);
+            if (name == "Wheel") {
+                (void) editor.create_entity("Rim", root);
+            }
+            const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", name}}));
+            return core::uuid::parse(made.root()["uuid"].as_string()).value();
+        };
+        const auto wheel = create("Wheel");
+        const auto car = create("Car");
+        const auto path = editor.project_directory() / "assets/Wheel.prefab.json";
+        const auto before = editor_test::read_text_file(path);
+        const auto steps = context.undo().cursor();
+        CONJURE_REQUIRE_OK(context.open_prefab(car));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        {
+            const prefab_target target(context, view.address());
+            REQUIRE(static_cast<bool>(target));
+            const auto made = context.dispatcher().execute({"prefab.instantiate", core::json::object({
+              {"prefab", wheel.to_string()}
+            })});
+            CONJURE_REQUIRE_OK(made);
+            const auto guid = core::uuid::parse(made->root()["guids"][0].as_string()).value();
+            const auto parts = view.scene.tree().children_of(view.scene.find_guid(guid));
+            REQUIRE(parts.size() == 1);
+            const auto rim = view.scene.guid_of(parts.front()).value().to_string();
+            CONJURE_REQUIRE_OK(context.dispatcher().execute({"entity.rename", core::json::object({
+              {"entity", rim}, {"name", "Brass"}
+            })}));
+            view.selection.set(std::array{guid});
+            view.selection.rebuild(view.scene);
+            rig.refresh();
+            const auto cursor = view.history.cursor();
+            const auto press = [&](std::string_view key) {
+                const auto &button = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+                REQUIRE_FALSE(button.has(kit::item_state_flags::DISABLED));
+                activate(editor, rig.panel, rig.scope, button.id);
+                rig.refresh();
+            };
+            press(inspector_panel::CHANGES_PREFAB_KEY);
+            const auto showsNotice = [&] {
+                return std::ranges::any_of(record().items(), [](const auto &item) {
+                    return text_of(item) == "Applied 'Wheel'. To undo it, choose Back first.";
+                });
+            };
+            CHECK_FALSE(showsNotice());
+            SUBCASE("one") {
+                press("Apply");
+            }
+            SUBCASE("all") {
+                press("confirm");
+            }
+            CHECK(showsNotice());
+            CHECK(view.history.cursor() == cursor);
+            CHECK(editor_test::read_text_file(path).find("Brass") != std::string::npos);
+            press("cancel");
+        }
+        CHECK(context.undo().cursor() == steps + 1);
+        protocol_request back = {};
+        back.command = "prefab.close";
+        back.document = view.token;
+        back.args = core::json::object({{"discard", true}});
+        const auto reply = context.dispatcher().dispatch(back);
+        REQUIRE(reply.has_value());
+        REQUIRE(reply->ok);
+        CHECK(context.viewed_prefab() == nullptr);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(path) == before);
     }
 
     TEST_CASE("inspector_panel - a read-only mounted source allows Revert by row and Revert All") {

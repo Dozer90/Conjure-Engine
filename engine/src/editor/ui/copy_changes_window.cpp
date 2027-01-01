@@ -240,6 +240,7 @@ namespace conjure::editor::ui {
             const auto picked = kit::popup_list("copies", rows, {.anchor = pick, .selected = mIndex});
             if (picked && *picked != mIndex) {
                 mIndex = *picked;
+                mApplied.clear();
                 mExpanded.clear();
                 refresh(context);
             }
@@ -398,9 +399,13 @@ namespace conjure::editor::ui {
             request.document = draft->token;
         }
         mRefusal.clear();
+        mApplied.clear();
         const auto started = mCommand.start(context, std::move(request));
         if (!started.has_value()) {
             mRefusal = started.get_error().message();
+        } else if (draft && apply) {
+            // Keep the name from the press, before the rejoin refreshes the list.
+            mApplied = mShown.source;
         }
     }
 
@@ -449,15 +454,23 @@ namespace conjure::editor::ui {
         } else {
             table(enabled, picked, apply);
             if (mShown.writable) {
-                kit::label({std::format("Apply changes {} for every copy.", mShown.file), type_role::TITLE});
-                (void) kit::tooltip(mShown.apply_hint());
+                kit::label({std::format("Apply changes {} for every copy.", mShown.source), type_role::TITLE});
+                (void) kit::tooltip(std::format("{}\n{}", mShown.file, mShown.apply_hint()));
             } else {
                 kit::label({"This prefab is read-only. You can still revert changes on this copy."});
                 (void) kit::tooltip(mShown.file);
             }
         }
-        if (const auto answer = mCommand.take(); answer && !answer->ok && !answer->asked) {
-            mRefusal = answer->errorMessage;
+        if (const auto answer = mCommand.take(); answer && (!answer->ok || answer->asked)) {
+            mApplied.clear();
+            if (!answer->asked) {
+                mRefusal = answer->errorMessage;
+            }
+        }
+        if (!mApplied.empty() && !mCommand.waiting()) {
+            const auto notice = std::format("Applied '{}'. To undo it, choose Back first.", mApplied);
+            kit::label({notice});
+            (void) kit::tooltip(notice);
         }
         const std::string_view reason = locked ? "This prefab is read-only or has changed on disk." :
           std::string_view(mRefusal);
@@ -468,7 +481,7 @@ namespace conjure::editor::ui {
         const kit::id_scope epoch(mEpoch);
         const auto action = dialog.buttons({
           .confirm = "Apply All", .alternative = "Revert All", .cancel = "Close",
-          .confirmEnabled = enabled && mApplyAll, .destructive = true,
+          .confirmEnabled = enabled && mApplyAll,
           .alternativeEnabled = enabled && mShown.count != 0
         });
         if (enabled && (picked || action == kit::dialog_choice::CONFIRM || action == kit::dialog_choice::ALTERNATIVE)) {

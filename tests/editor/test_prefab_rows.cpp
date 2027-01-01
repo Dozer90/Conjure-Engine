@@ -258,7 +258,7 @@ TEST_SUITE("editor/prefab_rows") {
             const auto list = editor::changes::lines_of(data, editor.context().components());
             REQUIRE(list.rows.size() == 1);
             CHECK(list.rows[0].hint == list.apply_hint());
-            CHECK(list.apply_hint().find("name, position, rotation and scale") != std::string_view::npos);
+            CHECK(list.apply_hint().find("name, position, rotation, and scale") != std::string_view::npos);
             if (inner) {
                 CHECK(list.apply_hint().starts_with("Apply All keeps the inner prefab"));
             } else {

@@ -666,9 +666,9 @@ namespace conjure::editor::changes {
 
     std::string_view comparison::apply_hint() const noexcept {
         return nested ?
-          "Apply All keeps the inner prefab's root name, position, rotation and scale. "
+          "Apply All keeps the inner prefab's root name, position, rotation, and scale. "
           "Revert All keeps this copy's root values." :
-          "Apply All writes the root name, position, rotation and scale. Position alone does not enable Apply. "
+          "Apply All writes the root name, position, rotation, and scale. Position alone does not enable Apply. "
           "Revert All keeps this copy's root values.";
     }
 

@@ -12,7 +12,6 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
-#include "conjure/core/hash.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
