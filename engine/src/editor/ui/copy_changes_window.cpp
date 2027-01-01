@@ -79,6 +79,27 @@ namespace conjure::editor::ui {
             scope.paint().text_in(type_role::BODY, area, colour_token::MUTED, text);
         }
 
+        void cell(
+          kit::rect area,
+          std::string_view text,
+          std::string_view hover,
+          const changes::swatch &colour,
+          colour_token ink,
+          f32 scale
+        ) {
+            if (colour && area.width() >= 24.0f * scale) {
+                const f32 edge = 14.0f * scale;
+                const auto at = area.min + math::vec2(0.0f, (area.height() - edge) * 0.5f);
+                const auto square = kit::rect::at(at, {edge, edge});
+                kit::widget_scope chip("", square, {.interactive = false, .hoverable = false, .focusable = false});
+                const auto &c = *colour;
+                chip.paint().fill_colour(square, {c[0], c[1], c[2], c[3]}, 2.0f * scale);
+                area.min.x += edge + 5.0f * scale;
+            }
+            kit::label({text, type_role::CONTROL, ink}, area);
+            (void) kit::tooltip(hover.empty() ? text : hover);
+        }
+
         void row_actions(const kit::rect &area, f32 scale) {
             const kit::disabled_scope disabled(true);
             const f32 top = area.min.y + 3.0f * scale;
@@ -319,10 +340,8 @@ namespace conjure::editor::ui {
             }
             (void) kit::tooltip(row.hint);
             const auto colour = row.unavailable ? colour_token::MUTED : colour_token::STRONG;
-            kit::label({row.before, type_role::CONTROL, colour}, before);
-            (void) kit::tooltip(row.oldPosition ? row.hint : row.before);
-            kit::label({row.after, type_role::CONTROL, colour}, after);
-            (void) kit::tooltip(row.oldPosition ? row.hint : row.after);
+            cell(before, row.before, row.oldPosition ? row.hint : row.beforeHint, row.beforeColour, colour, scale);
+            cell(after, row.after, row.oldPosition ? row.hint : row.afterHint, row.afterColour, colour, scale);
             if (sizes.actions > 0.0f) {
                 row_actions(area, scale);
             }
@@ -369,9 +388,7 @@ namespace conjure::editor::ui {
         } else {
             table();
             kit::label({std::format("Apply changes {} for every copy.", mShown.source), type_role::TITLE});
-            (void) kit::tooltip(mShown.nested ?
-              "The prefab column includes changes inherited from its parent prefab." :
-              "Apply All includes the root name and transform. Revert All keeps them.");
+            (void) kit::tooltip(mShown.apply_hint());
         }
         const auto action = dialog.buttons({
           .confirm = "Apply All", .alternative = "Revert All", .cancel = "Close",

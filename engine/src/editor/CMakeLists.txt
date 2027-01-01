@@ -125,6 +125,7 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/project_rename.h
     core/prefab_changes.cpp
     core/prefab_changes.h
+    core/property_display.h
     core/prefab_follow.cpp
     core/prefab_follow.h
     core/prefab_view.cpp

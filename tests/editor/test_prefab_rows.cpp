@@ -4,6 +4,7 @@
 
 #include "editor/core/commands/asset_usage.h"
 #include "editor/core/prefab_changes.h"
+#include "editor/core/property_display.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
 
@@ -27,6 +28,7 @@
     #include "conjure/scripting/script_runtime.h"
 #endif
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -114,10 +116,157 @@ namespace prefab_rows {
         return paths;
     }
 
+    [[nodiscard]] scene::copy_comparison example(
+      std::string_view type, const core::json::document &before, const core::json::document &after
+    ) {
+        scene::copy_comparison data = {};
+        data.root.ids = {id(1)};
+        data.count = 1;
+        auto &part = data.parts.emplace_back();
+        part.edit.part = data.root;
+        part.inherited.emplace().components.set(type, before);
+        part.current.emplace().components.set(type, after);
+        part.edit.components.set(type, core::json::object({{"set", after}}));
+        return data;
+    }
+
+    [[nodiscard]] const editor::changes::line &find_row(
+      const editor::changes::comparison &list, std::string_view label
+    ) {
+        const auto it = std::ranges::find(list.rows, label, &editor::changes::line::label);
+        REQUIRE(it != list.rows.end());
+        return *it;
+    }
+
 }   // namespace prefab_rows
 
 TEST_SUITE("editor/prefab_rows") {
     using namespace prefab_rows;
+
+    TEST_CASE("prefab changes - labels match the Inspector including abbreviations and field exceptions") {
+        editor_test::headless_editor editor = {};
+        const auto data = example("conjure.renderer.post_process",
+          core::json::object({{"ssao", false}}), core::json::object({{"ssao", true}}));
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        REQUIRE(list.rows.size() == 1);
+        CHECK(list.rows.front().label == "Post Process / Ambient Occlusion");
+        CHECK(editor::ui::display::property_label("conjure.physics.rigid_body", "layer") == "Collision Layer");
+        CHECK(editor::ui::display::property_label("conjure.renderer.post_process_volume", "manualEv100") == "EV100");
+    }
+
+    TEST_CASE("prefab changes - replacement names both files with full paths and raw identifiers") {
+        editor_test::headless_editor editor = {};
+        auto data = example("conjure.scene.name", core::json::object(), core::json::object());
+        auto &part = data.parts.front();
+        part.edit.part.ids.push_back(id(2));
+        const auto old = import_parts(editor, "Red Paint");
+        const auto next = import_parts(editor, "Blue Paint");
+        part.inherited->prefab = old;
+        part.edit.prefab = next;
+        const auto compare = [&] {
+            return editor::changes::lines_of(data, editor.context().components(), &editor.context());
+        };
+        const auto list = compare();
+        REQUIRE(list.rows.size() == 1);
+        const auto reply = list.describe();
+        const auto row = reply.root()["changes"][0];
+        CHECK(row["prefab"].as_string() == "Red Paint");
+        CHECK(row["copy"].as_string() == "Blue Paint");
+        CHECK(row["prefabPath"].as_string() == "Red Paint.prefab.json");
+        CHECK(row["copyPath"].as_string() == "Blue Paint.prefab.json");
+        CHECK(row["prefabValue"].as_string() == old.to_string());
+        CHECK(row["copyValue"].as_string() == next.to_string());
+        part.inherited->prefab = {};
+        part.edit.prefab = id(900);
+        const auto unavailable = compare();
+        REQUIRE(unavailable.rows.size() == 1);
+        CHECK(unavailable.rows[0].before == "None");
+        CHECK(unavailable.rows[0].after == "Missing");
+    }
+
+    TEST_CASE("prefab changes - rotations show three angles and preserve a difference below one thousandth") {
+        editor_test::headless_editor editor = {};
+        const auto pose = [](f32 angle) {
+            const auto q = math::quat(glm::radians(math::vec3(angle, 0.0f, 0.0f)));
+            return core::json::object({{"rotation", core::json::array({q.x, q.y, q.z, q.w})}});
+        };
+        const auto data = example("conjure.scene.local_transform", pose(0.0f), pose(0.0001f));
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        const auto &angle = find_row(list, "Transform / Rotation");
+        CHECK(angle.before == "X 0\xC2\xB0  Y 0\xC2\xB0  Z 0\xC2\xB0");
+        CHECK(angle.after != angle.before);
+        CHECK(angle.after.ends_with(" Z 0\xC2\xB0"));
+        CHECK(angle.copyValue.root().size() == 4);
+        CHECK(angle.copyValue.root()[0].as_f32() > 0.0f);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("prefab changes - colours have swatches and booleans and choices read like controls") {
+        editor_test::headless_editor editor = {};
+        const auto data = example("conjure.renderer.sprite",
+          core::json::object({{"space", "SCREEN"}, {"colour", core::json::array({0.0, 0.0, 0.0, 0.5})}}),
+          core::json::object({{"space", "WORLD"}, {"colour", core::json::array({1.0, 0.5, 0.2, 1.0})}}));
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        const auto &colour = find_row(list, "Sprite / Colour");
+        CHECK(colour.before == "#00000080");
+        CHECK(colour.after == "#ff8033");
+        REQUIRE(colour.beforeColour.has_value());
+        REQUIRE(colour.afterColour.has_value());
+        CHECK((*colour.beforeColour)[3] == 128);
+        CHECK((*colour.afterColour)[1] == 128);
+        CHECK(find_row(list, "Sprite / Space").before == "Screen");
+        CHECK(find_row(list, "Sprite / Space").after == "World");
+        const auto flags = example("conjure.renderer.mesh_renderer", core::json::object({{"castsShadows", false}}),
+          core::json::object({{"castsShadows", true}}));
+        const auto switches = editor::changes::lines_of(flags, editor.context().components());
+        REQUIRE(switches.rows.size() == 1);
+        CHECK(switches.rows[0].before == "Off");
+        CHECK(switches.rows[0].after == "On");
+        CHECK(switches.rows[0].copyValue.root().as_bool());
+    }
+
+    TEST_CASE("prefab changes - angles and single precision values show without conversion noise") {
+        editor_test::headless_editor editor = {};
+        const auto camera = [](f64 fov, f64 nearPlane) {
+            const auto fields = core::json::object({{"verticalFovRadians", fov}, {"nearPlane", nearPlane}});
+            return core::json::object({{"cameraData", fields}});
+        };
+        const f64 stored = static_cast<f64>(0.1f);
+        const auto data = example("conjure.renderer.camera", camera(1.0, 1.0), camera(glm::radians(60.0), stored));
+        const auto list = editor::changes::lines_of(data, editor.context().components());
+        REQUIRE(list.rows.size() == 2);
+        for (const auto &row : list.rows) {
+            if (row.copyValue.root().as_f64() == stored) {
+                CHECK(row.after == "0.1");
+            } else {
+                CHECK(row.after == "60\xC2\xB0");
+                CHECK(row.copyValue.root().as_f64() == glm::radians(60.0));
+            }
+        }
+    }
+#endif
+
+    TEST_CASE("prefab changes - both placement hints distinguish the whole root from eligibility") {
+        editor_test::headless_editor editor = {};
+        auto data = example("conjure.scene.name", core::json::object({{"value", "Car"}}),
+          core::json::object({{"value", "Red car"}}));
+        for (const bool inner : {false, true}) {
+            if (inner) {
+                data.root.ids.push_back(id(2));
+                data.parts.front().edit.part = data.root;
+            }
+            const auto list = editor::changes::lines_of(data, editor.context().components());
+            REQUIRE(list.rows.size() == 1);
+            CHECK(list.rows[0].hint == list.apply_hint());
+            CHECK(list.apply_hint().find("name, position, rotation and scale") != std::string_view::npos);
+            if (inner) {
+                CHECK(list.apply_hint().starts_with("Apply All keeps the inner prefab"));
+            } else {
+                CHECK(list.apply_hint().starts_with("Apply All writes"));
+                CHECK(list.apply_hint().find("Position alone does not enable Apply") != std::string_view::npos);
+            }
+        }
+    }
 
     TEST_CASE("prefab.changes - querying a renamed child reports both values without changing history") {
         editor_test::headless_editor editor = {};

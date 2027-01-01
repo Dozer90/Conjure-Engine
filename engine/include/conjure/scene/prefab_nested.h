@@ -910,6 +910,7 @@ namespace conjure::scene {
         prefab_path parent = {};
         std::string parentName = {};
         std::string parentHierarchy = {};
+        assets::asset_id prefab = {};
         u32 position = 0;
         core::json::document components = {};
     };

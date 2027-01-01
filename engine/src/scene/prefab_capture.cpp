@@ -3583,6 +3583,7 @@ namespace {
               .parent = tree.parent_name(parentEntry),
               .parentName = label(parentEntry),
               .parentHierarchy = hierarchy(parentEntry),
+              .prefab = tree.markers[entry],
               .position = positions[entry],
               .components = part_text(tree, entry, fields, false, table, registry)
             };

@@ -6,7 +6,10 @@
 #include "conjure/ecs/entity.h"
 #include "conjure/scene/prefab_nested.h"
 
+#include <array>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace conjure::ecs {
@@ -19,6 +22,7 @@ namespace conjure::editor {
     namespace changes {
         // The key identifies the part and field, never a row index. List entries with no stable
         // identity belong to one field. "before" is the joined value that Revert would reveal.
+        using swatch = std::optional<std::array<u8, 4>>;
         struct line {
             std::string key = {};
             std::string part = {};
@@ -27,6 +31,12 @@ namespace conjure::editor {
             std::string before = {};
             std::string after = {};
             std::string hint = {};
+            std::string beforeHint = {};
+            std::string afterHint = {};
+            swatch beforeColour = {};
+            swatch afterColour = {};
+            core::json::document prefabValue = {};
+            core::json::document copyValue = {};
             u32 oldPosition = 0;
             u32 newPosition = 0;
             bool placement = false;
@@ -44,10 +54,13 @@ namespace conjure::editor {
             u32 count = 0;
             std::vector<line> rows = {};
 
+            [[nodiscard]] std::string_view apply_hint() const noexcept;
             [[nodiscard]] core::json::document describe() const;
         };
 
-        [[nodiscard]] comparison lines_of(const scene::copy_comparison &copy, const ecs::component_registry &registry);
+        [[nodiscard]] comparison lines_of(
+          const scene::copy_comparison &copy, const ecs::component_registry &registry, editor_context *context = nullptr
+        );
         [[nodiscard]] core::result<comparison> inspect(editor_context &context, ecs::entity root);
     }
 }

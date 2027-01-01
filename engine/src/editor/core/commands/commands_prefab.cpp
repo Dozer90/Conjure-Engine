@@ -4268,7 +4268,8 @@ namespace conjure::editor::support {
             "List Prefab Changes",
             "Compares one connected copy root with the prefab values it inherits, including enclosing overrides. "
             "Returns the source file, banner count and Changes rows. Placement and unavailable rows are separate "
-            "from the count. Local links point outside the copy. Supply document when looking inside a prefab.",
+            "from the count. Each row includes display text and raw prefabValue and copyValue. Local links point "
+            "outside the copy. Supply document when looking inside a prefab.",
             std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
             R"({"type":"object","properties":{"guid":{"type":"string"},"source":{"type":"string"},)"
             R"("path":{"type":"string"},"nested":{"type":"boolean"},"overrides":{"type":"integer"},)"
