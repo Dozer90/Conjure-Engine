@@ -888,6 +888,78 @@ TEST_SUITE("editor/ui/inspector_selection") {
         check(view.last, 0.0f, 0.0f, 0.5f, 1.0f);
     }
 
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("inspector_selection - a rider sees Slide under Ride and Counter Slide only while sliding") {
+        inspector view = {};
+        constexpr std::string_view TYPE = "conjure.physics.character_controller";
+        view.add(view.first, TYPE);
+        view.editor.context().selection().set(std::array{guid(view.first)});
+        view.refresh();
+        const auto row = [&](std::string_view key) {
+            return view.item(kind::PROPERTY_ROW, key, TYPE);
+        };
+        const auto toggle = [&](std::string_view key) {
+            view.press(view.within(kind::CHECKBOX, row(key).bounds).id);
+        };
+        const auto slide = row("/slideOnMovingGround");
+        CHECK(view.record().text_of(slide) == "Slide on Moving Ground");
+        CHECK(row("/rideMovingGround").bounds.max.y <= slide.bounds.min.y);
+        CHECK(slide.bounds.max.y <= row("/whenLeavingAPlatform").bounds.min.y);
+        CHECK(view.find(kind::PROPERTY_ROW, "/counterSlide", TYPE) == nullptr);
+        toggle("/slideOnMovingGround");
+        const auto counter = row("/counterSlide");
+        CHECK(view.record().text_of(counter) == "Counter Slide");
+        CHECK(row("/slideOnMovingGround").bounds.max.y <= counter.bounds.min.y);
+        CHECK(counter.bounds.max.y <= row("/whenLeavingAPlatform").bounds.min.y);
+        constexpr std::string_view PATH = "character_controller.counterSlide";
+        CHECK(view.get(view.first, PATH).root().as_f32() == 0.5f);
+        view.enter(view.number("/counterSlide", 0, TYPE).id, "2");
+        CHECK(view.get(view.first, PATH).root().as_f32() == 1.0f);
+        view.enter(view.number("/counterSlide", 0, TYPE).id, "-1");
+        CHECK(view.get(view.first, PATH).root().as_f32(-1.0f) == 0.0f);
+        toggle("/rideMovingGround");
+        CHECK(view.find(kind::PROPERTY_ROW, "/slideOnMovingGround", TYPE) == nullptr);
+        CHECK(view.find(kind::PROPERTY_ROW, "/counterSlide", TYPE) == nullptr);
+        toggle("/rideMovingGround");
+        CHECK(view.find(kind::PROPERTY_ROW, "/counterSlide", TYPE) != nullptr);
+        CHECK(view.get(view.first, PATH).root().as_f32(-1.0f) == 0.0f);
+    }
+
+    TEST_CASE("inspector_selection - each slide edit on two riders undoes in one step per setting") {
+        inspector view = {};
+        constexpr std::string_view TYPE = "conjure.physics.character_controller";
+        constexpr std::string_view SLIDE = "character_controller.slideOnMovingGround";
+        constexpr std::string_view COUNTER = "character_controller.counterSlide";
+        view.add_both(TYPE);
+        view.set(view.last, SLIDE, true);
+        view.set(view.first, COUNTER, 0.25);
+        view.set(view.last, COUNTER, 0.75);
+        view.select();
+        view.refresh();
+        const auto check = [&](bool firstSlides, f32 first, f32 last) {
+            CHECK(view.get(view.first, SLIDE).root().as_bool(!firstSlides) == firstSlides);
+            CHECK(view.get(view.last, SLIDE).root().as_bool());
+            CHECK(view.get(view.first, COUNTER).root().as_f32() == first);
+            CHECK(view.get(view.last, COUNTER).root().as_f32() == last);
+        };
+        const auto depth = view.editor.context().undo().cursor();
+        const auto row = view.item(kind::PROPERTY_ROW, "/slideOnMovingGround", TYPE);
+        view.press(view.within(kind::CHECKBOX, row.bounds).id);
+        CHECK(view.editor.context().undo().cursor() == depth + 1);
+        check(true, 0.25f, 0.75f);
+        view.enter(view.number("/counterSlide", 0, TYPE).id, "0.5");
+        CHECK(view.editor.context().undo().cursor() == depth + 2);
+        check(true, 0.5f, 0.5f);
+        (void) view.editor.ok("history.undo");
+        check(true, 0.25f, 0.75f);
+        (void) view.editor.ok("history.undo");
+        check(false, 0.25f, 0.75f);
+        (void) view.editor.ok("history.redo");
+        (void) view.editor.ok("history.redo");
+        check(true, 0.5f, 0.5f);
+    }
+#endif
+
     TEST_CASE("inspector_selection - partial boolean and flag ticks keep unrelated bits") {
         inspector view = {};
         const auto toggle = [&](u32 id) {

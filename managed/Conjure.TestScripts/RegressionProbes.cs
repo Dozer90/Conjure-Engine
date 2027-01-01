@@ -209,6 +209,29 @@ public sealed class FieldMetaProbe : ScriptBehaviour
 }
 
 /// <summary>
+/// Read native slide settings and write different values through the controller facade.
+/// </summary>
+public sealed class SlideSettingsProbe : ScriptBehaviour
+{
+    public int Defaults;
+    public int SlideSeen;
+    public float CounterSeen;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        CharacterControllerData defaults = CharacterControllerData.Default;
+        Defaults = !defaults.SlideOnMovingGround && defaults.CounterSlide == 0.5f ? 1 : 0;
+        CharacterController controller = new CharacterController(Entity);
+        CharacterControllerData data = controller.Data;
+        SlideSeen = data.SlideOnMovingGround ? 1 : 0;
+        CounterSeen = data.CounterSlide;
+        data.SlideOnMovingGround = !data.SlideOnMovingGround;
+        data.CounterSlide = 1.0f - data.CounterSlide;
+        controller.Data = data;
+    }
+}
+
+/// <summary>
 /// What the component facades' Exists answers on the probe's entity (sweep F676): in a world without their
 /// components (a build without the audio or physics subsystem) it is false while Entity.HasComponent keeps
 /// throwing; where they are registered it follows the entity's components. Records -1 until OnUpdate ran, then

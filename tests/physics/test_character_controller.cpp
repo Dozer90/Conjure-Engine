@@ -20,6 +20,7 @@
 #include "conjure/scene/scene_serializer.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -170,6 +171,20 @@ namespace {
         return *controller;
     }
 
+    void grip(physics_fixture &f, ecs::entity entity, f32 friction) {
+        physics::physics_material material = {};
+        material.friction = friction;
+        CONJURE_REQUIRE_OK(f.world.add<physics::physics_material>(entity, material));
+    }
+
+    [[nodiscard]] ecs::entity slider(physics_fixture &f, f32 friction, math::vec3 start = math::vec3(0.0f)) {
+        physics::character_controller settings = {};
+        settings.slideOnMovingGround = true;
+        const auto rider = f.spawn_character(start, settings);
+        grip(f, rider, friction);
+        return rider;
+    }
+
     struct head_load {
         ecs::entity character = {};
         ecs::entity crate = {};
@@ -279,10 +294,284 @@ TEST_SUITE("physics/character_controller") {
         CONJURE_REQUIRE_OK(document);
         const auto old = controller_in(*document.value().archive, 0);
         CHECK(old.rideMovingGround);
+        CHECK_FALSE(old.slideOnMovingGround);
+        CHECK(old.counterSlide == 0.5f);
         CHECK(old.whenLeavingAPlatform == physics::platform_leave::KEEP_SIDEWAYS_SPEED);
         const auto info = core::reflect::describe_struct<physics::character_controller>();
         CHECK(info.find_field("rideMovingGround") != nullptr);
+        CHECK(info.find_field("slideOnMovingGround") != nullptr);
+        const auto *counter = info.find_field("counterSlide");
+        REQUIRE(counter != nullptr);
+        CHECK(counter->attributes.min == 0.0);
+        CHECK(counter->attributes.max == 1.0);
         CHECK(info.find_field("whenLeavingAPlatform") != nullptr);
+    }
+
+    TEST_CASE("character_controller - sliding off matches full carry bit for bit through turns and a jump") {
+        // Drive a second run by hand with the pre-slide rule. Feed exactly the deck speed when grounded
+        // and retain the take-off speed until landing. Both runs sweep the same capsule on the same deck.
+        core::jobs::job_system jobs = {};
+        const auto trace = [&](bool automatic) {
+            physics_fixture f(jobs);
+            const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+            physics::character_controller settings = {};
+            settings.rideMovingGround = automatic;
+            const auto rider = f.spawn_character(math::vec3(0.0f), settings);
+            f.run_steps(10);
+            const math::vec3 across(0.0f, 0.0f, 1.0f);
+            const math::vec3 stop(0.0f);
+            math::vec3 carry(0.0f);
+            std::array<math::vec3, 100> path = {};
+            for (usize i = 0; i < path.size(); ++i) {
+                const auto speed = i < 12 ? PLATFORM_VELOCITY : i < 20 ? stop : i < 32 ? across :
+                  i < 42 ? -PLATFORM_VELOCITY : i < 80 ? stop : across;
+                if (controller_of(f, rider).ground == physics::ground_state::ON_GROUND) {
+                    carry = speed;
+                }
+                if (i == 39) {
+                    REQUIRE(f.physics.character_try_jump(rider, 2.0f));
+                }
+                auto &body = CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::character_controller>(rider));
+                body.velocity.x = automatic ? 0.0f : carry.x;
+                body.velocity.z = automatic ? 0.0f : carry.z;
+                step_platform(f, deck, speed);
+                path[i] = f.position_of(rider);
+            }
+            CHECK(path[50].y > path[38].y + 0.1f);
+            CHECK(path[50].x < path[41].x - 0.2f);
+            CHECK(controller_of(f, rider).groundEntity == deck.entity);
+            return path;
+        };
+        const auto reference = trace(false);
+        const auto riding = trace(true);
+        static_assert(sizeof(math::vec3) == 3 * sizeof(f32));
+        for (usize i = 0; i < riding.size(); ++i) {
+            CAPTURE(i);
+            CHECK(std::memcmp(&reference[i], &riding[i], sizeof(math::vec3)) == 0);
+        }
+    }
+
+    TEST_CASE("character_controller - a standing slider and a loose box gain speed from the same two materials") {
+        // The box is low and wide so it can slide without tipping. No moving_platform assist or joint.
+        core::jobs::job_system jobs = {};
+        const auto trace = [&](bool addRider) {
+            physics_fixture f(jobs);
+            const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+            const auto box = f.spawn_box(
+              math::vec3(0.0f, 0.15f, -1.5f), physics::motion_type::DYNAMIC, math::vec3(0.7f, 0.15f, 0.7f)
+            );
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(box)).linearDamping = 0.0f;
+            grip(f, deck.entity, 0.16f);
+            grip(f, box, 0.36f);
+            const auto rider = addRider ? slider(f, 0.36f, math::vec3(0.0f, 0.0f, 1.5f)) : ecs::NULL_ENTITY;
+            f.run_steps(15);
+            const f32 start = f.position_of(box).x;
+            std::array<math::vec3, 30> path = {};
+            for (usize i = 0; i < path.size(); ++i) {
+                CAPTURE(i);
+                step_platform(f, deck, PLATFORM_VELOCITY);
+                path[i] = f.position_of(box);
+                if (addRider) {
+                    const f32 steps = static_cast<f32>(i + 1);
+                    const f32 distance = 0.24f * GRAVITY * STEP * STEP * steps * (steps + 1.0f) * 0.5f;
+                    const f32 travel = f.position_of(rider).x;
+                    CHECK(std::abs(travel - distance) < 0.0002f);
+                    // Allow a contact impulse to arrive one step late (at most 2 cm after half a second).
+                    CHECK(std::abs(path[i].x - start - travel) < 0.025f);
+                }
+            }
+            CHECK(path.back().x - start > 0.25f);
+            CHECK(path.back().x - start < 0.35f);
+            return path;
+        };
+        const auto alone = trace(false);
+        const auto shared = trace(true);
+        for (usize i = 0; i < alone.size(); ++i) {
+            CAPTURE(i);
+            CHECK(testing::approx_equal(alone[i], shared[i], 0.0001f));
+        }
+    }
+
+    TEST_CASE("character_controller - either smooth surface stops pickup and gentle motion is carried in full") {
+        for_each_platform_drive([](platform_drive drive) {
+            core::jobs::job_system jobs = {};
+            physics_fixture f(jobs);
+            const auto deck = spawn_platform(f, drive);
+            grip(f, deck.entity, 0.0f);
+            const auto rider = slider(f, 0.8f);
+            f.run_steps(10);
+            ride(f, deck, 10);
+            CHECK(std::abs(f.position_of(rider).x) < 0.0001f);
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::physics_material>(rider)).friction = 0.0f;
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::physics_material>(deck.entity)).friction = 0.8f;
+            ride(f, deck, 10);
+            CHECK(std::abs(f.position_of(rider).x) < 0.0001f);
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::physics_material>(rider)).friction = 0.8f;
+            const auto before = offset_on(f, rider, deck);
+            ride(f, deck, 30, math::vec3(0.1f, 0.0f, 0.0f));
+            CHECK(testing::approx_equal(offset_on(f, rider, deck), before, 0.0001f));
+            CHECK(f.position_of(rider).x > 0.049f);
+        });
+    }
+
+    TEST_CASE("character_controller - a stop sheds the acquired speed a friction step at a time") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+        grip(f, deck.entity, 0.5f);
+        const auto rider = slider(f, 0.5f);
+        f.run_steps(10);
+        ride(f, deck, 8);
+        for (i32 step = 1; step <= 12; ++step) {
+            CAPTURE(step);
+            const f32 before = f.position_of(rider).x;
+            step_platform(f, deck, math::vec3(0.0f));
+            const f32 left = static_cast<f32>(std::max(0, 8 - step)) * 0.5f * GRAVITY * STEP;
+            CHECK(std::abs((f.position_of(rider).x - before) / STEP - left) < 0.001f);
+        }
+    }
+
+    TEST_CASE("character_controller - turning ground limits the whole change at the contact point") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+        grip(f, deck.entity, 0.5f);
+        const auto rider = slider(f, 0.5f, math::vec3(2.0f, 0.0f, 0.0f));
+        f.run_steps(10);
+        ride(f, deck, 4);
+        const f32 limit = 0.5f * GRAVITY * STEP;
+        const math::vec3 before = f.position_of(rider);
+        const math::vec3 gained(4.0f * limit, 0.0f, 0.0f);
+        CONJURE_REQUIRE_OK(f.physics.set_angular_velocity(deck.entity, math::vec3(0.0f, 1.0f, 0.0f)));
+        step_platform(f, deck, math::vec3(0.0f));
+        const auto velocity = (f.position_of(rider) - before) / STEP;
+        const math::vec3 change(velocity.x - gained.x, 0.0f, velocity.z);
+        CHECK(std::abs(glm::length(change) - limit) < 0.001f);
+        CHECK(change.z < -0.07f);
+        CHECK(change.x < -0.005f);
+    }
+
+    TEST_CASE("character_controller - Counter Slide responds to walking at 30 60 and 120 steps per second") {
+        core::jobs::job_system jobs = {};
+        for (const u32 hz : {30u, 60u, 120u}) {
+            CAPTURE(hz);
+            const f32 dt = 1.0f / static_cast<f32>(hz);
+            for (const f32 strength : {0.0f, 0.5f, 1.0f}) {
+                CAPTURE(strength);
+                physics_fixture f(jobs);
+                const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+                const auto rider = slider(f, 0.0f);
+                CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::character_controller>(rider)).counterSlide = strength;
+                f.run_steps(10, dt);
+                CONJURE_REQUIRE_OK(f.physics.set_linear_velocity(deck.entity, PLATFORM_VELOCITY));
+                f.run_steps(4, dt);
+                // Even 1 does nothing at rest on a frictionless surface.
+                REQUIRE(std::abs(f.position_of(rider).x) < 0.0001f);
+                for (u32 i = 1; i <= hz / 2; ++i) {
+                    CAPTURE(i);
+                    const f32 before = f.position_of(rider).x;
+                    CONJURE_REQUIRE_OK(f.physics.character_move(rider, math::vec3(0.0f, 0.0f, 1.0f)));
+                    f.run_step(dt);
+                    const f32 drift = 2.0f - (f.position_of(rider).x - before) / dt;
+                    // 30 Hz straddles the first quarter. Check both samples and the exact half second.
+                    const f32 quarters = 4.0f * static_cast<f32>(i) / static_cast<f32>(hz);
+                    CHECK(std::abs(drift - 2.0f * std::pow(1.0f - strength, quarters)) < 0.001f);
+                    if (strength == 0.5f && i * 4 == hz) {
+                        CHECK(std::abs(drift - 1.0f) < 0.001f);
+                    }
+                    if (strength == 0.5f && i * 2 == hz) {
+                        CHECK(std::abs(drift - 0.5f) < 0.001f);
+                    }
+                    CHECK(std::abs(controller_of(f, rider).velocity.z - 1.0f) < 0.001f);
+                }
+            }
+        }
+    }
+
+    TEST_CASE("character_controller - Counter Slide preserves the part already going the way the rider walks") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+        const auto rider = slider(f, 0.0f);
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::character_controller>(rider)).counterSlide = 1.0f;
+        f.run_steps(10);
+        // Relative slide is (-2, 0, -1). Walking along -x cancels only the z part.
+        CONJURE_REQUIRE_OK(f.physics.character_move(rider, math::vec3(-1.0f, 0.0f, 0.0f)));
+        step_platform(f, deck, math::vec3(2.0f, 0.0f, 1.0f));
+        const auto position = f.position_of(rider);
+        CHECK(std::abs(position.x + STEP) < 0.0001f);
+        CHECK(std::abs(position.z - STEP) < 0.0001f);
+        // Now the same drift opposes the walk. The first step gains the whole missing speed.
+        CONJURE_REQUIRE_OK(f.physics.character_move(rider, math::vec3(1.0f, 0.0f, 0.0f)));
+        step_platform(f, deck, math::vec3(2.0f, 0.0f, 1.0f));
+        CHECK(std::abs(f.position_of(rider).x - position.x - 3.0f * STEP) < 0.0001f);
+    }
+
+    TEST_CASE("character_controller - a jump keeps only acquired speed and landing resumes limited carry") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+        grip(f, deck.entity, 0.5f);
+        const auto rider = slider(f, 0.5f);
+        f.run_steps(10);
+        ride(f, deck, 5);
+        REQUIRE(f.physics.character_try_jump(rider, 3.0f));
+        step_platform(f, deck, PLATFORM_VELOCITY);
+        REQUIRE(controller_of(f, rider).ground == physics::ground_state::IN_AIR);
+        const f32 increment = 0.5f * GRAVITY * STEP;
+        const f32 takeOff = 6.0f * increment;
+        for (u32 i = 0; i < 60 && controller_of(f, rider).ground == physics::ground_state::IN_AIR; ++i) {
+            const f32 before = f.position_of(rider).x;
+            step_platform(f, deck, -PLATFORM_VELOCITY);
+            CHECK(std::abs((f.position_of(rider).x - before) / STEP - takeOff) < 0.001f);
+        }
+        REQUIRE(controller_of(f, rider).groundEntity == deck.entity);
+        const f32 landed = f.position_of(rider).x;
+        step_platform(f, deck, -PLATFORM_VELOCITY);
+        CHECK(std::abs((f.position_of(rider).x - landed) / STEP - (takeOff - increment)) < 0.001f);
+    }
+
+    TEST_CASE("character_controller - dropping through a one way deck takes its limited carry once") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+        CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::box_collider>(deck.entity)).oneWay = physics::one_way_face::UP;
+        grip(f, deck.entity, 0.5f);
+        const auto rider = slider(f, 0.5f);
+        f.run_steps(12);
+        ride(f, deck, 5);
+        REQUIRE(controller_of(f, rider).groundEntity == deck.entity);
+        const auto before = f.position_of(rider);
+        const f32 gain = 0.5f * GRAVITY * STEP;
+        CHECK(std::abs(before.x - 15.0f * gain * STEP) < 0.0001f);
+        REQUIRE(f.physics.drop_through(rider, deck.entity));
+        step_platform(f, deck, PLATFORM_VELOCITY);
+        ride(f, deck, 11, -PLATFORM_VELOCITY);
+        const auto fallen = f.position_of(rider);
+        CHECK(fallen.y < before.y - 0.1f);
+        CHECK(std::abs(fallen.x - before.x - 12.0f * 6.0f * gain * STEP) < 0.001f);
+    }
+
+    TEST_CASE("character_controller - disabling a slider removes the capsule and forgets the carry") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto deck = spawn_platform(f, platform_drive::VELOCITY);
+        const auto rider = slider(f, 0.5f);
+        f.run_steps(10);
+        ride(f, deck, 6);
+        const auto before = f.position_of(rider);
+        REQUIRE(before.x > 0.01f);
+        const auto id = f.registry.id_of<physics::character_controller>();
+        CONJURE_REQUIRE_OK(f.world.set_component_enabled(rider, id, false));
+        ride(f, deck, 10);
+        CHECK_FALSE(f.physics.has_body(rider));
+        CHECK(f.transform_position(rider) == before);
+        CONJURE_REQUIRE_OK(f.world.set_component_enabled(rider, id, true));
+        ride(f, deck, 10, math::vec3(0.0f));
+        CHECK(controller_of(f, rider).groundEntity == deck.entity);
+        CHECK(std::abs(f.position_of(rider).x - before.x) < 0.0001f);
+        step_platform(f, deck, PLATFORM_VELOCITY);
+        CHECK(std::abs(f.position_of(rider).x - before.x - 0.5f * GRAVITY * STEP * STEP) < 0.0001f);
     }
 
     TEST_CASE("character_controller - riding can be switched off and back on without rebuilding") {

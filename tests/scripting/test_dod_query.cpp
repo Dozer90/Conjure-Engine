@@ -15,6 +15,7 @@
 #include "conjure/ecs/entity_archive.h"
 #include "conjure/ecs/query.h"
 #include "conjure/ecs/world.h"
+#include "conjure/physics/character_controller.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/null_script_host.h"
 #include "conjure/scripting/script_component.h"
@@ -460,6 +461,32 @@ TEST_SUITE("scripting/dod_query") {
             CHECK(fixture.field_i64(copyUser, "Updates") == copyUpdates);
             CHECK(fixture.field_i64(user, "Updates") == 2);
             CHECK_FALSE(fixture.runtime.entry(user)->has_flag(script_entry_flags::FAULTED));
+        }
+    }
+
+    TEST_CASE("dod query - C# reads and writes both slide settings [dotnet]" * doctest::timeout(60)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        dotnet_fixture fixture = {};
+        // Register the real header-only component layout. No physics world or simulation step is needed.
+        CONJURE_REQUIRE_OK(fixture.registry.register_component<physics::character_controller>());
+        const auto rider = fixture.create_entity();
+        physics::character_controller initial = {};
+        initial.slideOnMovingGround = true;
+        initial.counterSlide = 0.25f;
+        initial.ground = physics::ground_state::ON_STEEP_GROUND;
+        CONJURE_REQUIRE_OK(fixture.world.add<physics::character_controller>(rider, initial));
+        const auto probe = fixture.add_script(rider, "Conjure.TestScripts.SlideSettingsProbe");
+        for (const bool first : {true, false}) {
+            fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+            CHECK(fixture.field_i64(probe, "Defaults") == 1);
+            CHECK(fixture.field_i64(probe, "SlideSeen") == (first ? 1 : 0));
+            CHECK(fixture.field_f64(probe, "CounterSeen") == (first ? 0.25 : 0.75));
+            const auto *written = std::as_const(fixture.world).get<physics::character_controller>(rider);
+            REQUIRE(written != nullptr);
+            CHECK(written->slideOnMovingGround == !first);
+            CHECK(written->counterSlide == (first ? 0.75f : 0.25f));
+            CHECK(written->ground == initial.ground);
+            CHECK(written->groundNormal == initial.groundNormal);
         }
     }
 
