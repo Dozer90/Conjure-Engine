@@ -1170,6 +1170,11 @@ namespace conjure::editor {
             }
 
             /// <summary>
+            /// The Hierarchy heading and the first part of a prefab path. Prefer the saved file's exact spelling.
+            /// </summary>
+            [[nodiscard]] std::string_view scene_title() const;
+
+            /// <summary>
             /// The scene was opened, created or closed: sets whether one is open and its path, clears the dirty
             /// flag and advances scene_generation().
             /// </summary>

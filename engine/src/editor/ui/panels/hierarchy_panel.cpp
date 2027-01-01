@@ -15,8 +15,6 @@
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_id.h"
-#include "conjure/core/string_utils.h"
-#include "conjure/core/vfs/path_utils.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/engine/project.h"
 #include "conjure/platform/key.h"
@@ -66,7 +64,6 @@ namespace conjure::editor::ui {
         }
 
         constexpr std::string_view HIERARCHY_PANEL_STRIP_KEY = "filter_strip";
-        constexpr std::string_view UNTITLED = "Untitled";
         constexpr std::string_view UNNAMED = "Entity";
 
         // What the play-mode markers mean, shown while the pointer rests on their columns (editor UX round 2, item 15):
@@ -186,18 +183,6 @@ namespace conjure::editor::ui {
         (void) mCache.refresh_if_dirty(context.scene(), context.selection(), &context.play());
     }
 
-    std::string_view hierarchy_panel::scene_title(const editor_context &context) {
-        if (context.scene_path().empty()) {
-            return context.scene().name().empty() ? UNTITLED : context.scene().name();
-        }
-        std::string_view title = core::vfs::path_utils::filename(context.scene_path());
-        constexpr std::string_view SUFFIX = ".scene.json";
-        if (core::str::iends_with(title, SUFFIX)) {
-            title.remove_suffix(SUFFIX.size());
-        }
-        return title;
-    }
-
     void hierarchy_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
         mRowsDrawn = 0;
         draw_add_menu(context, shell);
@@ -239,13 +224,21 @@ namespace conjure::editor::ui {
       const hierarchy_row &row,
       const icon_components &ids
     ) {
+        return type_icon(context.has_scene() ? &context.scene() : nullptr, row, ids);
+    }
+
+    std::string_view hierarchy_panel::type_icon(
+      const scene::scene *target,
+      const hierarchy_row &row,
+      const icon_components &ids
+    ) {
         if (has_flag(row.flags, hierarchy_row_flags::PREFAB_INSTANCE)) {
             return "entity.prefab";
         }
-        if (!context.has_scene()) {
+        if (!target) {
             return {};
         }
-        const scene::scene &scene = context.scene();
+        const scene::scene &scene = *target;
         if (has_component(scene, row.entity, ids.camera)) {
             return "entity.camera";
         }
@@ -262,10 +255,11 @@ namespace conjure::editor::ui {
     }
 
     hierarchy_panel::icon_components hierarchy_panel::icon_components_of(const editor_context &context) {
+        return context.has_scene() ? lookup_icons(context) : icon_components{};
+    }
+
+    hierarchy_panel::icon_components hierarchy_panel::lookup_icons(const editor_context &context) {
         icon_components ids = {};
-        if (!context.has_scene()) {
-            return ids;
-        }
         ids.camera = context.components().find(CAMERA_COMPONENT);
         ids.skylight = context.components().find(HIERARCHY_SKYLIGHT);
         ids.script = context.components().find(HIERARCHY_PANEL_SCRIPT_COMPONENT);
@@ -373,6 +367,10 @@ namespace conjure::editor::ui {
         if (mFilterText != mCache.filter()) {
             mFilterText.assign(mCache.filter());
         }
+        draw_filter(mCache, mFilterText, FILTER_KEY);
+    }
+
+    void hierarchy_panel::draw_filter(hierarchy_cache &cache, std::string &text, std::string_view key) {
         // The filter takes the whole row (3.16.12, the Hierarchy's Add) and narrows the rows as it is typed (a live
         // field); the cache ignores a text that trims to the filter it has. Its band is the mockup's (3.16.3): the
         // field PAD_SEARCH below the header's line, PAD_CONTROL in from the sides, CONTROL_HEIGHT plus its border
@@ -407,9 +405,9 @@ namespace conjure::editor::ui {
           math::vec2(std::max(0.0f, width - side * 2.0f), height)
         );
         const kit::search_field_props props = {.placeholder = "Search entities", .live = true};
-        const kit::edit_result edit = kit::search_field(FILTER_KEY, mFilterText, props, field);
+        const kit::edit_result edit = kit::search_field(key, text, props, field);
         if (edit.changed || edit.committed) {
-            mCache.set_filter(mFilterText);
+            cache.set_filter(text);
         }
         // The tree starts right under the band, without the item spacing ImGui would add after the field.
         kit::layout_state after = kit::save_layout_state();
@@ -556,7 +554,7 @@ namespace conjure::editor::ui {
                 mSceneHint += path;
             }
         }
-        const std::string_view sceneName = scene_title(context);
+        const std::string_view sceneName = context.scene_title();
         const icon_components iconIds = icon_components_of(context);
         const bool playing = !context.play().is_editing();
 

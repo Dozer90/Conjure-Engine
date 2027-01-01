@@ -1558,7 +1558,7 @@ namespace conjure::editor::ui {
         const auto moment = context.moment();
         const u64 revision = context.revision();
         kit::property_grid grid("scene_settings", {.pinColumn = false});
-        scene_heading(hierarchy_panel::scene_title(context), grid);
+        scene_heading(context.scene_title(), grid);
         const kit::id_scope generation(moment.generation);
         const kit::id_scope play(moment.playStateChanges);
         // Keep a live drag in the field. On release, even a first edit that also creates the root is one step.
@@ -1876,6 +1876,74 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     // Private methods
 
+    namespace {
+        // Both Inspectors use the same header. Only the editable one can have extra lines below the name.
+        [[nodiscard]] kit::rect reserve_header(kit::property_grid &grid, f32 content) {
+            const auto &tokens = kit::require_kit().tokens();
+            const f32 side = tokens.px(kit::metric::PAD_CONTROL);
+            const f32 top = scaled_px(ENTITY_BLOCK_TOP, tokens);
+            const f32 bottom = scaled_px(ENTITY_BLOCK_BOTTOM, tokens);
+            const math::vec2 origin = kit::layout_cursor();
+            const kit::rect block{
+              math::vec2(grid.left(), origin.y),
+              math::vec2(grid.left() + grid.width(), origin.y + top + content + bottom),
+            };
+            // An entity pin lights the block behind its parts.
+            (void) grid.reveal(inspector_panel::ENTITY_BLOCK_KEY, block);
+            reserve_block(inspector_panel::ENTITY_BLOCK_KEY, block);
+            return {{block.min.x + side, block.min.y + top}, {block.max.x - side, block.max.y - bottom}};
+        }
+
+        struct header_buttons {
+            kit::rect check = {};
+            kit::rect settings = {};
+        };
+
+        [[nodiscard]] header_buttons header_controls(const kit::rect &row) {
+            const auto &tokens = kit::require_kit().tokens();
+            const auto &metrics = kit::require_kit().metrics();
+            const f32 box = tokens.px(kit::metric::CHECKBOX);
+            const kit::rect check = kit::rect::at(
+              math::vec2(row.min.x, kit::centre_in(row.min.y, row.height(), box)),
+              math::vec2(box, box)
+            );
+            const math::vec2 settingsSize = kit::measure(settings_props(), metrics, tokens);
+            const kit::rect settingsButton = kit::rect::at(
+              math::vec2(
+                std::max(row.min.x, row.max.x - settingsSize.x),
+                kit::centre_in(row.min.y, row.height(), settingsSize.y)
+              ),
+              settingsSize
+            );
+            return {check, settingsButton};
+        }
+    }
+
+    void inspector_panel::draw_locked_header(
+      kit::property_grid &grid,
+      bool enabled,
+      std::string name,
+      std::string_view hint
+    ) {
+        const auto &tokens = kit::require_kit().tokens();
+        const auto row = reserve_header(grid, kit::height_of(kit::field_height::REGULAR, tokens));
+        const auto [check, settings] = header_controls(row);
+        const f32 gap = tokens.px(kit::metric::GAP_ROW);
+        const f32 left = check.max.x + gap;
+        const kit::rect nameArea{{left, row.min.y}, {std::max(left, settings.min.x - gap), row.max.y}};
+        const kit::layout_guard below;
+        const kit::disabled_scope locked;
+        (void) kit::checkbox(ENABLED_KEY, {.checked = enabled, .name = "Enabled"}, check);
+        (void) kit::tooltip(hint);
+        (void) kit::text_field(NAME_KEY, name, {
+          .role = kit::type_role::TITLE, .height = kit::field_height::REGULAR,
+          .marks = kit::field_mark_flags::READ_ONLY,
+        }, nameArea);
+        (void) kit::tooltip(hint);
+        (void) kit::icon_button(SETTINGS_KEY, settings_props(), settings);
+        (void) kit::tooltip(hint);
+    }
+
     void inspector_panel::draw_entity_block(editor_context &context, kit::property_grid &grid, const core::uuid &guid) {
         kit::kit_context &kit = kit::require_kit();
         const kit::token_set &tokens = kit.tokens();
@@ -1936,8 +2004,6 @@ namespace conjure::editor::ui {
 
         const f32 gap = tokens.px(kit::metric::GAP_ROW);
         const f32 side = tokens.px(kit::metric::PAD_CONTROL);
-        const f32 top = scaled_px(ENTITY_BLOCK_TOP, tokens);
-        const f32 bottom = scaled_px(ENTITY_BLOCK_BOTTOM, tokens);
         const f32 caption = metrics.measure(kit::type_role::CAPTION, "Ag").y;
         const f32 nameHeight = kit::height_of(kit::field_height::REGULAR, tokens);
         const f32 bannerHeight = kit::banner_height(kit::tone::PREFAB, shownSpans, metrics, tokens);
@@ -1964,26 +2030,15 @@ namespace conjure::editor::ui {
         if (createdInPlay) {
             content += gap + caption;
         }
-        const math::vec2 origin = kit::layout_cursor();
-        const kit::rect block{
-          math::vec2(grid.left(), origin.y),
-          math::vec2(grid.left() + grid.width(), origin.y + top + content + bottom),
-        };
-        // The reveal of an entity pin lights the block behind its parts, then the block takes its place in the grid.
-        (void) grid.reveal(ENTITY_BLOCK_KEY, block);
-        reserve_block(ENTITY_BLOCK_KEY, block);
+        const auto headerArea = reserve_header(grid, content);
         // Its parts go at explicit rectangles: the layout cursor stays below the block whatever they do.
         const kit::layout_guard below;
-        block_lines lines(block.min.x + side, block.max.x - side, block.min.y + top, gap);
+        block_lines lines(headerArea.min.x, headerArea.max.x, headerArea.min.y, gap);
 
         // Row 1 (editor UX round 2, item 12): the enabled checkbox, the name field, while pins can exist the entity
         // pin, and the settings button at the row's end.
         const kit::rect row = lines.take(nameHeight);
-        const f32 box = tokens.px(kit::metric::CHECKBOX);
-        const kit::rect check = kit::rect::at(
-          math::vec2(row.min.x, kit::centre_in(row.min.y, row.height(), box)),
-          math::vec2(box, box)
-        );
+        const auto [check, settingsButton] = header_controls(row);
         std::optional<kit::id_scope> targets = {};
         if (mSelection) {
             targets.emplace(mSelectionScope);
@@ -2011,14 +2066,6 @@ namespace conjure::editor::ui {
         // The settings button's and the pin's places are known first (the pin's left of the settings button's), so the
         // name ends before them; the name is submitted first, so Tab goes checkbox, name, pin, settings, as they read
         // from left to right.
-        const math::vec2 settingsSize = kit::measure(settings_props(), metrics, tokens);
-        const kit::rect settingsButton = kit::rect::at(
-          math::vec2(
-            std::max(row.min.x, row.max.x - settingsSize.x),
-            kit::centre_in(row.min.y, row.height(), settingsSize.y)
-          ),
-          settingsSize
-        );
         f32 nameRight = settingsButton.min.x - gap;
         kit::rect pinButton = {};
         if (playing) {
@@ -3466,11 +3513,7 @@ namespace conjure::editor::ui {
         return false;
     }
 
-    void inspector_panel::draw_add_component(
-      editor_context &context,
-      const kit::property_grid &grid,
-      const core::uuid &guid
-    ) {
+    bool inspector_panel::draw_add_button(const kit::property_grid &grid, kit::rect &button, std::string_view reason) {
         const kit::kit_context &kit = kit::require_kit();
         const kit::token_set &tokens = kit.tokens();
         const f32 line = tokens.px(kit::metric::LINE_WIDTH);
@@ -3484,7 +3527,7 @@ namespace conjure::editor::ui {
           math::vec2(left, origin.y),
           math::vec2(right, origin.y + line + padding * 2.0f + height),
         };
-        const kit::rect button{
+        button = {
           math::vec2(left + side, origin.y + line + padding),
           math::vec2(std::max(left + side, right - side), origin.y + line + padding + height),
         };
@@ -3500,13 +3543,29 @@ namespace conjure::editor::ui {
           .iconSize = kit::metric::ICON_SMALL,
           .fill = true,
         };
-        if (mSelection) {
+        if (!reason.empty()) {
             const kit::disabled_scope disabled;
             (void) kit::button(ADD_COMPONENT_KEY, props, button);
-            (void) kit::tooltip(SINGLE_OBJECT_HINT);
+            (void) kit::tooltip(reason);
+            return false;
+        }
+        return kit::button(ADD_COMPONENT_KEY, props, button);
+    }
+
+    void inspector_panel::draw_add_component(
+      editor_context &context,
+      const kit::property_grid &grid,
+      const core::uuid &guid
+    ) {
+        kit::rect button = {};
+        const auto reason = mSelection ? SINGLE_OBJECT_HINT : std::string_view{};
+        const bool pressed = draw_add_button(grid, button, reason);
+        if (mSelection) {
             return;
         }
-        if (kit::button(ADD_COMPONENT_KEY, props, button)) {
+        const auto &tokens = kit::require_kit().tokens();
+        const kit::layout_guard below;
+        if (pressed) {
             mAddComponentFilter.clear();
             mOpenComponentGroups.clear();
             mFilterFocus = true;

@@ -14,6 +14,7 @@
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/picker.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/ui/panels/hierarchy_panel.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
 
 #include "conjure/engine/project.h"
@@ -93,7 +94,7 @@ namespace conjure::editor::ui {
             draw_path(*view);
             draw_scene(context, *view, current.hierarchy);
         } else if (name == "hierarchy") {
-            draw_tree(*view, current, shell);
+            draw_tree(context, *view, current, shell);
         } else if (name == "inspector") {
             if (shell.begin_content()) {
                 const kit::id_scope scope(view->token);
@@ -147,7 +148,7 @@ namespace conjure::editor::ui {
         auto path = strip.bounds().inset(gap, 0.0f);
         path.min.x = button.max.x + gap;
         const kit::label_props readOnly = {
-          .text = view.fromModel ? "Read-only. Exporting the model again replaces this prefab." : "Read-only.",
+          .text = view.fromModel ? "Read-only. Exporting the model again replaces this prefab." : "Read-only",
           .colour = kit::colour_token::MUTED,
           .align = kit::text_align::RIGHT,
         };
@@ -193,7 +194,12 @@ namespace conjure::editor::ui {
         (void) kit::tooltip(view.path);
     }
 
-    void prefab_screen::draw_tree(prefab_view &view, page &current, kit::panel_shell &shell) {
+    void prefab_screen::draw_tree(
+      editor_context &context,
+      prefab_view &view,
+      page &current,
+      kit::panel_shell &shell
+    ) {
         {
             const kit::disabled_scope locked;
             (void) shell.header_action("add", "action.add", PREFAB_READ_ONLY);
@@ -201,14 +207,7 @@ namespace conjure::editor::ui {
         auto &cache = current.hierarchy;
         {
             const kit::id_scope scope(view.token);
-            kit::toolbar_strip strip("prefab_filter", kit::strip_size::SUB);
-            const auto &tokens = kit::require_kit().tokens();
-            const auto area = strip.bounds().inset(tokens.px(kit::metric::PAD_SEARCH),
-              (strip.bounds().height() - tokens.px(kit::metric::CONTROL_HEIGHT)) * 0.5f);
-            const kit::search_field_props props = {.placeholder = "Search entities", .live = true};
-            if (kit::search_field("find_part", current.search, props, area).changed) {
-                cache.set_filter(current.search);
-            }
+            hierarchy_panel::draw_filter(cache, current.search, "find_part");
         }
         cache.refresh_if_dirty(view.scene, view.selection);
         const auto count = view.world.entity_count();
@@ -217,6 +216,7 @@ namespace conjure::editor::ui {
             return;
         }
         const kit::id_scope scope(view.token);
+        const auto icons = hierarchy_panel::lookup_icons(context);
         const auto rows = cache.rows();
         kit::tree_view tree("prefab_hierarchy", {.rows = rows.size(), .size = kit::available_size(), .keyed = true});
         while (tree.step()) {
@@ -232,7 +232,8 @@ namespace conjure::editor::ui {
                 row.key = entry.entity.to_u64();
                 row.parent = entry.parent == NO_HIERARCHY_PARENT ? kit::NO_VIEW_ROW : entry.parent;
                 row.depth = entry.depth;
-                row.icon = nested ? "entity.prefab" : "entity.group";
+                row.icon = hierarchy_panel::type_icon(&view.scene, entry, icons);
+                row.iconSpace = true;
                 row.hasChildren = has_flag(entry.flags, hierarchy_row_flags::HAS_CHILDREN);
                 row.expanded = has_flag(entry.flags, hierarchy_row_flags::EXPANDED);
                 row.selected = entry.entity == view.selected;
@@ -270,28 +271,10 @@ namespace conjure::editor::ui {
         const auto &scene = view.scene;
         const auto entity = view.selected;
         const kit::id_scope target(entity.to_u64());
-        {
-            const kit::disabled_scope locked;
-            kit::toolbar_strip header("part", kit::strip_size::MAIN);
-            (void) kit::checkbox(inspector_panel::ENABLED_KEY, {
-              .checked = scene.is_enabled(entity), .name = "Enabled"
-            });
-            (void) kit::tooltip(PREFAB_READ_ONLY);
-            const auto &tokens = kit::require_kit().tokens();
-            const auto side = tokens.px(kit::metric::CONTROL_HEIGHT);
-            const f32 width = std::max(1.0f, header.bounds().width() - 2.0f * side -
-              2.0f * tokens.px(kit::metric::PAD_CONTROL) - 2.0f * tokens.px(kit::metric::GAP_HEADER));
-            std::string name(scene.name_of(entity).view());
-            (void) kit::text_field(inspector_panel::NAME_KEY, name, {
-              .role = kit::type_role::TITLE, .height = kit::field_height::REGULAR,
-              .marks = kit::field_mark_flags::READ_ONLY, .width = width,
-            });
-            (void) kit::tooltip(PREFAB_READ_ONLY);
-            (void) kit::icon_button(inspector_panel::SETTINGS_KEY, {.icon = "action.more", .label = "Settings"});
-            (void) kit::tooltip(PREFAB_READ_ONLY);
-        }
-
         kit::property_grid grid(inspector_panel::GRID_KEY, {.pinColumn = false});
+        inspector_panel::draw_locked_header(
+          grid, scene.is_enabled(entity), std::string(scene.name_of(entity).view()), PREFAB_READ_ONLY
+        );
         if (kit::property_section section(grid, inspector_panel::ENTITY_SECTION_KEY, {.title = "Entity"});
           section.open()) {
             kit::property_row row(section, inspector_panel::LAYER_KEY, {.label = "Layer", .hint = PREFAB_READ_ONLY});
@@ -365,12 +348,8 @@ namespace conjure::editor::ui {
                 section.note("No editable data.");
             }
         }
-        const kit::disabled_scope locked;
-        (void) kit::button(inspector_panel::ADD_COMPONENT_KEY, {
-          .label = "Add Component", .icon = "action.add", .look = kit::button_look::DASHED,
-          .height = kit::control_height::LARGE, .iconSize = kit::metric::ICON_SMALL, .fill = true,
-        });
-        (void) kit::tooltip(PREFAB_READ_ONLY);
+        kit::rect button = {};
+        (void) inspector_panel::draw_add_button(grid, button, PREFAB_READ_ONLY);
     }
 
     void prefab_screen::draw_scene(editor_context &context, prefab_view &view, hierarchy_cache &cache) {

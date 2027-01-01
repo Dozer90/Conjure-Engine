@@ -820,6 +820,18 @@ namespace conjure::editor {
         mSceneText = std::move(kept);
     }
 
+    std::string_view editor_context::scene_title() const {
+        if (scene_path().empty()) {
+            return scene().name().empty() ? "Untitled" : scene().name();
+        }
+        std::string_view title = core::vfs::path_utils::filename(scene_path());
+        constexpr std::string_view SUFFIX = ".scene.json";
+        if (core::str::iends_with(title, SUFFIX)) {
+            title.remove_suffix(SUFFIX.size());
+        }
+        return title;
+    }
+
     void editor_context::set_scene_path(std::string path) {
         mScenePath = std::move(path);
         mSceneDirty = false;

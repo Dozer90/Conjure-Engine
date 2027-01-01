@@ -109,7 +109,7 @@ namespace conjure::editor {
             view->fromModel = meta.value().unknown.root()["modelPrefab"]["prefab"].as_string() == id.to_string();
         }
         const std::string_view parent = viewed_prefab() ? std::string_view(viewed_prefab()->path) :
-          has_scene() ? scene().name() : std::string_view{};
+          has_scene() ? scene_title() : std::string_view{};
         view->path = parent.empty() ? view->name : std::format("{} / {}", parent, view->name);
         view->scene.set_name(view->name);
         CONJURE_TRY_ASSIGN(

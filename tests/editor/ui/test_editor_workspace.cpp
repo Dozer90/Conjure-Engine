@@ -1538,6 +1538,90 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(context.scene_dirty());
     }
 
+    TEST_CASE("editor_workspace - prefab and level controls occupy identical rectangles") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Lamp");
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "lamp"}}));
+        // Compare plain Transform inspectors. The linked instance in the level also has a prefab banner.
+        const auto other = editor.create_entity("Table");
+        select_only(editor, other);
+        auto &context = editor.context();
+        context.set_scene_path("assets://scenes/myLevel.scene.json");
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        const auto bounds = [&](std::string_view key) {
+            return CONJURE_REQUIRE_NOT_NULL(record.find(key)).bounds;
+        };
+        frame();
+        frame();
+        frame();
+        const auto filter = bounds("##filter");
+        const auto enabled = bounds(inspector_panel::ENABLED_KEY);
+        const auto name = bounds("##name");
+        const auto settings = bounds(inspector_panel::SETTINGS_KEY);
+        const auto add = bounds(inspector_panel::ADD_COMPONENT_KEY);
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        frame();
+        frame();
+        frame();
+        const auto same = [&](std::string_view key, kit::rect level) {
+            CAPTURE(key);
+            const auto part = bounds(key);
+            CHECK(part.min == level.min);
+            CHECK(part.max == level.max);
+        };
+        same("##find_part", filter);
+        same(inspector_panel::ENABLED_KEY, enabled);
+        same("##name", name);
+        same(inspector_panel::SETTINGS_KEY, settings);
+        same(inspector_panel::ADD_COMPONENT_KEY, add);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab()).path.starts_with("myLevel / "));
+    }
+
+    TEST_CASE("editor_workspace - a prefab group has an icon but its plain leaf has none") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Car");
+        (void) editor.create_entity("Body", root);
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "Car"}}));
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        draw_frame(editor, workspace, scope);
+        CONJURE_REQUIRE_OK(editor.context().open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const auto &record = uiKit.kit().record();
+        const auto tree = CONJURE_REQUIRE_NOT_NULL(record.find("prefab_hierarchy")).id;
+        const auto hasIcon = [&](std::string_view name, u16 depth) {
+            const auto rows = record.items();
+            const auto item = std::ranges::find_if(rows, [&](const kit::record_item &row) {
+                return row.kind == kit::widget_kind::TREE_ROW && record.text_of(row).starts_with(name);
+            });
+            REQUIRE(item != rows.end());
+            kit::tree_row group = {};
+            group.icon = "entity.group";
+            group.depth = depth;
+            const auto parts = kit::arrange_tree_row(group, item->bounds, uiKit.kit().metrics(), uiKit.kit().tokens());
+            for (const auto *window : ImGui::GetCurrentContext()->Windows) {
+                if (window->ChildId == tree && (window->Flags & ImGuiWindowFlags_ChildWindow) != 0) {
+                    for (const auto &vertex : window->DrawList->VtxBuffer) {
+                        if (parts.icon.contains({vertex.pos.x, vertex.pos.y})) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        };
+        CHECK(hasIcon("Car", 0));
+        CHECK_FALSE(hasIcon("Body", 1));
+    }
+
     TEST_CASE("editor_workspace - the instance arrow and Back preserve the level and its open branches") {
         editor_test::headless_editor editor = {};
         const auto root = editor.create_entity("Lamp");
@@ -1591,7 +1675,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             return record.text_of(row) == view.path;
         }));
         CHECK(std::ranges::any_of(record.items(), [&](const kit::record_item &row) {
-            return record.text_of(row) == "Read-only.";
+            return record.text_of(row) == "Read-only";
         }));
         view.camera.orbit(0.3f, 0.2f);
         clickAt(CONJURE_REQUIRE_NOT_NULL(record.find("prefab_back")).bounds.centre());

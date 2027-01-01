@@ -80,6 +80,7 @@ namespace conjure::editor::ui {
 
     class CONJURE_API inspector_panel final : public editor_panel {
         friend class editor_workspace;
+        friend class prefab_screen;
         public:
             /// <summary>
             /// The kit keys of the panel's parts, as the frame record lists them: the grid (its id scope holds every
@@ -325,6 +326,10 @@ namespace conjure::editor::ui {
             [[nodiscard]] static std::string layer_name(editor_context &context, u8 layer);
 
         private:
+            static void draw_locked_header(
+              kit::property_grid &grid, bool enabled, std::string name, std::string_view hint
+            );
+            static bool draw_add_button(const kit::property_grid &grid, kit::rect &button, std::string_view reason);
             void draw_entity_block(editor_context &context, kit::property_grid &grid, const core::uuid &guid);
             void draw_entity_pin(editor_context &context, const core::uuid &guid, const kit::rect &bounds);
             void draw_settings(editor_context &context, const kit::rect &bounds);

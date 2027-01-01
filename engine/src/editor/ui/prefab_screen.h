@@ -56,7 +56,7 @@ namespace conjure::editor::ui {
             void release(editor_context &context);
 
         private:
-            void draw_tree(prefab_view &view, page &current, kit::panel_shell &shell);
+            void draw_tree(editor_context &context, prefab_view &view, page &current, kit::panel_shell &shell);
             void draw_inspector(editor_context &context, prefab_view &view);
             void draw_path(const prefab_view &view);
             void draw_scene(editor_context &context, prefab_view &view, hierarchy_cache &cache);

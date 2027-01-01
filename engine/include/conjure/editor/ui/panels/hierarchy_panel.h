@@ -53,6 +53,7 @@ namespace conjure::editor::ui {
     class CONJURE_API hierarchy_panel final : public editor_panel {
         friend class editor_workspace;
         friend class inspector_panel;
+        friend class prefab_screen;
 
         public:
             /// <summary>
@@ -130,7 +131,6 @@ namespace conjure::editor::ui {
             bool mRenameRowKnown = false;
             bool mSelectedHere = false;                 // the tree changed the selection since the last update
             bool mInspectScene = false;
-            [[nodiscard]] static std::string_view scene_title(const editor_context &context);
             bool mSceneExpanded = true;                 // the scene's heading row shows the roots
             bool mMenuOnScene = false;                  // the context menu was opened on the scene's row
 
@@ -208,6 +208,13 @@ namespace conjure::editor::ui {
             void reveal_created(editor_context &context);
             void reveal_rows(editor_context &context, ecs::entity rename = {});
             void draw_filter();
+            static void draw_filter(hierarchy_cache &cache, std::string &text, std::string_view key);
+            [[nodiscard]] static std::string_view type_icon(
+              const scene::scene *target,
+              const hierarchy_row &row,
+              const icon_components &ids
+            );
+            [[nodiscard]] static icon_components lookup_icons(const editor_context &context);
             void draw_tree(editor_context &context);
             void draw_rows(editor_context &context, kit::tree_view_events &events, bool &keys);
             void draw_menu(editor_context &context);
