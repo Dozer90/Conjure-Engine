@@ -2620,37 +2620,6 @@ namespace {
     }
 
     /// <summary>
-    /// The off keys a text gives its parts while their component's type cannot be switched. No part shows one, so
-    /// whoever writes the text again is told about them (shown_file::switches).
-    /// </summary>
-    [[nodiscard]] std::vector<kept_switch> waiting_switches(
-      const prefab_file &text, const ecs::component_registry &registry
-    ) {
-        std::vector<kept_switch> waiting = {};
-        const auto note = [&](const prefab_path &part, value components) {
-            for (const auto [key, item] : components.members()) {
-                if (!key.ends_with(ecs::OFF_TAG_SUFFIX)) {
-                    continue;
-                }
-                const std::string_view owner = key.substr(0, key.size() - ecs::OFF_TAG_SUFFIX.size());
-                const auto type = registry.find(core::string_id::from_hash(core::hash::fnv1a64(owner)));
-                if (type.is_valid() && !registry.info(type).is_switchable()) {
-                    waiting.push_back({part, std::string(key)});
-                }
-            }
-        };
-        for (const file_entity &entity : text.entities) {
-            prefab_path part = {};
-            part.ids.push_back(entity.guid);
-            note(part, entity.components.root());
-        }
-        for (const file_change &change : text.changes) {
-            note(change.part, change.components.root());
-        }
-        return waiting;
-    }
-
-    /// <summary>
     /// The off keys that wait below 'prefix' stay in the scene's text when a prefab takes over what the parts
     /// show: a file made from what is shown cannot say them. 'waiting' names the parts as 'shown' does.
     /// </summary>
@@ -3178,8 +3147,6 @@ core::result<detail::prefab_plan> detail::plan_apply(
     target.wentWithRemoved = wentInFile;
     target.old = &led;
     target.rows = led.oldIds;
-    const std::vector<kept_switch> waitingInFile = waiting_switches(led, registry);
-    target.switches = waitingInFile;
     CONJURE_TRY_ASSIGN(comparison fileWork, compare_view(next, target, oldLookup, registry, true));
     CONJURE_TRY_ASSIGN(prefab_file file, write_file(fileWork, target, registry));
     if (nested && !file.entities.empty() && !oldFile->entities.empty()) {
