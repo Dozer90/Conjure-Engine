@@ -7997,6 +7997,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
                     CHECK(text == "AI Session");
                 } else if (key == "project_settings") {
                     CHECK(text == "Project Settings");
+                } else if (key == "priority_list") {
+                    CHECK(text == "Priority List");
                 } else if (key == "Show Start Screen") {
                     CHECK(text == "Show Start Screen");
                 } else {
