@@ -202,6 +202,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/user_settings.cpp
     core/view_range.cpp
     core/view_range.h
+    core/object_text.cpp
+    core/object_text.h
     core/commands/asset_undo_files.cpp
     core/commands/asset_undo_files.h
     core/commands/command_support.cpp
