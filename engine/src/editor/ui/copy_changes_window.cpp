@@ -47,14 +47,21 @@ namespace conjure::editor::ui {
             return static_cast<u64>(copy->prefab.version()) * 2 + (stripped ? 1U : 0U);
         }
 
-        [[nodiscard]] std::string copy_path(const scene::scene &scene, ecs::entity root) {
+        [[nodiscard]] std::string copy_path(const editor_context &context, ecs::entity root) {
+            const auto &scene = context.scene();
             std::string path = scene.name_of(root).to_string();
             auto parent = scene.tree().parent_of(root);
             while (!parent.is_null()) {
                 path = scene.name_of(parent).to_string() + " / " + path;
                 parent = scene.tree().parent_of(parent);
             }
-            return std::string(scene.name()) + " / " + path;
+            return std::string(context.scene_title()) + " / " + path;
+        }
+
+        [[nodiscard]] const std::string &on_hover(
+          const changes::line &row, const std::string &path, const std::string &whole
+        ) {
+            return row.oldPosition ? row.hint : path.empty() ? whole : path;
         }
 
         // Leave space for both actions. At very narrow widths the cells also show
@@ -127,13 +134,12 @@ namespace conjure::editor::ui {
             kit::widget_scope scope("change", area, {.kind = kit::widget_kind::BUTTON});
             const auto colour = row.unavailable ? colour_token::MUTED : colour_token::STRONG;
             scope.describe(colour_token::CLEAR, colour_token::CLEAR, colour, type_role::CONTROL);
-            const auto icon = row.script ? "component.script" : row.oldPosition ? "entity.prefab" :
-              row.component == "conjure.renderer.camera" ? "entity.camera" : "entity.group";
-            const auto tint = row.script ? colour_token::SCRIPT : row.oldPosition ? colour_token::PREFAB : colour;
+            const auto tint = row.script ? colour_token::SCRIPT :
+              row.icon == "entity.prefab" ? colour_token::PREFAB : colour;
             const auto side = 14.0f * scale;
             const auto top = area.min.y + (area.height() - side) * 0.5f;
             if (area.width() > side) {
-                scope.paint().icon(icon, {area.min.x, top}, side, tint);
+                scope.paint().icon(row.icon, {area.min.x, top}, side, tint);
             }
             kit::rect name = area;
             name.min.x += 20.0f * scale;
@@ -168,7 +174,7 @@ namespace conjure::editor::ui {
             if (guid == wanted) {
                 mIndex = mChoices.size();
             }
-            auto name = copy_path(scene, entity);
+            auto name = copy_path(context, entity);
             ++names[name].count;
             mChoices.push_back({guid, std::move(name)});
         }
@@ -353,8 +359,8 @@ namespace conjure::editor::ui {
             }
             (void) kit::tooltip(row.hint);
             const auto colour = row.unavailable ? colour_token::MUTED : colour_token::STRONG;
-            cell(before, row.before, row.oldPosition ? row.hint : row.beforeHint, row.beforeColour, colour, scale);
-            cell(after, row.after, row.oldPosition ? row.hint : row.afterHint, row.afterColour, colour, scale);
+            cell(before, row.before, on_hover(row, row.beforeHint, row.beforeWhole), row.beforeColour, colour, scale);
+            cell(after, row.after, on_hover(row, row.afterHint, row.afterWhole), row.afterColour, colour, scale);
             const kit::id_scope epoch(mEpoch);
             const auto act = row_actions(
               area, std::min(scale, sizes.actions / 130.0f), row, mShown.may_apply(row), enabled

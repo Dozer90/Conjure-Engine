@@ -2413,6 +2413,18 @@ TEST_SUITE("scene/prefab_scene_text") {
             CHECK(count("car") == 3);
             CHECK(count("spare") == 1);
         }
+        SUBCASE("a part counts once with everything that came or went with it") {
+            scene::prefab_file level = level_file();
+            // A bolt with a cap, and a whole wheel.
+            level.entities.push_back(own(31, named("bolt"), under({50, 2}, 1024)));
+            level.entities.push_back(own(32, named("cap"), under({31}, 1024)));
+            level.instances.push_back(copy_of(70, 1, under({50, 3}, 1024), "added"));
+            level.changes.push_back(removed({20, 11, 2}));
+            level.changes.push_back(removed({20, 11, 3}));
+            open(level);
+            CHECK(count("car") == 1);
+            CHECK(count("spare") == 2);
+        }
         SUBCASE("a part that was moved counts once") {
             scene::prefab_file level = level_file();
             level.changes.push_back(moved({20, 11, 3}, under({20}, 4096)));

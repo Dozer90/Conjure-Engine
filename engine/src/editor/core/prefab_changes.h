@@ -29,11 +29,14 @@ namespace conjure::editor {
             std::string part = {};
             std::string label = {};
             std::string component = {};
+            std::string_view icon = "entity.group";     // a registered icon: the object's, or a script's
             std::string before = {};
             std::string after = {};
             std::string hint = {};
             std::string beforeHint = {};
             std::string afterHint = {};
+            std::string beforeWhole = {};       // a property's value without rounding, shown on hover
+            std::string afterWhole = {};
             swatch beforeColour = {};
             swatch afterColour = {};
             core::json::document prefabValue = {};

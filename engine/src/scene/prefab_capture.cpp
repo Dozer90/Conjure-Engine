@@ -2686,6 +2686,39 @@ namespace {
         sort_changes(text.changes);
     }
 
+    /// <summary>
+    /// True for the part a change names and for the parts that came or went with it.
+    /// </summary>
+    [[nodiscard]] bool is_chosen(const copy_change &one, const prefab_path &part) {
+        return part == one.part || std::ranges::find(one.below, part) != one.below.end();
+    }
+
+    /// <summary>
+    /// True for what an added part brings into the prefab, or takes along when it goes: itself, the parts added
+    /// below it, and every part of a copy among them.
+    /// </summary>
+    [[nodiscard]] bool comes_along(const copy_change &one, const prefab_path &part) {
+        return part.starts_with(one.part) || std::ranges::any_of(one.below, [&](const prefab_path &more) {
+            return part.starts_with(more);
+        });
+    }
+
+    /// <summary>
+    /// The removals that belong to the removal of one part, each as a change of its own.
+    /// </summary>
+    [[nodiscard]] std::vector<copy_change> changes_below(const copy_change &one) {
+        std::vector<copy_change> all = {};
+        if (one.action == operation::REMOVE_PART) {
+            for (const prefab_path &part : one.below) {
+                copy_change more = {};
+                more.part = part;
+                more.action = one.action;
+                all.push_back(std::move(more));
+            }
+        }
+        return all;
+    }
+
     [[nodiscard]] core::error inseparable(const copy_change &one) {
         return core::make_error(
           scene_error::BAD_FORMAT,
@@ -2769,7 +2802,7 @@ core::result<detail::prefab_plan> detail::plan_apply(
                 return inseparable(*one);
             }
             for (u32 entry = 0; entry < shown.count(); ++entry) {
-                if (entry != top && shown.is_below(entry, top) && !shown.path(entry).starts_with(one->part)) {
+                if (shown.is_below(entry, top) && !comes_along(*one, shown.path(entry))) {
                     return inseparable(*one);
                 }
             }
@@ -2795,6 +2828,13 @@ core::result<detail::prefab_plan> detail::plan_apply(
                 return inseparable(*one);
             }
             pure.said.emplace(one->part, std::move(selected));
+            for (const copy_change &more : changes_below(*one)) {
+                unit also = split_change(kept, more, registry);
+                if (also.says_nothing() || !more.part.starts_with(prefix)) {
+                    return inseparable(*one);
+                }
+                pure.said.emplace(more.part, std::move(also));
+            }
         }
     }
 
@@ -2821,7 +2861,7 @@ core::result<detail::prefab_plan> detail::plan_apply(
             const auto said = pure.said.find(name);
             const bool moved = said != pure.said.end() && said->second.parent.has_value();
             if (one && !is_own(child) && !ownerTaken &&
-                !(one->action == operation::ADD_PART && name == one->part)) {
+                !(one->action == operation::ADD_PART && is_chosen(*one, name))) {
                 continue;
             }
             if (!(is_own(child) || name.size() == 1 || moved || ownerTaken || !atOwn)) {
@@ -3027,14 +3067,14 @@ core::result<detail::prefab_plan> detail::plan_apply(
         if (mine == NO_PART) {
             continue;
         }
-        if (one) {
+        const u32 at = one ? shown.resolve(one->part) : NO_PART;
+        if (one && (at == NO_PART || !hand.taken[at])) {
+            return inseparable(*one);
+        }
+        if (one && shown.parents[at] == above) {
             // Insert just the chosen child at the requested gap. The other siblings keep
             // the file's order, including when the scene has moved several of them.
             auto &siblings = next.children[mine];
-            const auto at = shown.resolve(one->part);
-            if (at == NO_PART || !hand.taken[at]) {
-                return inseparable(*one);
-            }
             const auto child = next.resolve(file_name(names.name(at)));
             if (std::erase(siblings, child) != 1) {
                 return inseparable(*one);
@@ -3124,7 +3164,7 @@ core::result<detail::prefab_plan> detail::plan_apply(
     // A row whose old name the file had is the file's from now on, written or not.
     std::erase_if(held, [&](const old_name &row) {
         const bool below = row.was.size() > prefix.size() && row.was.starts_with(prefix);
-        return below && (!one || row.was == one->part) && known.shows(tail(row.was, prefix.size()));
+        return below && (!one || is_chosen(*one, row.was)) && known.shows(tail(row.was, prefix.size()));
     });
 
     // The new file: the tree against its inner prefabs, old text first.
@@ -3716,6 +3756,11 @@ namespace {
             if (split_change(text, one, registry).says_nothing()) {
                 return inseparable(one);
             }
+            for (const copy_change &more : changes_below(one)) {
+                if (!more.part.starts_with(prefix) || split_change(text, more, registry).says_nothing()) {
+                    return inseparable(one);
+                }
+            }
             if (one.action == operation::MOVE_OUT) {
                 const auto link = std::ranges::find(text.oldIds, one.part, &old_name::was);
                 if (link == text.oldIds.end() || link->now.size() != 1 || !shown.shows(link->now)) {
@@ -3728,19 +3773,29 @@ namespace {
                 });
             }
         }
+        // What leaves the scene's own text: the part, and below an added one what came with it.
+        const auto leaves = [&](const prefab_path &path) {
+            return !detached.empty() && (added ? comes_along(one, path) : path.starts_with(detached));
+        };
         if (!detached.empty()) {
             const auto entry = shown.resolve(detached);
-            for (const u32 child : shown.children[entry]) {
-                if (!shown.path(child).starts_with(detached)) {
+            for (u32 below = 0; below < shown.count(); ++below) {
+                const bool hangs = added ? shown.is_below(below, entry) : shown.parents[below] == entry;
+                if (hangs && !leaves(shown.path(below))) {
                     return inseparable(one);
                 }
             }
-            std::erase_if(text.entities, [&](const file_entity &row) { return row.guid == detached.ids.front(); });
-            std::erase_if(text.instances, [&](const file_instance &row) { return row.guid == detached.ids.front(); });
-            std::erase_if(text.guids, [&](const listed_guid &row) { return row.part.starts_with(detached); });
+            const auto own = [&](const core::uuid &guid) {
+                prefab_path path = {};
+                path.ids.push_back(guid);
+                return leaves(path);
+            };
+            std::erase_if(text.entities, [&](const file_entity &row) { return own(row.guid); });
+            std::erase_if(text.instances, [&](const file_instance &row) { return own(row.guid); });
+            std::erase_if(text.guids, [&](const listed_guid &row) { return leaves(row.part); });
             if (added) {
-                std::erase_if(text.changes, [&](const file_change &row) { return row.part.starts_with(detached); });
-                std::erase_if(text.oldIds, [&](const old_name &row) { return row.now.starts_with(detached); });
+                std::erase_if(text.changes, [&](const file_change &row) { return leaves(row.part); });
+                std::erase_if(text.oldIds, [&](const old_name &row) { return leaves(row.now); });
             }
         }
         // Refuse a dependent deletion, a fallback parent or a lost link before changing the document.
@@ -3756,7 +3811,7 @@ namespace {
         numbers common = {};
         for (u32 i = 0; i < shown.count(); ++i) {
             const auto &path = shown.path(i);
-            if (added && path.starts_with(detached)) {
+            if (added && leaves(path)) {
                 continue;
             }
             const bool back = !detached.empty() && path.starts_with(detached);
@@ -4031,6 +4086,39 @@ namespace {
         }
     };
 
+    /// <summary>
+    /// The parts of the prefab that the text takes out of the copy, as entries of 'base'. One that was moved out is
+    /// still somewhere, so it is none of them.
+    /// </summary>
+    [[nodiscard]] std::set<u32> removed_entries(const prefab_file &file, const view &base, const prefab_path &prefix) {
+        std::set<prefab_path> moved = {};
+        for (const old_name &row : file.oldIds) {
+            if (!row.now.starts_with(prefix)) {
+                moved.insert(row.was);
+            }
+        }
+        std::set<u32> gone = {};
+        for (const file_change &change : file.changes) {
+            const u32 entry = change.removed && change.part.starts_with(prefix) && !moved.contains(change.part)
+              ? base.resolve(change.part) : NO_PART;
+            if (entry != NO_PART) {
+                gone.insert(entry);
+            }
+        }
+        return gone;
+    }
+
+    /// <summary>
+    /// The topmost part above 'entry' that came or went together with it, 'entry' itself when none did.
+    /// </summary>
+    template <typename Together>
+    [[nodiscard]] u32 top_of(const view &tree, u32 entry, const Together &together) {
+        for (u32 above = tree.parents[entry]; above != NO_PART && together(above); above = tree.parents[above]) {
+            entry = above;
+        }
+        return entry;
+    }
+
     [[nodiscard]] core::status describe_comparison(
       copy_comparison &out,
       const comparison &work,
@@ -4062,20 +4150,49 @@ namespace {
                 moved.emplace(row.was, now.resolve(row.now));
             }
         }
+        const auto is_added = [&](u32 entry) {
+            return !now.path(entry).starts_with(prefix) && now.is_below(entry, copy);
+        };
+        std::map<u32, std::vector<prefab_path>> came = {};
         for (u32 entry = 0; entry < now.count(); ++entry) {
-            if (!now.path(entry).starts_with(prefix) && now.is_below(entry, copy)) {
+            const u32 top = is_added(entry) ? top_of(now, entry, is_added) : entry;
+            if (top != entry && now.path(entry).size() == 1) {
+                came[top].push_back(now.path(entry));
+            }
+        }
+        for (u32 entry = 0; entry < now.count(); ++entry) {
+            if (is_added(entry) && top_of(now, entry, is_added) == entry) {
                 part_difference added = {};
                 added.edit.part = now.path(entry);
+                added.below = std::move(came[entry]);
                 added.current = after.side(entry, common, registry);
                 out.parts.push_back(std::move(added));
+            }
+        }
+        const std::set<u32> gone = removed_entries(file, base, prefix);
+        const auto is_gone = [&](u32 entry) {
+            return gone.contains(entry);
+        };
+        std::map<u32, std::vector<prefab_path>> went = {};
+        for (const u32 entry : gone) {
+            if (const u32 top = top_of(base, entry, is_gone); top != entry) {
+                went[top].push_back(base.path(entry));
             }
         }
         for (const file_change &change : file.changes) {
             if (!change.part.starts_with(prefix)) {
                 continue;
             }
+            const u32 was = change.removed ? base.resolve(change.part) : NO_PART;
+            const bool removed = was != NO_PART && is_gone(was);
+            if (removed && top_of(base, was, is_gone) != was) {
+                continue;
+            }
             part_difference item = {};
             item.edit = change;
+            if (removed) {
+                item.below = std::move(went[was]);
+            }
             item.inherited = before.side(base.resolve(change.part), common, registry);
             item.current = after.side(now.resolve(change.part), common, registry);
             if (const auto found = moved.find(change.part); change.removed && found != moved.end()) {
@@ -4163,17 +4280,19 @@ core::result<u32> detail::count_changes(
         CONJURE_TRY(describe_comparison(*details, work, copy, text, inner, registry));
     }
 
-    // Every part the scene added below the copy, with what an added prefab brings along.
+    // Every part the scene added below the copy: its own, a copy of a prefab, or a part of another copy that hangs
+    // here. What came along below it is the same change.
+    const auto is_added = [&](u32 entry) {
+        return !shown.path(entry).starts_with(prefix) && shown.is_below(entry, copy);
+    };
     u32 count = 0;
     for (u32 entry = 0; entry < shown.count(); ++entry) {
-        if (entry == copy || !shown.is_below(entry, copy)) {
-            continue;
-        }
-        if (!shown.path(entry).starts_with(prefix)) {
-            // The scene's own, a part of a prefab the scene added, or a part of another copy that hangs here.
-            ++count;
-        }
+        count += is_added(entry) && top_of(shown, entry, is_added) == entry ? 1U : 0U;
     }
+    const std::set<u32> gone = removed_entries(text, base, prefix);
+    const auto is_gone = [&](u32 entry) {
+        return gone.contains(entry);
+    };
     for (const file_change &change : text.changes) {
         if (!change.part.starts_with(prefix)) {
             continue;
@@ -4181,8 +4300,9 @@ core::result<u32> detail::count_changes(
         // What the text keeps but cannot apply is not counted: nobody sees it.
         const u32 made = base.resolve(change.part);
         if (change.removed) {
-            // A part the prefab no longer has is not missing from the copy.
-            count += made != NO_PART ? 1 : 0;
+            // A part the prefab no longer has is not missing from the copy, and what went with a part is the same
+            // change as that part.
+            count += made != NO_PART && top_of(base, made, is_gone) == made ? 1U : 0U;
             continue;
         }
         const u32 at = shown.resolve(change.part);

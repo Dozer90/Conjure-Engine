@@ -286,6 +286,14 @@ namespace conjure::editor::changes {
                       style.type == kind::VEC3 || style.type == kind::VEC4 || style.colour;
                     if (unit.isAngle || single) {
                         f64 number = (single ? static_cast<f64>(item.as_f32()) : item.as_f64()) * unit.scale;
+                        if (single && !unit.isAngle) {
+                            // Three decimals, as an angle has. The whole number shows on hover.
+                            if (!precise && std::abs(number) >= 0.001 && std::abs(number) < 1.0e9) {
+                                number = std::round(number * 1000.0) / 1000.0;
+                            }
+                            return display::detail::number_text(static_cast<f64>(static_cast<f32>(number)), true) +
+                              std::string(style.unit);
+                        }
                         if (!precise && unit.isAngle && std::abs(number - std::round(number)) < 1.0e-5) {
                             number = std::round(number);
                         }
@@ -334,10 +342,12 @@ namespace conjure::editor::changes {
                 bool ignored = false;
                 row.before = show(before, style, ignored, row.beforeHint, row.beforeColour);
                 row.after = show(after, style, row.local, row.afterHint, row.afterColour);
-                if (row.before == row.after && (style.type == kind::QUAT || display::unit_of(style.field).isAngle)
-                    && row.prefabValue.to_string() != row.copyValue.to_string()) {
-                    row.before = show(before, style, ignored, row.beforeHint, row.beforeColour, true);
-                    row.after = show(after, style, row.local, row.afterHint, row.afterColour, true);
+                std::string file = {};      // the hint has it already
+                row.beforeWhole = show(before, style, ignored, file, row.beforeColour, true);
+                row.afterWhole = show(after, style, ignored, file, row.afterColour, true);
+                if (row.before == row.after && row.prefabValue.to_string() != row.copyValue.to_string()) {
+                    row.before = row.beforeWhole;
+                    row.after = row.afterWhole;
                 }
                 if (row.local) {
                     row.hint = "This link points outside the copy. It stays in this document.";
@@ -409,6 +419,7 @@ namespace conjure::editor::changes {
                 const auto entry_row = [&](const std::string &id, usize nth, value left, value right) {
                     line row = base;
                     row.script = true;
+                    row.icon = "component.script";
                     row.target.entry = entryIndex++;
                     row.key += core::json::array({id, nth}).to_string();
                     const auto name = right["class"].as_string(left["class"].as_string(id));
@@ -538,8 +549,13 @@ namespace conjure::editor::changes {
                 const auto &shown = right ? *right : *left;
                 row.part = shown.hierarchy;
                 row.label = shown.name;
+                // The icon the Hierarchy gives the object.
+                const bool isCopy = shown.prefab != assets::asset_id{} && part.edit.part != copy.root;
+                row.icon = isCopy ? "entity.prefab" :
+                  shown.components.root().contains("conjure.renderer.camera") ? "entity.camera" : "entity.group";
                 if (!left || !right) {
                     row.target.action = left ? operation::REMOVE_PART : operation::ADD_PART;
+                    row.target.below = part.below;
                     row.unavailable = !right && !part.edit.removed;
                     presence(row, left.has_value(), right.has_value());
                     return;

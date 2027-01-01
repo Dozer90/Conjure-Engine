@@ -790,6 +790,8 @@ namespace conjure::scene {
         std::string component = {};
         std::string field = {};
         std::optional<usize> entry = {};
+        // ADD_PART and REMOVE_PART: the parts below it that came or went with it (part_difference::below).
+        std::vector<prefab_path> below = {};
     };
 
     /// <summary>
@@ -936,9 +938,12 @@ namespace conjure::scene {
     /// <summary>
     /// One part mentioned by the copy. The edit identifies the changed fields, including explicit
     /// choices that equal the default. An absent side distinguishes an addition from a removal.
+    /// An added or removed part speaks for everything below it that came or went with it: those parts have no
+    /// difference of their own. 'below' names them, without what comes with the prefab of an added copy.
     /// </summary>
     struct part_difference {
         file_change edit = {};
+        std::vector<prefab_path> below = {};
         std::optional<compared_part> inherited = {};
         std::optional<compared_part> current = {};
         bool movedOut = false;
