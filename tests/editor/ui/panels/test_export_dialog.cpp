@@ -2299,10 +2299,11 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         const kit::record_item &question = recorded(export_dialog::REPLACE_DIALOG_KEY);
         CHECK(question.kind == kit::widget_kind::DIALOG);
         CHECK(record().text_of(question) == "Replace Export");
-        // The folder stands out from the words around it.
+        // The folder stands out from the words around it, written as this system writes paths.
+        std::filesystem::path shown = output;
         const auto *folder = find_text(
           kit::widget_kind::LABEL,
-          std::format("There is already a game in {}.", output.generic_string())
+          std::format("There is already a game in {}.", shown.make_preferred().string())
         );
         REQUIRE(folder != nullptr);
         CHECK(folder->text == kit::colour_token::BODY_TEXT);

@@ -1143,7 +1143,8 @@ namespace conjure::editor::ui {
         }
         prompt question("Replace Export");
         string_builder line("There is already a game in ");
-        question.add_text_line(std::move(line.append_strong(mReplaceFolder).append(".")));
+        const std::string folder = support::native_path_text(support::path_from_utf8(mReplaceFolder));
+        question.add_text_line(std::move(line.append_strong(folder).append(".")));
         question.add_text_line("The old one stays if the export fails.");
         bool replace = false;
         question.add_button("Replace", button_look::DESTRUCTIVE, [&] { replace = true; });

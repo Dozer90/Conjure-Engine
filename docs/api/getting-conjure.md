@@ -204,7 +204,7 @@ with the installer, or unpack the zip or the Linux download again, then export a
 
 You can export again into the folder of an earlier export. The editor asks first:
 
-> There is already a game in C:/Games/MyGame/exported.
+> There is already a game in C:\Games\MyGame\exported.
 >
 > The old one stays if the export fails.
 
