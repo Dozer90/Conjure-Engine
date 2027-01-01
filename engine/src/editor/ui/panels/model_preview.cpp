@@ -3,14 +3,17 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
 #include "editor/core/overlay_shapes.h"
+#include "editor/core/scene_view.h"
 #include "editor/ui/scene_overlays.h"
 #include "engine/subsystems/renderer_components.h"
 
 #include "conjure/editor/editor_context.h"
 
 #include "conjure/assets/asset_manager.h"
+#include "conjure/core/image.h"
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
+#include "conjure/renderer/render_scene.h"
 #include "conjure/scene/components.h"
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
@@ -97,6 +100,7 @@ namespace conjure::editor::ui {
         // breaks up into dots. Distances from the model's centre, in its largest measure.
         constexpr f32 GROUND_NEAR = 1.0f;
         constexpr f32 GROUND_FAR = 2.6f;
+        constexpr f32 GROUND_DARK = 0.45f;
         constexpr std::array<f32, 15> GROUND_CUTS = {
           -6.0f, -GROUND_FAR, -2.2f, -1.8f, -1.4f, -GROUND_NEAR, -0.5f, 0.0f,
           0.5f, GROUND_NEAR, 1.4f, 1.8f, 2.2f, GROUND_FAR, 6.0f
@@ -106,7 +110,7 @@ namespace conjure::editor::ui {
         [[nodiscard]] math::vec4 ground_colour(f32 x, f32 z, f32 line) {
             constexpr math::vec3 GROUND_COLOUR(0.15f, 0.188f, 0.256f);
             const f32 away = glm::smoothstep(GROUND_NEAR, GROUND_FAR, std::hypot(x, z));
-            return {GROUND_COLOUR * glm::mix(1.0f, 0.15f, away) * glm::mix(line, 1.0f, away), 1.0f};
+            return {GROUND_COLOUR * glm::mix(1.0f, GROUND_DARK, away) * glm::mix(line, 1.0f, away), 1.0f};
         }
 
         // Inset strips belong to the ground mesh. The model occludes them and casts
@@ -276,6 +280,20 @@ namespace conjure::editor::ui {
         const scene::local_bounds box = {{offset - extent, offset + extent}};
         return base && world.add(*base, floor) && world.add(*base, scene::render_world_transform{}) &&
           world.add(*base, box);
+    }
+
+    renderer::render_view model_view(const editor_camera &camera) {
+        // What the ground is on screen where it ends (GROUND_DARK), so that its edge does not show.
+        constexpr core::rgba8 BACKGROUND = {22, 29, 39, 255};
+        constexpr f32 EXPOSURE = 1.0f;
+        auto view = make_editor_camera_view(camera, {}, true);
+        view.flags = renderer::view_flags::ISOLATED_SHADOWS;
+        view.background = BACKGROUND;
+        view.postProcess.exposure = renderer::exposure_mode::MANUAL;
+        view.postProcess.exposureCompensation = EXPOSURE;
+        view.settingsOverride = renderer::view_settings_override_flags::POST_PROCESS |
+          renderer::view_settings_override_flags::SSAO;
+        return view;
     }
 
     core::result<renderer::mesh_asset> model_ground(const math::aabb &bounds, bool grid) {

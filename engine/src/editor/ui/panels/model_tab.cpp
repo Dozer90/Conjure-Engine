@@ -2,7 +2,6 @@
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
-#include "editor/core/scene_view.h"
 #include "editor/ui/scene_overlays.h"
 
 #include "conjure/editor/editor_context.h"
@@ -125,8 +124,7 @@ namespace conjure::editor::ui {
         if (!mStage->uploads_changed(*instance) && !mDirty) {
             return false;
         }
-        auto view = make_editor_camera_view(mView.camera, {}, true);
-        view.flags = renderer::view_flags::ISOLATED_SHADOWS | renderer::view_flags::KEEP_COVERAGE_ALPHA;
+        const auto view = model_view(mView.camera);
         mStage->ground(*instance, mGrid);
         if (!mPicture.render(instance, view)) {
             mDirty = true;
@@ -171,8 +169,8 @@ namespace conjure::editor::ui {
             return kit::rect::at({area.min.x + x * scale, area.min.y + 4 * scale}, {width * scale, 24 * scale});
         };
         const auto emphasis = mView.fitting || mFit ? kit::tone::ACCENT : kit::tone::NONE;
-        if (kit::button("model_fit", {.label = "Fit", .emphasis = emphasis, .height = kit::control_height::SMALL},
-          place(8, 40))) {
+        if (kit::button("model_fit",
+          {.label = "Fit", .emphasis = emphasis, .height = kit::control_height::SMALL, .fill = true}, place(8, 40))) {
             fit();
         }
         (void) kit::tooltip("Fit the model (F)");
@@ -238,11 +236,7 @@ namespace conjure::editor::ui {
         const auto pixels = mPicture.pixel_size();
         mPicture.set_rectangle(canvas.min, canvas.max - canvas.min);
         const bool resized = pixels != mPicture.pixel_size();
-        const auto colour = tokens.colour(kit::colour_token::SUNKEN);
-        const auto &backdrop = tokens.fill(kit::fill_token::VIEWPORT);
-        mDirty = mDirty || resized || mTheme != colour || mBackdrop != backdrop;
-        mTheme = colour;
-        mBackdrop = backdrop;
+        mDirty = mDirty || resized;
 
         toolbar({body.min, {body.max.x, top}});
         if (mStage && mReason.empty()) {
@@ -279,14 +273,19 @@ namespace conjure::editor::ui {
               mReason.empty() ? message : mReason, kit::text_align::CENTRE);
         }
         if (!mStats.empty()) {
-            const f32 width = kit.metrics().measure(kit::type_role::MONO_SMALL, mStats).x + 16 * scale;
+            const f32 room = std::max(0.0f, canvas.width() - 20 * scale);
+            const f32 wanted = kit.metrics().measure(kit::type_role::MONO_SMALL, mStats).x + 16 * scale;
             const auto badge = kit::rect::at({canvas.min.x + 10 * scale, canvas.max.y - 34 * scale},
-              {width, 24 * scale});
+              {std::min(wanted, room), 24 * scale});
             paint.fill(badge, kit::colour_token::OVERLAY, 4 * scale);
-            paint.text_in(kit::type_role::MONO_SMALL, badge, kit::colour_token::STRONG, mStats,
-              kit::text_align::CENTRE);
+            paint.text_in(kit::type_role::MONO_SMALL, badge.inset(8 * scale, 0.0f), kit::colour_token::STRONG, mStats);
+            const auto mouse = kit::mouse_position();
+            if (wanted > room && mouse && badge.contains(*mouse) && kit::tooltip_due()) {
+                kit::show_tooltip(mStats);
+            }
             if ((mWireframe && !mWireComplete) || (mShapes && !mOutlineComplete)) {
-                const auto notice = kit::rect::at({badge.min.x, badge.min.y - 28 * scale}, {196 * scale, 24 * scale});
+                const auto notice = kit::rect::at({badge.min.x, badge.min.y - 28 * scale},
+                  {std::min(196 * scale, room), 24 * scale});
                 paint.fill(notice, kit::colour_token::OVERLAY, 4 * scale);
                 paint.text_in(kit::type_role::BODY, notice, kit::colour_token::WARNING,
                   "Only some edges are shown", kit::text_align::CENTRE);

@@ -887,10 +887,11 @@ namespace conjure::editor::ui {
             if (space > 0.0f) {
                 kit::label({text, kit::type_role::BODY, kit::colour_token::BODY_TEXT}, place(left, space));
             }
-            if (kit::button("revert_import", {.label = "Revert"}, place(right - 2.0f * button - gap, button))) {
+            const auto revertPlace = place(right - 2.0f * button - gap, button);
+            if (kit::button("revert_import", {.label = "Revert", .fill = true}, revertPlace)) {
                 forget(id);
             }
-            const kit::button_props applyButton = {.label = "Apply", .look = kit::button_look::PRIMARY};
+            const kit::button_props applyButton = {.label = "Apply", .look = kit::button_look::PRIMARY, .fill = true};
             if (kit::button("apply_import", applyButton, place(right - button, button))) {
                 queue(false);
             }

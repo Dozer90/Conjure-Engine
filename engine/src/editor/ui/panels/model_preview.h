@@ -10,6 +10,7 @@
 #include "conjure/ecs/world.h"
 #include "conjure/renderer/components.h"
 #include "conjure/renderer/model_asset.h"
+#include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/renderer.h"
 
 #include <memory>
@@ -39,6 +40,10 @@ namespace conjure::editor::ui {
     };
 
     [[nodiscard]] core::result<renderer::mesh_asset> model_ground(const math::aabb &bounds, bool grid);
+
+    // The preview's view: its exposure is fixed, so neither the project's settings nor what the picture shows change
+    // how light a model looks.
+    [[nodiscard]] renderer::render_view model_view(const editor_camera &camera);
 
     struct model_line {
         math::vec3 a = {};

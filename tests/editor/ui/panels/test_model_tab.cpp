@@ -5,9 +5,11 @@
 #include "editor_test_support.h"
 #include "gltf_test_builder.h"
 #include "kit/support/kit_test_support.h"
+#include "kit/text/bundled_font_support.h"
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/kit/typography.h"
 #include "editor/ui/panels/model_preview.h"
 #include "editor/ui/prefab_screen.h"
 #include "editor/ui/scene_overlays.h"
@@ -24,14 +26,20 @@
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/scene/components.h"
 
+#include <imgui.h>
+
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -244,8 +252,23 @@ TEST_SUITE("editor/model_tab") {
             return found;
         };
         CHECK(lightest(0.0f, 1.0f, true) > lightest(0.0f, 1.0f, false) + 40u);
-        CHECK(lightest(2.61f, 9.0f, false) * 5 < lightest(0.0f, 1.0f, false));
+        CHECK(lightest(2.61f, 9.0f, false) * 2 < lightest(0.0f, 1.0f, false));
         CHECK(lightest(2.55f, 9.0f, true) <= lightest(2.55f, 9.0f, false) + 2u);
+    }
+
+    TEST_CASE("model_tab - the picture has its own exposure and background, whatever the project's are") {
+        const model_camera whole = {};
+        const auto view = model_view(whole.camera);
+        // A project with a fixed exposure for a bright sun would show its models black.
+        CHECK(has_flag(view.settingsOverride, renderer::view_settings_override_flags::POST_PROCESS));
+        CHECK(has_flag(view.settingsOverride, renderer::view_settings_override_flags::SSAO));
+        // And a picture drawn once must not wait for the eye to adapt.
+        CHECK(view.postProcess.exposure == renderer::exposure_mode::MANUAL);
+        CHECK(view.ssao == renderer::ssao_settings{});
+        // The ground ends in the picture's own background, not in the panel's.
+        CHECK_FALSE(has_flag(view.flags, renderer::view_flags::KEEP_COVERAGE_ALPHA));
+        CHECK(has_flag(view.flags, renderer::view_flags::ISOLATED_SHADOWS));
+        CHECK(view.cameraPosition == whole.camera.position());
     }
 
     TEST_CASE("model_tab - Fit goes as near as the model's own points allow") {
@@ -463,6 +486,80 @@ TEST_SUITE("editor/model_tab") {
         tab.set_open(false);
         tab.update(file.context);
         CHECK(slot.strongRefs.load() == 0);
+    }
+
+    TEST_CASE("model_tab - a narrow picture shortens its figures, hover shows them whole, and Fit is centred") {
+        // The editor's own fonts: what fits a button is a matter of their widths. Found first, by an editor of its own.
+        const std::array<std::filesystem::path, 1> fonts = {editor_test::bundled_font_folder()};
+        imported_pair file;
+        imgui_frame_scope scope(editor_ui_test::display_size());
+        editor_test::ui_kit uiKit;
+        const auto theme = uiKit.kit().applied_theme();
+        REQUIRE(theme.has_value());
+        CONJURE_REQUIRE_OK(uiKit.kit().type().try_rebuild(*theme, uiKit.kit().ui_scale(), fonts));
+        uiKit.kit().set_metrics(nullptr);
+        asset_properties_panel properties;
+        asset_properties_panel tab(properties, file.id, asset_properties_panel::preview_kind::MODEL);
+        const auto &record = uiKit.kit().record();
+        const auto step = [&] {
+            file.editor.pump();
+            editor_ui_test::draw_kit_panel(file.editor, tab, scope);
+        };
+        const std::string figures = "6 × 1 × 1 m  |  24 triangles  |  1 material";
+        REQUIRE(editor_test::step_until(step, [&] {
+            const auto *item = record.find("model_canvas");
+            return item && record.text_of(*item).find(figures) != std::string_view::npos;
+        }));
+        const auto &tokens = uiKit.kit().tokens();
+        // The bounds of everything painted in one colour within an area, in the last frame.
+        const auto ink = [&](kit::colour_token token, const kit::rect &area) {
+            const auto colour = tokens.colour(token);
+            const ImU32 packed = IM_COL32(colour.r, colour.g, colour.b, colour.a);
+            std::optional<kit::rect> found;
+            for (const ImDrawList *list : CONJURE_REQUIRE_NOT_NULL(ImGui::GetDrawData()).CmdLists) {
+                for (const auto &vertex : list->VtxBuffer) {
+                    const math::vec2 at(vertex.pos.x, vertex.pos.y);
+                    if (vertex.col != packed || !area.contains(at)) {
+                        continue;
+                    }
+                    kit::rect &all = found ? *found : found.emplace(kit::rect{at, at});
+                    all.min = {std::min(all.min.x, at.x), std::min(all.min.y, at.y)};
+                    all.max = {std::max(all.max.x, at.x), std::max(all.max.y, at.y)};
+                }
+            }
+            REQUIRE(found.has_value());
+            return *found;
+        };
+        const auto canvas = CONJURE_REQUIRE_NOT_NULL(record.find("model_canvas")).bounds;
+        // Looked for in the window's whole row: the figures used to run on below the settings beside the picture.
+        const math::vec2 corner(canvas.min.x, canvas.max.y - 40.0f * tokens.scale);
+        const kit::rect row = {corner, {canvas.max.x + 400.0f, canvas.max.y}};
+        const auto badge = ink(kit::colour_token::OVERLAY, row);
+        const f32 wanted = uiKit.kit().metrics().measure(kit::type_role::MONO_SMALL, figures).x + 16.0f * tokens.scale;
+        REQUIRE(wanted > canvas.width() - 20.0f * tokens.scale);
+        CHECK(badge.max.x <= canvas.max.x - 10.0f * tokens.scale + 1.0f);
+        CHECK(badge.width() > 100.0f);
+
+        const auto whole = [&] {
+            return std::ranges::any_of(record.items(), [&](const auto &item) {
+                return item.kind == kit::widget_kind::LABEL && record.text_of(item) == figures;
+            });
+        };
+        CHECK_FALSE(whole());
+        scope.set_mouse(badge.centre(), false);
+        for (i32 frame = 0; frame < 40; ++frame) {
+            step();
+        }
+        CHECK(whole());
+        scope.set_mouse({badge.centre().x, badge.min.y - 60.0f}, false);
+        for (i32 frame = 0; frame < 40; ++frame) {
+            step();
+        }
+        CHECK_FALSE(whole());
+
+        const auto &fit = CONJURE_REQUIRE_NOT_NULL(record.find("model_fit"));
+        const auto letters = ink(fit.text, fit.bounds.inset(4.0f * tokens.scale, 4.0f * tokens.scale));
+        CHECK(std::abs(letters.centre().x - fit.bounds.centre().x) <= 1.5f);
     }
 }
 

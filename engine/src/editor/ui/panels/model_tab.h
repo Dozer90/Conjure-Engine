@@ -6,7 +6,6 @@
 #include "editor/ui/scene_picture.h"
 
 #include "conjure/editor/kit/layout.h"
-#include "conjure/editor/theme.h"
 
 #include "conjure/assets/asset_database.h"
 
@@ -30,8 +29,6 @@ namespace conjure::editor::ui {
             std::string mCollision = {};
             std::string mStats = {};
             std::string_view mReason = {};
-            theme_fill mBackdrop = {};
-            theme_colour mTheme = {};
             bool mWireComplete = true;
             bool mOutlineComplete = true;
             std::vector<model_line> mWire = {};
