@@ -197,6 +197,8 @@ namespace conjure::editor {
         // Last successful Platform Target for each host and project root. Absent until an explicit export succeeds.
         std::map<std::string, std::string, std::less<>> exportTargets = {};
         bool recompileScriptsAfterUi = true;                      // compile once Generate UI has written new names
+        bool pictureChecker = true;                              // behind transparent pixels
+        bool pictureFrames = true;                               // show cuts on a sprite sheet
         bool showOnPlay = true;                                   // bring Game forward at the start of Play
         bool smoothViewChange = true;                             // animate turns on the Scene view's axis disc
         bool orthoOnAxisSelect = true;                            // return to perspective on manual rotation

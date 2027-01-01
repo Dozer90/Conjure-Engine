@@ -13,12 +13,14 @@
 namespace conjure::editor::ui {
 
     /// <summary>
-    /// The project's single Properties tab. An explicit open overrides the lock, which lasts for this session.
+    /// The project's Properties panel and each picture's sidebar. An explicit open overrides
+    /// the panel's lock for this session.
     /// Settings and cooked facts come from the source's importer.
     /// </summary>
     class CONJURE_API asset_properties_panel final : public editor_panel {
         public:
             static constexpr const char *REGISTRY_NAME = "asset_properties";
+            static constexpr std::string_view PICTURE_PREFIX = "picture_";
 
         private:
             struct state;
@@ -26,7 +28,19 @@ namespace conjure::editor::ui {
 
         public:
             asset_properties_panel();
+
+            /// <summary>
+            /// A tab for one picture with its own view and the project's shared pending import edits.
+            /// </summary>
+            asset_properties_panel(asset_properties_panel &properties, assets::asset_id picture);
             ~asset_properties_panel() override;
+
+            [[nodiscard]] std::string_view icon() const noexcept override;
+
+            /// <summary>
+            /// Handles F for a focused picture instead of framing an object in Scene.
+            /// </summary>
+            bool fit_picture();
 
         public:
             /// <summary>

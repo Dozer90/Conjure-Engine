@@ -590,6 +590,30 @@ namespace conjure::editor::ui {
             return;
         }
         const auto id = core::uuid::parse(request->uuid);
+        if (id && request->picture) {
+            const auto name = std::format("{}{}", asset_properties_panel::PICTURE_PREFIX, request->uuid);
+            if (find_panel(name) == nullptr) {
+                // The ordinary Properties panel owns pending edits, even when closed. Picture tabs have
+                // no registry descriptor so neither Window nor the next session reopens a file.
+                auto *properties = workspace_properties(*this);
+                if (properties == nullptr) {
+                    if (!open_panel(asset_properties_panel::REGISTRY_NAME)) {
+                        return;
+                    }
+                    properties = workspace_properties(*this);
+                    if (properties == nullptr) {
+                        return;
+                    }
+                    properties->set_open(false);
+                }
+                auto tab = std::make_unique<asset_properties_panel>(*properties, *id);
+                tab->set_registry_name(name);
+                tab->mSharedPicker = mAssetPicker.get();
+                mInstances.push_back({name, std::move(tab)});
+            }
+            (void) show_panel(name);
+            return;
+        }
         if (!id || (request->open && !bring_forward(asset_properties_panel::REGISTRY_NAME))) {
             return;
         }
@@ -943,6 +967,14 @@ namespace conjure::editor::ui {
             fire_menu_item(context, REDO_ITEM);
         }
         const bool gameKeys = game_takes_keys();
+        if (focusPressed && !gameKeys && !kit::text_input_active() && !kit::any_popup_open()) {
+            for (const auto &entry : mInstances) {
+                auto *properties = dynamic_cast<asset_properties_panel *>(entry.panel.get());
+                if (properties && properties->fit_picture()) {
+                    return;
+                }
+            }
+        }
         if (hasScene && !gameKeys && !kit::text_input_active()) {
             if (duplicatePressed && entity_menu::duplicate(context)) {
                 reveal_created(context);
@@ -1039,8 +1071,14 @@ namespace conjure::editor::ui {
     void editor_workspace::draw_menu_bar(editor_context &context) {
         // Read the last panel draw before an opening menu can take its focus. Keep it through the popup.
         if (!kit::any_popup_open()) {
-            const auto *properties = workspace_properties(*this);
-            mPropertiesFocused = properties != nullptr && properties->focused();
+            mPropertiesFocus.clear();
+            for (const auto &entry : mInstances) {
+                const auto *properties = dynamic_cast<const asset_properties_panel *>(entry.panel.get());
+                if (properties && properties->focused()) {
+                    mPropertiesFocus = entry.name;
+                    break;
+                }
+            }
             const auto *settings = workspace_lists(*this);
             mListsFocused = settings != nullptr && settings->lists_focused() && context.play().is_editing();
         }
@@ -1164,8 +1202,8 @@ namespace conjure::editor::ui {
             context.play().is_editing() && panel->undo_list_edit()) {
             return;
         }
-        auto *properties = workspace_properties(*this);
-        if (properties != nullptr && properties->undo_focused(context, mPropertiesFocused)) {
+        auto *properties = dynamic_cast<asset_properties_panel *>(find_panel(mPropertiesFocus));
+        if (properties != nullptr && properties->undo_focused(context, true)) {
             return;
         }
         if (context.undo().can_undo_locally() && !context.undo().frozen()) {
@@ -1175,8 +1213,8 @@ namespace conjure::editor::ui {
 
     void editor_workspace::draw_edit_menu(editor_context &context) {
         const bool undoFrozen = context.undo().frozen();
-        const auto *properties = workspace_properties(*this);
-        const bool localUndo = mPropertiesFocused && properties != nullptr && properties->can_undo_waiting(context);
+        const auto *properties = dynamic_cast<asset_properties_panel *>(find_panel(mPropertiesFocus));
+        const bool localUndo = properties != nullptr && properties->can_undo_waiting(context);
         const bool canUndo = localUndo || mListsFocused || (context.undo().can_undo_locally() && !undoFrozen);
         const bool canRedo = context.undo().can_redo_locally() && !undoFrozen;
         const bool hasScene = context.has_scene();

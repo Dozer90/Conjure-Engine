@@ -305,6 +305,8 @@ namespace conjure::editor {
                 }
             }
             settings.recompileScriptsAfterUi = root["recompileScriptsAfterUi"].as_bool(true);
+            settings.pictureChecker = root["pictureChecker"].as_bool(true);
+            settings.pictureFrames = root["pictureFrames"].as_bool(true);
             settings.showOnPlay = root["showOnPlay"].as_bool(true);
             settings.smoothViewChange = root["smoothViewChange"].as_bool(true);
             settings.orthoOnAxisSelect = root["orthoOnAxisSelect"].as_bool(true);
@@ -460,6 +462,12 @@ namespace conjure::editor {
             // Rebuilding an unchanged list would lose shapes and keys only a newer editor knows.
             if (settings.previews != original.previews) {
                 write_previews(document, settings.previews);
+            }
+            if (!settings.pictureChecker || document.root().contains("pictureChecker")) {
+                document.set("pictureChecker", settings.pictureChecker);
+            }
+            if (!settings.pictureFrames || document.root().contains("pictureFrames")) {
+                document.set("pictureFrames", settings.pictureFrames);
             }
             if (!settings.showOnPlay || document.root().contains("showOnPlay")) {
                 document.set("showOnPlay", settings.showOnPlay);

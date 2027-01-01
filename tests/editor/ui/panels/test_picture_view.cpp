@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+#include "editor/ui/panels/picture_tab.h"
 #include "editor/ui/panels/picture_view.h"
 
 namespace conjure::editor::ui {
@@ -29,6 +30,35 @@ namespace conjure::editor::ui {
             view.resize(area, {32, 16}, 18);
             CHECK(view.image.scale == 1.0f);
             CHECK_FALSE(view.pixel_at(view.image.at(32, 0)).has_value());
+        }
+
+        TEST_CASE("picture_view - the largest image fits by mip and zoom reads only visible tiles") {
+            picture_view view = {};
+            view.resize({{0, 0}, {1024, 1024}}, {16384, 16384}, 0);
+            const auto fit = picture_tiles::visible(view, false);
+            CHECK(fit.level == 4);
+            CHECK(fit.limit == math::uvec2(4, 4));
+            view.zoom(1.0f, {512, 512});
+            const auto full = picture_tiles::visible(view, false);
+            CHECK(full.level == 0);
+            CHECK(full.begin == math::uvec2(30, 30));
+            CHECK(full.limit == math::uvec2(34, 34));
+            view.resize({{0, 0}, {8192, 8192}}, {16384, 16384}, 0);
+            const auto wide = picture_tiles::visible(view, false);
+            const auto tiles = wide.limit - wide.begin;
+            CHECK(tiles.x * tiles.y <= 256);
+        }
+
+        TEST_CASE("picture_view - split tabs share one upload and a millisecond deadline") {
+            picture_uploads budget = {};
+            budget.begin(1, 1.0);
+            CHECK(budget.admit(1.0002));
+            budget.begin(1, 1.0003);
+            CHECK_FALSE(budget.admit(1.0004));
+            budget.begin(2, 2.0);
+            CHECK_FALSE(budget.admit(2.0011));
+            budget.begin(3, 3.0);
+            CHECK(budget.admit(3.0005));
         }
 
         TEST_CASE("picture_view - margins and gutters stay outside the frame at every zoom") {

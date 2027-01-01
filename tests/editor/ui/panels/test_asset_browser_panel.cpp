@@ -4070,6 +4070,32 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
     }
 #endif
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("asset_browser_panel - only activation opens the picture tab and Properties stays separate") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "relay.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "relay.png"}}));
+        const auto uuid = uuid_of(editor, "relay.png");
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280, 800));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        const auto relay = [&] { return row_of(editor, panel, scope, "relay.png"); };
+        double_click(editor, panel, scope, relay());
+        const auto open = panel.take_properties_request();
+        REQUIRE(open.has_value());
+        CHECK(open->open);
+        CHECK(open->picture);
+        CHECK(open->uuid == uuid);
+        click_asset_menu(editor, panel, scope, relay(), asset_browser_panel::PROPERTIES_ITEM);
+        const auto menu = panel.take_properties_request();
+        REQUIRE(menu.has_value());
+        CHECK(menu->open);
+        CHECK_FALSE(menu->picture);
+        CHECK(menu->uuid == uuid);
+    }
+#endif
+
     TEST_CASE("asset_browser_panel - Enter on the row the keyboard is on asks to open its asset") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("scene.save");

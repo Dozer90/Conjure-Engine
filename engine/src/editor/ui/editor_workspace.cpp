@@ -249,8 +249,15 @@ namespace conjure::editor::ui {
 
     bool editor_workspace::close_panel(std::string_view name) {
         const usize before = mInstances.size();
-        std::erase_if(mInstances, [name](const panel_instance &entry) {
-            return entry.name == name;
+        std::erase_if(mInstances, [this, name](panel_instance &entry) {
+            if (entry.name != name) {
+                return false;
+            }
+            if (name.starts_with(asset_properties_panel::PICTURE_PREFIX)) {
+                entry.panel->set_open(false);
+                mRetiringPictures.push_back(std::move(entry.panel));
+            }
+            return true;
         });
         return mInstances.size() != before;
     }
@@ -311,9 +318,22 @@ namespace conjure::editor::ui {
             return;
         }
         sync_module_panels(context);
+        for (const auto &panel : mRetiringPictures) {
+            panel->update(context);
+            (void) mDockChrome.close(panel->chrome());
+        }
+        mRetiringPictures.clear();
         for (panel_instance &entry : mInstances) {
             entry.panel->update(context);
         }
+        // A picture belongs to this session. Release its jobs and pages in update before retiring the tab.
+        std::erase_if(mInstances, [this](const panel_instance &entry) {
+            if (entry.panel->is_open() || !entry.name.starts_with(asset_properties_panel::PICTURE_PREFIX)) {
+                return false;
+            }
+            (void) mDockChrome.close(entry.panel->chrome());
+            return true;
+        });
     }
 
     void editor_workspace::draw(editor_context &context) {

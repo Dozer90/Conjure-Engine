@@ -10,9 +10,11 @@
 #include "conjure/editor/kit/popups.h"
 #include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/log_category.h"
+#include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/editor/ui/panels/preferences_panel.h"
 #include "conjure/editor/ui/panels/theme_editor_panel.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/core/error.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
@@ -123,8 +125,10 @@ namespace conjure::editor::ui {
             const std::array<std::span<const char *const>, 5> regions = {
                 CENTRE_PANELS, LEFT_PANELS, RIGHT_PANELS, BOTTOM_LEFT_PANELS, BOTTOM_RIGHT_PANELS,
             };
+            const auto home = panel.starts_with(asset_properties_panel::PICTURE_PREFIX) ?
+              std::string_view(CENTRE_PANELS.front()) : panel;
             for (const auto region : regions) {
-                if (std::ranges::find(region, panel) == region.end()) {
+                if (std::ranges::find(region, home) == region.end()) {
                     continue;
                 }
                 // The region's leading tab is the default neighbour. A closed tab can still name a column
@@ -999,6 +1003,29 @@ namespace conjure::editor::ui {
 
         auto *preferences = entry.name == preferences_panel::REGISTRY_NAME ?
           dynamic_cast<preferences_panel *>(entry.panel.get()) : nullptr;
+        if (entry.name.starts_with(asset_properties_panel::PICTURE_PREFIX) && entry.panel->is_open()) {
+            auto &panel = *entry.panel;
+            const auto *properties = dynamic_cast<const asset_properties_panel *>(&panel);
+            const auto *database = context.asset_database();
+            const auto path = properties && database ? database->asset_path_of(properties->shown()) : std::nullopt;
+            if (path) {
+                auto name = std::string_view(*path).substr(path->rfind('/') + 1);
+                if (const auto dot = name.rfind('.'); dot != 0 && dot != name.npos) {
+                    name = name.substr(0, dot);
+                }
+                if (name != panel.title()) {
+                    panel.mChrome.set_identity(name, entry.name);
+                }
+            }
+            panel.draw(context);
+            const auto *window = ImGui::FindWindowByID(panel.chrome().window_id());
+            if (path && window && window->DockNode && window->DockNode->HostWindow &&
+              ImGui::GetCurrentContext()->HoveredWindow == window->DockNode->HostWindow &&
+              window->DC.DockTabItemRect.Contains(ImGui::GetMousePos()) && !kit::any_popup_open()) {
+                kit::show_tooltip(*path);
+            }
+            return;
+        }
         entry.panel->draw(context);
         if (preferences != nullptr && preferences->take_themes_request()) {
             (void) show_panel(theme_editor_panel::REGISTRY_NAME);

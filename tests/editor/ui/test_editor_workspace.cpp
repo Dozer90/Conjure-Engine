@@ -2156,6 +2156,210 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(panel.shown() == *brick);
     }
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - picture tabs follow identity and share unapplied settings with Properties") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        const auto assetsFolder = editor.project_directory() / "assets";
+        for (const char *name : {"apple.png", "brick.png"}) {
+            (void) editor_test::write_tiny_png(assetsFolder / name);
+            (void) editor.ok("asset.import", core::json::object({{"source", name}}));
+        }
+        const auto apple = database.find_by_path("assets://apple.png");
+        const auto brick = database.find_by_path("assets://brick.png");
+        REQUIRE(apple.has_value());
+        REQUIRE(brick.has_value());
+        const auto first = "picture_" + apple->to_string();
+        const auto second = "picture_" + brick->to_string();
+        imgui_frame_scope scope(math::vec2(1920, 1280));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        const auto row = [&](std::string_view name) -> std::optional<math::vec2> {
+            for (const auto &item : record.items()) {
+                if (item.kind == kit::widget_kind::TABLE_ROW && record.text_of(item).starts_with(name)) {
+                    return item.bounds.centre();
+                }
+            }
+            return std::nullopt;
+        };
+        const auto open = [&](std::string_view name, std::string_view tab) {
+            REQUIRE(editor_test::step_until(frame, [&] { return row("prefabs") && row(name); }));
+            const auto at = *row(name);
+            for (const bool down : {false, true, false, true, false}) {
+                scope.set_mouse(at, down);
+                frame();
+            }
+            REQUIRE(editor_test::step_until(frame, [&] {
+                return shown_in_node(tab) && record.find("picture_canvas") != nullptr;
+            }));
+            CHECK(CONJURE_REQUIRE_NOT_NULL(panel_window(tab)).DockNode ==
+              CONJURE_REQUIRE_NOT_NULL(panel_window("viewport")).DockNode);
+        };
+        open("apple.png", first);
+        auto &picture = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_properties_panel *>(workspace.find_panel(first)));
+        CHECK(picture.title() == "apple");
+        CHECK(picture.icon() == "tile.texture");
+        CHECK(record.find("keep_file") == nullptr);
+        CHECK(record.find("preview") == nullptr);
+        auto &properties = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_properties_panel *>(workspace.find_panel("asset_properties"))
+        );
+        CHECK_FALSE(properties.is_open());
+        CHECK(workspace.panels().find(first) == nullptr);
+        open("brick.png", second);
+        REQUIRE(workspace.find_panel(second) != nullptr);
+        const usize two = workspace.instance_count();
+        open("apple.png", first);
+        CHECK(workspace.instance_count() == two);
+        CHECK(workspace.find_panel(first) == &picture);
+        REQUIRE(workspace.show_panel("asset_properties"));
+        properties.show(*apple, true);
+        REQUIRE(picture.stage(context, "generateMips", core::json::init_value(false).to_document()));
+        CHECK(properties.close_question(context) == "Import settings of apple.png are not applied");
+        CHECK(properties.undo_focused(context, true));
+        CHECK(picture.waiting_files(context).empty());
+        REQUIRE(properties.stage(context, "generateMips", core::json::init_value(false).to_document()));
+        REQUIRE(workspace.show_panel(first));
+        REQUIRE(editor_test::step_until(frame, [&] { return picture.focused() && shown_in_node(first); }));
+        editor_ui_test::undo_shortcut(frame);
+        CHECK(properties.close_question(context).empty());
+
+        auto moves = core::json::document::array();
+        moves.push_back(core::json::object({{"from", "assets://apple.png"}, {"to", "assets://leaf.png"}}));
+        (void) editor.ok("asset.move", core::json::object({{"moves", moves}}));
+        frame();
+        REQUIRE(workspace.find_panel(first) == &picture);
+        CHECK(picture.title() == "leaf");
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "leaf.png"}}));
+        frame();
+        CHECK(workspace.find_panel(first) == nullptr);
+        CHECK(workspace.find_panel(second) != nullptr);
+        (void) editor.ok("history.undo");
+        frame();
+        CHECK(database.find_by_path("assets://leaf.png") == apple);
+        CHECK(workspace.find_panel(first) == nullptr);
+        CONJURE_REQUIRE_NOT_NULL(workspace.find_panel(second)).set_open(false);
+        frame();
+        CHECK(workspace.find_panel(second) == nullptr);
+    }
+
+    TEST_CASE("editor_workspace - picture navigation survives an equal sized reimport at 150 percent") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto path = editor.project_directory() / "assets" / "map.png";
+        core::image map(256, 256);
+        map.fill({50, 100, 150, 255});
+        CONJURE_REQUIRE_OK(map.save_png(path));
+        const auto options = core::json::object({
+          {"spriteSheet", core::json::object({{"mode", "cell"}, {"x", 256}, {"y", 256},
+            {"names", core::json::array({"Map"})}, {"clips", core::json::array({})}})}
+        });
+        (void) editor.ok("asset.import", core::json::object({{"source", "map.png"}, {"options", options}}));
+        imgui_frame_scope scope(math::vec2(1920, 1280));
+        editor_test::ui_kit uiKit;
+        uiKit.kit().apply_theme(context.themes().active(), 1.5f);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        frame();
+        frame();
+        std::optional<math::vec2> point = {};
+        REQUIRE(editor_test::step_until(frame, [&] {
+            bool folders = false;
+            for (const auto &item : record.items()) {
+                if (item.kind == kit::widget_kind::TABLE_ROW) {
+                    folders |= record.text_of(item).starts_with("prefabs");
+                    if (record.text_of(item).starts_with("map.png")) {
+                        point = item.bounds.centre();
+                    }
+                }
+            }
+            return folders && point.has_value();
+        }));
+        for (const bool down : {false, true, false, true, false}) {
+            scope.set_mouse(*point, down);
+            frame();
+        }
+        const auto find = [&](std::string_view key) -> const kit::record_item & {
+            return CONJURE_REQUIRE_NOT_NULL(record.find(key));
+        };
+        const auto click = [&](std::string_view key) {
+            const auto at = find(key).bounds.centre();
+            for (const bool down : {false, true, false}) {
+                scope.set_mouse(at, down);
+                frame();
+            }
+        };
+        const auto loaded = [&] {
+            const auto *item = record.find("picture_canvas");
+            return item && !record.text_of(*item).starts_with("Opening");
+        };
+        REQUIRE(editor_test::step_until(frame, loaded));
+        const auto canvas = find("picture_canvas").bounds;
+        CHECK(find("picture_fit").bounds.height() == 36.0f);
+        CHECK(find("picture.frames").bounds.min.x > canvas.max.x);
+        scope.set_mouse(canvas.centre(), false);
+        frame();
+        CHECK(record.text_of(find("picture_canvas")).starts_with("Map "));
+        click("picture.checker");
+        click("picture.frames");
+        CHECK_FALSE(context.user_settings().pictureChecker);
+        CHECK_FALSE(context.user_settings().pictureFrames);
+        const auto centre = canvas.centre();
+        scope.set_mouse(centre, false);
+        frame();
+        const auto zoom = [&](std::string_view amount) {
+            for (const auto &item : record.items()) {
+                if (item.kind == kit::widget_kind::LABEL && record.text_of(item) == amount) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        REQUIRE(zoom("100 %"));
+        CHECK_FALSE(record.text_of(find("picture_canvas")).starts_with("Map "));
+        ImGui::GetIO().AddMouseWheelEvent(0, 4);
+        frame();
+        REQUIRE(zoom("244 %"));
+        const std::string original(record.text_of(find("picture_canvas")));
+        scope.set_mouse(centre, true);
+        frame();
+        scope.set_mouse(centre + math::vec2(20, 0), true);
+        frame();
+        scope.set_mouse(centre, false);
+        frame();
+        const std::string pixel(record.text_of(find("picture_canvas")));
+        REQUIRE_FALSE(pixel.empty());
+        CHECK(pixel != original);
+        map.fill({100, 200, 100, 255});
+        CONJURE_REQUIRE_OK(map.save_png(path));
+        (void) editor.ok("asset.reimport", core::json::object({{"asset", "map.png"}}));
+        frame();
+        REQUIRE(editor_test::step_until(frame, loaded));
+        CHECK(zoom("244 %"));
+        CHECK(record.text_of(find("picture_canvas")) == pixel);
+        click("picture_real");
+        frame();
+        CHECK(zoom("100 %"));
+        scope.set_mouse(centre, false);
+        frame();
+        ImGui::GetIO().AddMouseWheelEvent(0, 2);
+        frame();
+        REQUIRE(zoom("156 %"));
+        press_key(editor, workspace, scope, ImGuiKey_F);
+        CHECK(zoom("100 %"));
+        editor_test::write_file_with_folders(path, "Broken picture");
+        CHECK_FALSE(editor.send("asset.reimport", core::json::object({{"asset", "map.png"}})).ok);
+        frame();
+        CHECK(record.text_of(find("picture_canvas")) == "Import failed. See Properties.");
+    }
+#endif
+
     TEST_CASE("editor_workspace - Properties opens beside the Inspector only on an explicit file request") {
         editor_test::headless_editor editor = {};
         const auto &database = CONJURE_REQUIRE_NOT_NULL(editor.context().asset_database());

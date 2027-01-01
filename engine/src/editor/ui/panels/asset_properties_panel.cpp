@@ -11,6 +11,7 @@
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/import_changes.h"
 #include "editor/ui/panels/material_properties.h"
+#include "editor/ui/panels/picture_tab.h"
 #include "editor/ui/panels/sprite_sheet_window.h"
 #include "editor/ui/ui_common.h"
 
@@ -357,7 +358,9 @@ namespace conjure::editor::ui {
             }
         }
 
-        void property_head(std::string_view name, std::string_view kind, asset_tile_look look, bool &locked) {
+        void property_head(
+          std::string_view name, std::string_view kind, asset_tile_look look, bool &locked, bool picture
+        ) {
             auto &kit = kit::require_kit();
             // Private to the file head, like a module's own glyph. The general icon catalogue is unchanged.
             constexpr std::string_view LOCK = "asset_properties.lock";
@@ -380,13 +383,16 @@ namespace conjure::editor::ui {
             }
             const kit::layout_guard below;
             const f32 left = area.min.x + 48.0f * scale;
-            const f32 right = std::max(left, area.max.x - 44.0f * scale);
+            const f32 right = std::max(left, area.max.x - (picture ? 8.0f : 44.0f) * scale);
             const auto slot = [&](f32 top, f32 height) {
                 return kit::rect::at({left, area.min.y + top * scale}, {right - left, height * scale});
             };
             kit::label({name, kit::type_role::HEADING, kit::colour_token::STRONG}, slot(9.0f, 20.0f));
             (void) kit::tooltip(name);
             kit::label({kind, kit::type_role::CAPTION, kit::colour_token::MUTED}, slot(29.0f, 17.0f));
+            if (picture) {
+                return;
+            }
             const kit::toggle_props toggle = {.icon = LOCK, .label = "Keep showing this file", .on = locked};
             const math::vec2 size = kit::measure(toggle, kit.metrics(), kit.tokens());
             const math::vec2 at(area.max.x - size.x - 8.0f * scale, area.centre().y - size.y * 0.5f);
@@ -551,7 +557,10 @@ namespace conjure::editor::ui {
         property_facts facts = {};
         f64 retryAt = 0.0;
         bool focused = false;
-        import_changes changes = {};
+        bool picture = false;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        std::unique_ptr<picture_tab> canvas = {};
+#endif
         property_number number = {};
 
         struct pending_source {
@@ -560,7 +569,21 @@ namespace conjure::editor::ui {
             u64 failedAttempt = 0;
         };
 
-        std::unordered_map<assets::asset_id, pending_source> sources = {};
+        // One edit history and one close question, even if both views are open at the same time.
+        struct drafts {
+            import_changes changes = {};
+            std::unordered_map<assets::asset_id, pending_source> sources = {};
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            picture_uploads budget = {};
+#endif
+        };
+        std::shared_ptr<drafts> shared;
+        import_changes &changes = shared->changes;
+        std::unordered_map<assets::asset_id, pending_source> &sources = shared->sources;
+
+        explicit state(std::shared_ptr<drafts> edits = std::make_shared<drafts>()) :
+            shared(std::move(edits)) {}
+
         struct prefab_notice {
             std::string reason = {};
             u64 attempt = 0;
@@ -952,10 +975,38 @@ namespace conjure::editor::ui {
         editor_panel("Properties"),
         mState(std::make_unique<state>()) {}
 
+    asset_properties_panel::asset_properties_panel(asset_properties_panel &properties, assets::asset_id picture) :
+        editor_panel("Picture"),
+        mState(std::make_unique<state>(properties.mState->shared)) {
+        mState->picture = true;
+        mState->id = picture;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        mState->canvas = std::make_unique<picture_tab>();
+#endif
+    }
+
     asset_properties_panel::~asset_properties_panel() = default;
 
+    std::string_view asset_properties_panel::icon() const noexcept {
+        if (!mState->picture) {
+            return editor_panel::icon();
+        }
+        return mState->requested.importerId == "conjure.renderer.environment" ? "tile.environment" : TEXTURE_TILE_ICON;
+    }
+
+    bool asset_properties_panel::fit_picture() {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (mState->canvas && focused()) {
+            mState->canvas->fit();
+            return true;
+        }
+#endif
+        return false;
+    }
+
     void asset_properties_panel::show(const assets::asset_id &id, bool explicitOpen) {
-        if (!id.is_null() && id != shown() && (explicitOpen || (is_open() && !mState->locked))) {
+        if (!mState->picture && !id.is_null() && id != shown() &&
+          (explicitOpen || (is_open() && !mState->locked))) {
             mState->users.cancel();
             mState->id = id;
         }
@@ -1125,6 +1176,10 @@ namespace conjure::editor::ui {
             data.users.cancel();
         }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (data.canvas && (!is_open() || !property_source_available(context, shown()))) {
+            data.canvas->clear(context);
+            set_open(false);
+        }
         data.paint.update(context, is_open() ? shown() : assets::asset_id{});
         if (!is_open()) {
             data.cutting.discard();
@@ -1173,6 +1228,9 @@ namespace conjure::editor::ui {
     void asset_properties_panel::skip_contents(editor_context &context, const kit::panel_shell &) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         mState->paint.cancel(context);
+        if (mState->canvas) {
+            mState->canvas->clear(context);
+        }
 #else
         (void) context;
 #endif
@@ -1185,6 +1243,9 @@ namespace conjure::editor::ui {
 
     void asset_properties_panel::decorate(editor_context &, kit::panel_shell &shell) {
         shell.set_flush(true);
+        if (mState->picture) {
+            shell.set_scrollable(false);
+        }
     }
 
     void asset_properties_panel::draw_contents(editor_context &context, kit::panel_shell &shell) {
@@ -1194,15 +1255,28 @@ namespace conjure::editor::ui {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         data.cutting.draw(context);
 #endif
-        const f32 reserve = data.bar(context, shell.body());
+        const auto *database = context.asset_database();
+        const auto file = database != nullptr ? database->find(shown()) : std::nullopt;
+        kit::rect body = shell.body();
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (data.canvas && file) {
+            const auto attempt = database->last_import(file->id).attempt;
+            body = data.canvas->draw(context, body, *file, attempt, data.shared->budget);
+            if (body.empty()) {
+                return;
+            }
+            auto layout = kit::save_layout_state();
+            layout.cursor = body.min;
+            kit::restore_layout_state(layout);
+        }
+#endif
+        const f32 reserve = data.bar(context, body);
         if (!shell.begin_content(reserve)) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             data.paint.cancel(context);
 #endif
             return;
         }
-        const auto *database = context.asset_database();
-        const auto file = database != nullptr ? database->find(shown()) : std::nullopt;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         const bool part = file && file->is_sub_asset() &&
           file->type == assets::asset_type_traits<renderer::material_asset>::id();
@@ -1251,8 +1325,8 @@ namespace conjure::editor::ui {
                 look.icon = MUSIC_TILE_ICON;
             }
         }
-        property_head(name, look.icon == MUSIC_TILE_ICON ? "Music" : kind, look, data.locked);
-        if (look.icon == TEXTURE_TILE_ICON && file->payloadHash != 0) {
+        property_head(name, look.icon == MUSIC_TILE_ICON ? "Music" : kind, look, data.locked, data.picture);
+        if (!data.picture && look.icon == TEXTURE_TILE_ICON && file->payloadHash != 0) {
             // A click in Assets can change the selection between update and this draw.
             data.keep_picture(context, file->id);
             property_picture(context, data.pictures, *file);
@@ -1340,7 +1414,7 @@ namespace conjure::editor::ui {
                 property_notice(data.paint.problem(), kit::colour_token::WARNING);
             }
             if (part) {
-                property_users(grid, shell.body(), data.users.poll(context, file->id));
+                property_users(grid, body, data.users.poll(context, file->id));
                 return;
             }
         }
@@ -1359,6 +1433,6 @@ namespace conjure::editor::ui {
             }
         }
         property_file(grid, *file, path);
-        property_users(grid, shell.body(), data.users.poll(context, file->id));
+        property_users(grid, body, data.users.poll(context, file->id));
     }
 }

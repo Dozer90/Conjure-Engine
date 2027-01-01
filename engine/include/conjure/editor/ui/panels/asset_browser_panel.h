@@ -102,6 +102,7 @@ namespace conjure::editor::ui {
     struct properties_request {
         std::string uuid = {};
         bool open = false;
+        bool picture = false;
     };
 
     class asset_folder_list;

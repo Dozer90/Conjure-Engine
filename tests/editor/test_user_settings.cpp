@@ -623,6 +623,22 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("user_settings - picture tabs remember the background and frame choices separately") {
+        const testing::temp_directory directory = {};
+        const auto initial = load_user_settings(directory.path()).settings;
+        CHECK(initial.pictureChecker);
+        CHECK(initial.pictureFrames);
+        for (const bool frames : {false, true}) {
+            CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [frames](editor_user_settings &settings) {
+                settings.pictureFrames = frames;
+                settings.pictureChecker = !frames;
+            }));
+            const auto saved = load_user_settings(directory.path()).settings;
+            CHECK(saved.pictureChecker != frames);
+            CHECK(saved.pictureFrames == frames);
+        }
+    }
+
     TEST_CASE("user_settings - #495 Game comes forward by default and remembers an explicit opt-out") {
         CHECK(editor_user_settings{}.showOnPlay);
         const auto unknown = parse_user_settings(R"({"showOnPlay":"future"})");

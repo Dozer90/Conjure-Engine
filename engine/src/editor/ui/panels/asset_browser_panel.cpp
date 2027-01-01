@@ -2773,6 +2773,10 @@ namespace conjure::editor::ui {
         select(&entry);
         if (entry.folder) {
             open_folder(entry.path.substr(ASSET_PATH_SCHEME.size()), true);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        } else if (entry.tileIcon == TEXTURE_TILE_ICON || entry.tileIcon == "tile.environment") {
+            mPropertiesRequest = properties_request{entry.uuid, true, true};
+#endif
         } else {
             (void) open_asset(context, entry.path, entry.uuid);
         }
