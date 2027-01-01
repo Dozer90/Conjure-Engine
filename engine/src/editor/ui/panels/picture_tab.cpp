@@ -18,6 +18,7 @@
 #include "conjure/renderer/imgui_renderer.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <format>
@@ -62,12 +63,13 @@ namespace conjure::editor::ui {
               (extent + (SIDE - 1u)) / SIDE);
             const u32 count = (end.x - first.x) * (end.y - first.y);
             const f32 ratio = std::ldexp(image.scale, static_cast<int>(mip));
-            if (sky || mip + 1 == levels || (count <= MAX_TILES && ratio > 0.5f)) {
+            // One slot is reserved for a whole-picture fallback at every zoom.
+            if (sky || mip + 1 == levels || (count < MAX_TILES && ratio > 0.5f)) {
                 break;
             }
             ++mip;
         }
-        return {mip, first, end, factor, extent};
+        return {mip, first, end, extent};
     }
 
     struct picture_tab::answer {
@@ -188,10 +190,73 @@ namespace conjure::editor::ui {
         }
         mResident = {};
         mTiles.clear();
+        mShown = {};
         mRead.reset();
         mInfo.reset();
         mGrid.reset();
         mDragging = false;
+    }
+
+    void picture_tab::update_tiles(editor_context &context, assets::asset_id id) {
+        auto &instance = *context.renderer();
+        const auto wanted = picture_tiles::visible(mView, mSky);
+        const auto cover = mTiles.front().key;
+        const auto prune = [&] {
+            std::erase_if(mTiles, [&](const page &tile) {
+                const auto key = tile.key;
+                if (key == cover || wanted.contains(key.mip, key.index) || mShown.contains(key.mip, key.index)) {
+                    return false;
+                }
+                let_go(instance, tile.texture, tile.handle);
+                return true;
+            });
+        };
+
+        // Never promote a page just because it was queued. Replace the old rectangle in one step so
+        // a transparent texel never blends with another copy of itself.
+        const auto span = wanted.limit - wanted.begin;
+        const u32 count = span.x * span.y;
+        std::array<bool, picture_tiles::MAX_TILES> present = {};
+        u32 ready = 0;
+        for (const auto &tile : mTiles) {
+            if (wanted.contains(tile.key.mip, tile.key.index)) {
+                const auto offset = tile.key.index - wanted.begin;
+                present[offset.y * span.x + offset.x] = true;
+                if (instance.is_texture_ready(tile.texture)) {
+                    ++ready;
+                } else if (instance.pending_upload_count() == 0) {
+                    mReason = "Could not display the picture.";
+                    return;
+                }
+            }
+        }
+        if (ready == count) {
+            mShown = wanted;
+        }
+        prune();
+        if (mRead || ready == count) {
+            return;
+        }
+        const auto end = present.begin() + count;
+        const auto missing = std::find(present.begin(), end, false);
+        if (missing == end) {
+            return;
+        }
+        // If the cache is full and a wanted page is missing, at least one page belongs only to
+        // the old view. Trim an old row or the part that scrolled out. The cover fills any gap.
+        if (mTiles.size() == picture_tiles::MAX_TILES) {
+            if (mShown.level != wanted.level) {
+                --mShown.limit.y;
+            } else {
+                mShown.begin = glm::max(mShown.begin, wanted.begin);
+                mShown.limit = glm::min(mShown.limit, wanted.limit);
+            }
+            prune();
+        }
+        CONJURE_ASSERT(mTiles.size() < picture_tiles::MAX_TILES, "the next page needs a free slot");
+        const u32 index = static_cast<u32>(missing - present.begin());
+        const math::uvec2 offset(index % span.x, index / span.x);
+        request(context, id, block{wanted.level, wanted.begin + offset});
     }
 
     void picture_tab::draw_pixels(editor_context &context, assets::asset_id id) {
@@ -201,12 +266,6 @@ namespace conjure::editor::ui {
         const auto size = mInfo->size;
         const bool point = image.scale > 1.0f;
         const auto show = [&](page &tile, kit::rect area) {
-            if (!instance.is_texture_ready(tile.texture)) {
-                if (instance.pending_upload_count() == 0) {
-                    mReason = "Could not display the picture.";
-                }
-                return;
-            }
             if (tile.handle == 0 || tile.point != point) {
                 if (tile.handle != 0) {
                     mBackend->unregister_texture(tile.handle);
@@ -225,37 +284,63 @@ namespace conjure::editor::ui {
                     let_go(instance, tile.texture, tile.handle);
                 }
                 mTiles.clear();
+                mShown = {};
                 mRead.reset();
             }
             show(mResident, {image.at(0, 0), image.at(size.x, size.y)});
             return;
         }
 
-        const auto [mip, first, end, factor, extent] = picture_tiles::visible(mView, mSky);
-
-        const auto visible = [&](const block &key) {
-            return key.mip == mip && key.index.x >= first.x && key.index.x < end.x &&
-              key.index.y >= first.y && key.index.y < end.y;
-        };
-        std::erase_if(mTiles, [&](const page &tile) {
-            if (visible(tile.key)) {
-                return false;
-            }
-            let_go(instance, tile.texture, tile.handle);
-            return true;
-        });
-        const auto corner = [&](math::uvec2 index) {
-            return glm::round(image.origin + math::vec2(glm::min(index * SIDE, extent)) * factor);
-        };
-        for (u32 y = first.y; y < end.y; ++y) {
-            for (u32 x = first.x; x < end.x; ++x) {
-                const block key = {mip, {x, y}};
-                const auto found = std::ranges::find(mTiles, key, &page::key);
-                if (found != mTiles.end()) {
-                    show(*found, {corner(key.index), corner(key.index + 1u)});
-                } else if (!mRead) {
-                    request(context, id, key);
+        if (mResident.texture.is_valid()) {
+            let_go(instance, {}, mResident.handle);
+            mResident = {};
+        }
+        // Keep one whole-picture page for newly exposed strips, even when zooming out several levels at once.
+        // The HDR preview already arrives as a single page alongside its header.
+        if (mTiles.empty()) {
+            if (!mRead) {
+                u32 level = 0;
+                while ((std::max(size.x, size.y) >> level) > SIDE) {
+                    ++level;
                 }
+                request(context, id, block{level, {}});
+            }
+            return;
+        }
+        if (!instance.is_texture_ready(mTiles.front().texture)) {
+            if (instance.pending_upload_count() == 0) {
+                mReason = "Could not display the picture.";
+            }
+            return;
+        }
+        update_tiles(context, id);
+        const kit::rect full = {image.at(0, 0), image.at(size.x, size.y)};
+        if (mShown.limit.x <= mShown.begin.x || mShown.limit.y <= mShown.begin.y) {
+            show(mTiles.front(), full);
+            return;
+        }
+        const auto corner = [&](math::uvec2 index) {
+            // Unit coordinates keep the last edge identical to the full picture even for odd-sized mips.
+            const auto uv = math::vec2(glm::min(index * SIDE, mShown.pixels)) / math::vec2(mShown.pixels);
+            return glm::round(image.origin + uv * math::vec2(size) * image.scale);
+        };
+        const auto low = corner(mShown.begin);
+        const auto high = corner(mShown.limit);
+        const auto fill = [&](kit::rect strip) {
+            strip.min = glm::max(strip.min, mView.canvas.min);
+            strip.max = glm::min(strip.max, mView.canvas.max);
+            if (!strip.empty()) {
+                const kit::clip_scope clip(paint, strip);
+                show(mTiles.front(), full);
+            }
+        };
+        fill({full.min, {full.max.x, low.y}});
+        fill({{full.min.x, high.y}, full.max});
+        fill({{full.min.x, low.y}, {low.x, high.y}});
+        fill({{high.x, low.y}, {full.max.x, high.y}});
+        for (auto &tile : mTiles) {
+            if (mShown.contains(tile.key.mip, tile.key.index)) {
+                show(tile, {corner(tile.key.index), corner(tile.key.index + 1u)});
             }
         }
     }

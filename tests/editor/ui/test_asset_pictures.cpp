@@ -142,6 +142,52 @@ namespace {
         }
     };
 
+    // Check the actual clipped image quads, including the strips revealed by a zoom out. Counting
+    // only the painted area could let an overlap over the same translucent pixel hide a gap.
+    usize picture_quads(const kit::rect &expected) {
+        const ImGuiWindow &window = CONJURE_REQUIRE_NOT_NULL(ImGui::FindWindowByName("Picture"));
+        const auto &draw = *window.DrawList;
+        std::vector<kit::rect> pieces = {};
+        f32 area = 0;
+        for (const ImDrawCmd &command : draw.CmdBuffer) {
+            if (command.ElemCount == 0 || command.GetTexID() == ImGui::GetIO().Fonts->TexID) {
+                continue;
+            }
+            const auto clip = command.ClipRect;
+            if (clip.w <= expected.min.y) {
+                continue;
+            }
+            REQUIRE(command.ElemCount % 6 == 0);
+            for (u32 start = 0; start < command.ElemCount; start += 6) {
+                math::vec2 low(1.0e9f);
+                math::vec2 high(-1.0e9f);
+                for (u32 i = 0; i < 6; ++i) {
+                    const auto index = draw.IdxBuffer[static_cast<int>(command.IdxOffset + start + i)];
+                    const auto point = draw.VtxBuffer[static_cast<int>(command.VtxOffset + index)].pos;
+                    low = glm::min(low, math::vec2(point.x, point.y));
+                    high = glm::max(high, math::vec2(point.x, point.y));
+                }
+                const kit::rect part = {glm::max(low, math::vec2(clip.x, clip.y)),
+                  glm::min(high, math::vec2(clip.z, clip.w))};
+                if (part.empty()) {
+                    continue;
+                }
+                CHECK(glm::max(part.min, expected.min) == part.min);
+                CHECK(glm::min(part.max, expected.max) == part.max);
+                for (const auto &other : pieces) {
+                    const kit::rect overlap = {glm::max(part.min, other.min), glm::min(part.max, other.max)};
+                    CHECK(overlap.empty());
+                }
+                pieces.push_back(part);
+                area += part.width() * part.height();
+            }
+        }
+        if (!pieces.empty()) {
+            CHECK(area == expected.width() * expected.height());
+        }
+        return pieces.size();
+    }
+
     /// <summary>
     /// One frame of tiles for 'shown', pictures of 'side' pixels: what each shows.
     /// </summary>
@@ -229,6 +275,62 @@ TEST_SUITE("editor/ui/asset_pictures") {
             CHECK(failed());
         }
         CHECK(window.jobs.stats().scheduled == 1);
+    }
+
+    TEST_CASE("picture_tab - the whole picture and the visible tiles share the 64 MiB limit") {
+        picture_view view = {};
+        view.resize({{0, 0}, {4096, 4096}}, {4096, 4096}, 0);
+        const auto grid = picture_tiles::visible(view, false);
+        const auto count = grid.limit - grid.begin;
+        CHECK((count.x * count.y + 1) * 256u * 256u * 4u <= 64u * 1024u * 1024u);
+    }
+
+    TEST_CASE("picture_tab - each zoom frame covers the visible picture exactly once until the new level is ready") {
+        picture_window window;
+        window.project.import("map.png", 1024, core::rgba8{10, 20, 30, 128});
+        const auto file = window.project.record("map.png");
+        auto &backend = *window.project.renderer().imgui();
+        const u32 before = backend.texture_count();
+        const kit::rect fit = {{24, 56}, {536, 568}};
+        const kit::rect zoomed = {{12, 44}, {548, 580}};
+        window.scope.set_mouse(fit.centre(), false);
+        usize count = 0;
+        const auto draw = [&](kit::rect area) {
+            window.frame(file);
+            count = picture_quads(area);
+        };
+        REQUIRE(editor_test::step_until([&] { draw(fit); }, [&] { return count == 4; }));
+
+        // Start a new level, reverse it with a read outstanding, then let the second zoom finish.
+        ImGui::GetIO().AddMouseWheelEvent(0, 1);
+        draw(zoomed);
+        REQUIRE(count == 4);
+        window.tab.fit();
+        draw(fit);
+        REQUIRE(count == 4);
+        ImGui::GetIO().AddMouseWheelEvent(0, 1);
+        REQUIRE(editor_test::step_until([&] {
+            draw(zoomed);
+            CHECK((count == 4 || count == 16));
+            if (window.budget.submitted) {
+                CHECK(count == 4);
+            }
+        }, [&] { return count == 16; }));
+
+        // Only the middle four tiles remain at this magnification. Fit exposes all four strips.
+        ImGui::GetIO().AddMouseWheelEvent(0, 6);
+        draw(zoomed);
+        REQUIRE(count == 4);
+        window.tab.fit();
+        draw(fit);
+        REQUIRE(count == 8);
+        REQUIRE(editor_test::step_until([&] {
+            draw(fit);
+            CHECK((count == 8 || count == 4));
+        }, [&] { return count == 4; }));
+        CHECK(backend.texture_count() == before + 5);
+        window.tab.clear(window.project.context());
+        CHECK(backend.texture_count() == before);
     }
 
     TEST_CASE("asset_pictures - #487 a slot and its grid share one read independent of Assets and Properties") {

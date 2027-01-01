@@ -25,10 +25,12 @@ namespace conjure::editor::ui {
         u32 level = 0;
         math::uvec2 begin = {};
         math::uvec2 limit = {};
-        math::vec2 step = {};
         math::uvec2 pixels = {};
 
         [[nodiscard]] static picture_tiles visible(const picture_view &view, bool sky);
+        [[nodiscard]] bool contains(u32 mip, math::uvec2 index) const {
+            return mip == level && index.x >= begin.x && index.x < limit.x && index.y >= begin.y && index.y < limit.y;
+        }
     };
 
     /// One upload window across split views. At most one 256 KiB copy can be admitted per frame.
@@ -73,6 +75,7 @@ namespace conjure::editor::ui {
             struct answer;
             std::shared_ptr<answer> mRead = {};
             std::vector<page> mTiles = {};
+            picture_tiles mShown = {};
             page mResident = {};
             renderer::imgui_renderer *mBackend = nullptr;
             std::optional<renderer::texture_asset::picture_info> mInfo = {};
@@ -102,6 +105,7 @@ namespace conjure::editor::ui {
         private:
             void request(editor_context &context, assets::asset_id id, std::optional<block> key);
             void receive(renderer::renderer *instance, picture_uploads &budget);
+            void update_tiles(editor_context &context, assets::asset_id id);
             void draw_pixels(editor_context &context, assets::asset_id id);
             void toolbar(editor_context &context, kit::rect area);
             void controls(bool hovered);
