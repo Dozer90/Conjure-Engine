@@ -86,7 +86,7 @@ def grid_sweeper(tag: str) -> tuple[dict, bytes]:
 def make(folder: Path, tag: str, check: bool) -> None:
     entry, archive = grid_sweeper(tag)
     catalogue = json.dumps({"schema": 1, "packs": [entry]}, indent=2) + "\n"
-    image = ROOT / "docs/api/images/grid-sweeper-give-the-flight-a-voice/flight.jxl"
+    image = ROOT / "editor/examples/grid-sweeper.jxl"
     for name, data in [("grid-sweeper.jxl", image.read_bytes()), (ARCHIVE, archive),
                        ("catalogue.json", catalogue.encode())]:
         path = folder / name
