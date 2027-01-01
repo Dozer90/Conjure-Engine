@@ -3263,6 +3263,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CONJURE_REQUIRE_OK(database.add_file("vendor://parts/cell.prefab.json"));
         auto &jobs = CONJURE_REQUIRE_NOT_NULL(context.engine_context().jobs);
         CONJURE_REQUIRE_OK(database.import(std::array{meta.id}, jobs));
+        CONJURE_REQUIRE_OK(context.open_prefab(meta.id));
+        CHECK_FALSE(CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab()).writable);
+        context.leave_prefab();
         const auto placed = editor.ok("prefab.instantiate", core::json::object({{"prefab", meta.id.to_string()}}));
         const std::string root(placed.root()["guids"][0].as_string());
         (void) editor.create_entity("Left", root);
@@ -3308,6 +3311,97 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
             CONJURE_REQUIRE_OK(saved);
             CHECK(std::ranges::equal(*saved, std::as_bytes(std::span(bytes))));
         }
+        SUBCASE("the same source is readable when opening a prefab around it") {
+            press("cancel");
+            const auto holder = editor.create_entity("Rack");
+            (void) editor.ok("prefab.instantiate", core::json::object({
+              {"prefab", meta.id.to_string()}, {"parent", holder}
+            }));
+            const auto made = editor.ok("prefab.create", core::json::object({{"entity", holder}, {"path", "Rack"}}));
+            const auto id = core::uuid::parse(made.root()["uuid"].as_string()).value();
+            CONJURE_REQUIRE_OK(context.open_prefab(id));
+            const auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+            REQUIRE(view.writable);
+            const auto cells = view.scene.tree().children_of(view.root);
+            REQUIRE(cells.size() == 1);
+            CHECK(view.scene.name_of(cells.front()).view() == "Cell");
+            context.leave_prefab();
+        }
+    }
+
+    TEST_CASE("inspector_panel - narrow Changes and the agent act on the same row and leave the same history") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Car");
+        const auto light = editor.create_entity("Lamp", root);
+        const auto horn = editor.create_entity("Horn", root);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "Car"}}));
+        const auto path = editor.project_directory() / "assets/Car.prefab.json";
+        const auto original = editor_test::read_text_file(path);
+        (void) editor.ok("entity.rename", core::json::object({{"entity", light}, {"name", "Beam"}}));
+        (void) editor.ok("entity.rename", core::json::object({{"entity", horn}, {"name", "Bell"}}));
+        select(editor, root);
+        auto &undo = editor.context().undo();
+        const auto steps = undo.cursor();
+        const auto list = [&] {
+            return editor.ok("prefab.changes", core::json::object({{"entity", root}}));
+        };
+        const auto before = list();
+        const auto rows = before.root()["changes"];
+        REQUIRE(rows.size() == 2);
+        const auto first = rows[0];
+        const auto other = rows[1];
+        REQUIRE(first["canApply"].as_bool());
+        REQUIRE(first["canRevert"].as_bool());
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        constexpr f32 WIDTH = 480.0f;
+        imgui_frame_scope scope(math::vec2(WIDTH, 800.0f));
+        editor_test::ui_kit uiKit;
+        const auto press = [&](std::string_view key) {
+            const auto &item = CONJURE_REQUIRE_NOT_NULL(record().find(key));
+            REQUIRE_FALSE(item.has(kit::item_state_flags::DISABLED));
+            activate(editor, panel, scope, item.id);
+            draw(editor, panel, scope);
+        };
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        press(inspector_panel::CHANGES_PREFAB_KEY);
+        const auto &property = CONJURE_REQUIRE_NOT_NULL(record().find("change"));
+        CHECK(text_of(property) == first["property"].as_string());
+        const auto &left = CONJURE_REQUIRE_NOT_NULL(record().find("Apply"));
+        const auto &right = CONJURE_REQUIRE_NOT_NULL(record().find("Revert"));
+        CHECK(left.bounds.max.x <= right.bounds.min.x);
+        CHECK(right.bounds.max.x <= WIDTH);
+        CHECK(property.bounds.max.x <= left.bounds.min.x);
+        const auto &confirm = CONJURE_REQUIRE_NOT_NULL(record().find("confirm"));
+        CHECK(confirm.bounds.max.x <= WIDTH);
+        CHECK(confirm.bounds.min.y > left.bounds.max.y);
+        bool publish = false;
+        SUBCASE("Apply") {
+            publish = true;
+        }
+        SUBCASE("Revert") {}
+        press(publish ? "Apply" : "Revert");
+        press("cancel");
+        const auto after = editor_test::read_text_file(path);
+        CHECK((after != original) == publish);
+        const auto check = [&] {
+            const auto current = list();
+            const auto remaining = current.root()["changes"];
+            REQUIRE(remaining.size() == 1);
+            CHECK(remaining[0]["key"].as_string() == other["key"].as_string());
+            CHECK(remaining[0]["copy"].as_string() == other["copy"].as_string());
+            CHECK(undo.cursor() == steps + 1);
+            CHECK(editor_test::read_text_file(path) == after);
+        };
+        check();
+        (void) editor.ok("history.undo");
+        REQUIRE(undo.cursor() == steps);
+        REQUIRE(editor_test::read_text_file(path) == original);
+        REQUIRE(list().root()["changes"].size() == 2);
+        const auto args = core::json::object({{"entity", root}, {"change", first["key"]}});
+        (void) editor.ok(publish ? "prefab.apply" : "prefab.revert", args);
+        check();
     }
 
     TEST_CASE("inspector_panel - placement alone offers just a single Revert of the position") {
@@ -3335,6 +3429,83 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(editor.context().undo().cursor() == steps + 1);
         (void) editor.ok("history.undo");
         CHECK(position_of(editor, root).root()[0].as_f32() == doctest::Approx(7.0f));
+    }
+
+    TEST_CASE("inspector_panel - Escape leaves Changes without touching the level or either prefab depth") {
+        component_menu_rig rig = {};
+        auto &editor = rig.editor;
+        auto &context = editor.context();
+        const auto make = [&](const std::string &root, std::string_view name) {
+            const auto result = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", name}}));
+            return core::uuid::parse(result.root()["uuid"].as_string()).value();
+        };
+        const auto containing = [&](const core::uuid &child, const std::string &name) {
+            const auto root = editor.create_entity(name);
+            (void) editor.ok("prefab.instantiate", core::json::object({
+              {"prefab", child.to_string()}, {"parent", root}
+            }));
+            return make(root, name);
+        };
+        const auto original = editor.create_entity("Wheel");
+        const auto wheel = make(original, "Wheel");
+        const auto car = containing(wheel, "Car");
+        const auto garage = containing(car, "Garage");
+        const auto path = editor.project_directory() / "assets/Wheel.prefab.json";
+        const auto before = editor_test::read_text_file(path);
+        const auto steps = context.undo().cursor();
+        const auto cancel = [&](const core::uuid &root) {
+            const auto args = core::json::object({{"entity", root.to_string()}});
+            CONJURE_REQUIRE_OK(context.dispatcher().execute({"entity.create", core::json::object({
+              {"name", "Rim"}, {"parent", root.to_string()}
+            })}));
+            context.selection().set(std::array{root});
+            context.selection().rebuild(context.scene());
+            const auto cursor = context.undo().cursor();
+            const auto revision = context.revision();
+            rig.refresh();
+            const auto &show = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::CHANGES_PREFAB_KEY));
+            activate(editor, rig.panel, rig.scope, show.id);
+            rig.refresh();
+            REQUIRE(record().find("copy_changes") != nullptr);
+            REQUIRE(record().find("Apply") != nullptr);
+            kit_test::key(ImGuiKey_Escape, true);
+            draw(editor, rig.panel, rig.scope);
+            kit_test::key(ImGuiKey_Escape, false);
+            rig.refresh();
+            CHECK(record().find("copy_changes") == nullptr);
+            CHECK(context.undo().cursor() == cursor);
+            CHECK(context.revision() == revision);
+            CHECK(context.selection().primary() == root);
+            const auto after = context.dispatcher().execute({"prefab.changes", args});
+            CONJURE_REQUIRE_OK(after);
+            CHECK(after->root()["overrides"].as_u64() == 1);
+            CHECK(editor_test::read_text_file(path) == before);
+        };
+        SUBCASE("scene") {
+            cancel(uuid_of(original));
+            CHECK(context.undo().cursor() == steps + 1);
+        }
+        SUBCASE("Wheel inside Car") {
+            bool parked = false;
+            SUBCASE("one level") {}
+            SUBCASE("two levels") {
+                CONJURE_REQUIRE_OK(context.open_prefab(garage));
+                parked = true;
+            }
+            CONJURE_REQUIRE_OK(context.open_prefab(car));
+            auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+            {
+                const prefab_target target(context, view.address());
+                REQUIRE(static_cast<bool>(target));
+                const auto parts = view.scene.tree().children_of(view.root);
+                REQUIRE(parts.size() == 1);
+                cancel(view.scene.guid_of(parts.front()).value());
+            }
+            CHECK(context.prefab_depth() == (parked ? 2U : 1U));
+            CHECK(view.history.cursor() == 1);
+            CHECK(view.dirty);
+            CHECK(context.undo().cursor() == steps);
+        }
     }
 
     TEST_CASE("inspector_panel - Changes separates identical copy paths and expands both values together") {

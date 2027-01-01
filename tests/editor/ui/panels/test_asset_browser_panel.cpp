@@ -13,6 +13,7 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "editor/core/prefab_view.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/typography.h"
 #include "editor/ui/panels/asset_tile.h"
@@ -4024,6 +4025,57 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         finish_import(editor, panel);
         CHECK(std::filesystem::is_directory(editor.project_directory() / "assets" / "first"));
         CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "second"));
+    }
+
+    TEST_CASE("asset_browser_panel - List and Tiles open the source written by one Apply and leave Undo alone") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto root = editor.create_entity("Cell");
+        const auto part = editor.create_entity("Cap", root);
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        const auto path = editor.project_directory() / "assets/prefabs/cell.prefab.json";
+        const auto original = editor_test::read_text_file(path);
+        (void) editor.ok("entity.rename", core::json::object({{"entity", part}, {"name", "Cover"}}));
+        (void) editor.ok("entity.rename", core::json::object({{"entity", root}, {"name", "Placed"}}));
+        const auto list = editor.ok("prefab.changes", core::json::object({{"entity", root}}));
+        const auto changes = list.root()["changes"];
+        REQUIRE(changes.size() == 2);
+        REQUIRE(changes[0]["copy"].as_string() == "Cover");
+        const auto steps = context.undo().cursor();
+        (void) editor.ok("prefab.apply", core::json::object({{"entity", root}, {"change", changes[0]["key"]}}));
+        REQUIRE(context.undo().cursor() == steps + 1);
+        SUBCASE("List") {
+            context.user_settings().assetsView = assets_view::LIST;
+        }
+        SUBCASE("Tiles") {
+            context.user_settings().assetsView = assets_view::TILES;
+        }
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        open_folder(editor, panel, scope, "prefabs");
+        if (context.user_settings().assetsView == assets_view::TILES) {
+            const auto tile = tile_of("cell");
+            REQUIRE(tile.has_value());
+            double_click_at(editor, panel, scope, tile->centre());
+        } else {
+            double_click(editor, panel, scope, row_of(editor, panel, scope, "cell.prefab.json"));
+        }
+        const auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        CHECK(view.id.to_string() == made.root()["uuid"].as_string());
+        CHECK(view.scene.name_of(view.root).view() == "Cell");
+        const auto parts = view.scene.tree().children_of(view.root);
+        REQUIRE(parts.size() == 1);
+        CHECK(view.scene.name_of(parts.front()).view() == "Cover");
+        CHECK_FALSE(view.dirty);
+        context.leave_prefab();
+        CHECK(context.viewed_prefab() == nullptr);
+        CHECK(context.undo().cursor() == steps + 1);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(path) == original);
+        const auto restored = editor.ok("prefab.changes", core::json::object({{"entity", root}}));
+        CHECK(restored.root()["changes"].size() == 2);
     }
 
     TEST_CASE("asset_browser_panel - a click selects a row, a double click opens a scene or prefab") {

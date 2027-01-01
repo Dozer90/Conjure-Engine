@@ -157,7 +157,15 @@ For connected copies, `prefab.changes` lists stable keys beside display and stor
 `prefab.apply` and `prefab.revert` accept a single `change` key. Omit it for the whole copy.
 In a writable document, name the document explicitly. Revert uses that document's history.
 Apply records the child file in project history and rejoins the parent before committing the
-write. Only saving the parent writes its own overrides.
+write. Only saving the parent writes its own overrides. Choose Back before undoing an inner
+Apply. With a read-only source the copy can still be reverted. Both actions recheck the
+mounted file before acting on a row, and only Apply needs write access to the source.
+
+The Inspector's Changes window operates on the displayed copy. Enter invokes Apply All
+when enabled and no other control consumes the key. In a scene it includes the root's
+name, position, rotation, and scale. Position alone does not enable Apply All. Inside
+another prefab it keeps the inner source's own root values. Revert All keeps the copy's
+name and placement. Hover the message above the buttons to see the destination path.
 
 ## How a command runs
 
