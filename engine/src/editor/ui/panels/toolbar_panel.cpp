@@ -177,7 +177,7 @@ namespace conjure::editor::ui {
             return;
         }
         kit::toolbar_strip strip(STRIP_KEY, kit::strip_size::MAIN);
-        const bool preview = context.viewed_prefab() != nullptr;
+        const bool preview = context.viewed_prefab() && !context.viewed_prefab()->writable;
         // The Scene panel owns the gizmo; without that panel the tools, the space toggle and Snap show the defaults,
         // disabled (a member: a gizmo made per frame would allocate its drag list in a Debug build).
         gizmo_controller &target = gizmo != nullptr ? *gizmo : mDefaults;
@@ -191,7 +191,7 @@ namespace conjure::editor::ui {
         // The play group, the only centred cluster, between two equal spacers (editor UX round 2, item 5: the
         // Persist pill that followed it is gone).
         (void) strip.spacer();
-        const kit::disabled_scope readOnly(preview);
+        const kit::disabled_scope readOnly(context.viewed_prefab() != nullptr);
         draw_play_controls(context, strip);
         (void) strip.spacer();
         draw_layout(context);
@@ -257,7 +257,7 @@ namespace conjure::editor::ui {
                 }
             }
             (void) kit::tooltip(
-              context.viewed_prefab() ? PREFAB_READ_ONLY : editing ? "Play the scene (F5)"
+              context.viewed_prefab() ? "Choose Back to play the scene." : editing ? "Play the scene (F5)"
               : paused ? "Resume the game (F5)"
                        : "Pause the game (F5)"
             );

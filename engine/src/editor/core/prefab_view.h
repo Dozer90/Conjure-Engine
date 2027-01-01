@@ -71,6 +71,7 @@ namespace conjure::editor {
         bool atStart = true;
         ecs::entity root = {};
         ecs::entity selected = {};
+        core::uuid openChild = {};
 
         explicit prefab_view(editor_context &context);
         ~prefab_view();

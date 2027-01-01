@@ -3759,6 +3759,12 @@ namespace conjure::editor::support {
         CONJURE_TRY_ASSIGN(auto *database, commands_prefab_require_database(context));
         std::string path = normalise_prefab_path(wanted);
         CONJURE_TRY(check_prefab_path(wanted, path));
+        const auto *front = context.viewed_prefab();
+        if (!front || &front->draft != &draft || &front->scene != &source || front->fromModel ||
+            !context.play().is_editing() || invocation.takingBack || core::str::trim(wanted).empty() ||
+            wanted.find('#') != std::string_view::npos || core::str::iequals(path, front->sourcePath)) {
+            return invalid_args("Choose a different name under Assets for this prefab.");
+        }
         CONJURE_TRY(prepare_asset_write(context, path, asset_write_target::NEW_SOURCE));
         CONJURE_TRY_ASSIGN(const std::string filePath, file_path_for(*database, path));
         scene::prefab_draft copy = draft;

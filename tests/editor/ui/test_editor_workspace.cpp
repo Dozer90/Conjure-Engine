@@ -1375,7 +1375,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
     /*===========================================================================*/
     // Panels
 
-    TEST_CASE("editor_workspace - opening a prefab locks editing and Play until Back") {
+    TEST_CASE("editor_workspace - a writable prefab offers its own tools and Save while Play stays locked") {
         editor_test::headless_editor editor = {};
         const auto root = editor.create_entity("Lamp");
         const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "Lamp"}}));
@@ -1401,9 +1401,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
         frame();
         frame();
         CHECK(disabled(toolbar_panel::PLAY_KEY));
-        CHECK(disabled(toolbar_panel::TOOL_KEYS[1]));
-        CHECK(disabled(inspector_panel::ADD_COMPONENT_KEY));
-        CHECK(disabled("##name"));
+        CHECK_FALSE(disabled(toolbar_panel::TOOL_KEYS[1]));
+        CHECK_FALSE(disabled(inspector_panel::ADD_COMPONENT_KEY));
+        CHECK_FALSE(disabled("##name"));
         CHECK(record.text_of(CONJURE_REQUIRE_NOT_NULL(record.find("##name"))) == "Lamp");
         const auto &position = CONJURE_REQUIRE_NOT_NULL(record.find("/position"));
         const auto controls = record.items();
@@ -1411,9 +1411,9 @@ TEST_SUITE("editor/ui/editor_workspace") {
             return row.kind == kit::widget_kind::NUMBER_FIELD && position.bounds.contains(row.bounds.centre());
         });
         REQUIRE(field != controls.end());
-        CHECK(field->has(kit::item_state_flags::DISABLED));
+        CHECK_FALSE(field->has(kit::item_state_flags::DISABLED));
         CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "Edit", "Undo"));
-        CHECK_FALSE(menu_item_enabled(editor, workspace, scope, "File", "Save scene"));
+        CHECK(menu_item_enabled(editor, workspace, scope, "File", "Save prefab"));
         (void) open_menu(editor, workspace, scope, "Play");
         const auto items = record.items();
         const auto play = std::ranges::find_if(items, [&](const kit::record_item &row) {
@@ -1431,6 +1431,147 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(menu_item_enabled(editor, workspace, scope, "File", "Save scene"));
         CHECK(context.undo().size() == steps);
         CHECK(context.scene_dirty());
+    }
+
+    TEST_CASE("editor_workspace - Back guards a changed prefab and Save rechecks the source after the question") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Lamp");
+        const auto made = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "Lamp"}}));
+        const auto path = editor.project_directory() / "assets/Lamp.prefab.json";
+        const auto before = editor_test::read_text_file(path);
+        auto &context = editor.context();
+        const auto steps = context.undo().size();
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        frame();
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(made.root()["uuid"].as_string()).value()));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        frame();
+        frame();
+        {
+            const prefab_target target(context, view.address());
+            REQUIRE(static_cast<bool>(target));
+            CONJURE_REQUIRE_OK(support::run_status(context, "entity.rename", core::json::object({
+              {"entity", view.selection.primary().to_string()}, {"name", "Bright"}
+            })));
+        }
+        CHECK(view.path.ends_with("Lamp*"));
+        REQUIRE(view.dirty);
+        const auto back = [&] {
+            press_escape(editor, workspace, scope);
+            REQUIRE(popup_open(editor, workspace, scope, "prefab_changes"));
+        };
+        const auto answer = [&](const char *key) {
+            click_dialog_button(editor, workspace, scope, "prefab_changes", key);
+        };
+        SUBCASE("Cancel keeps the edit and Don't Save leaves without writing") {
+            back();
+            answer("cancel");
+            REQUIRE(context.viewed_prefab() == &view);
+            CHECK(view.dirty);
+            CHECK(view.scene.name_of(view.root).view() == "Bright");
+            back();
+            answer("alternative");
+            CHECK_FALSE(context.viewed_prefab());
+            CHECK(editor_test::read_text_file(path) == before);
+            CHECK(context.undo().size() == steps);
+        }
+        SUBCASE("Keep Editing and cancelling a separate save leave the replacement alone") {
+            back();
+            editor_test::write_file_with_folders(path, before + "\n");
+            answer("confirm");
+            REQUIRE(popup_open(editor, workspace, scope, "prefab_changes"));
+            REQUIRE(view.conflict);
+            answer("cancel");
+            REQUIRE(context.viewed_prefab() == &view);
+            back();
+            answer("confirm");
+            answer("confirm");
+            answer("cancel");
+            REQUIRE(context.viewed_prefab() == &view);
+            CHECK(view.dirty);
+            CHECK(editor_test::read_text_file(path) == before + "\n");
+            CHECK_FALSE(std::filesystem::exists(path.parent_path() / "Lamp Copy.prefab.json"));
+            CHECK(context.undo().size() == steps);
+        }
+        SUBCASE("Save writes once and returns to the level") {
+            back();
+            answer("confirm");
+            CHECK_FALSE(context.viewed_prefab());
+            CHECK(editor_test::read_text_file(path).find("Bright") != std::string::npos);
+            CHECK(context.undo().size() == steps + 1);
+        }
+        SUBCASE("Ctrl+S and File Save address only the draft and an unchanged Save adds nothing") {
+            auto &io = ImGui::GetIO();
+            io.AddKeyEvent(shortcut_modifier(), true);
+            io.AddKeyEvent(ImGuiKey_S, true);
+            frame();
+            io.AddKeyEvent(ImGuiKey_S, false);
+            io.AddKeyEvent(shortcut_modifier(), false);
+            frame();
+            REQUIRE(context.viewed_prefab() == &view);
+            CHECK_FALSE(view.dirty);
+            CHECK(view.path.ends_with("Lamp"));
+            CHECK(editor_test::read_text_file(path).find("Bright") != std::string::npos);
+            CHECK(context.undo().size() == steps + 1);
+            click_menu(editor, workspace, scope, "File", "Save prefab");
+            CHECK(context.undo().size() == steps + 1);
+            click_menu(editor, workspace, scope, "Edit", "Undo");
+            REQUIRE(view.dirty);
+            CHECK(view.scene.name_of(view.root).view() == "Lamp");
+            click_menu(editor, workspace, scope, "File", "Save prefab");
+            CHECK_FALSE(view.dirty);
+            CHECK(context.undo().size() == steps + 2);
+        }
+        CHECK(context.scene_dirty());
+    }
+
+    TEST_CASE("editor_workspace - quit and project changes ask inside out and Cancel stops at the parent") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto make = [&](std::string_view name) {
+            const auto root = editor.create_entity(name);
+            const auto file = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", name}}));
+            return core::uuid::parse(file.root()["uuid"].as_string()).value();
+        };
+        const auto car = make("Car");
+        const auto wheel = make("Wheel");
+        const auto steps = context.undo().size();
+        imgui_frame_scope scope(math::vec2(1600.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto edit = [&](core::uuid id) {
+            CONJURE_REQUIRE_OK(context.open_prefab(id));
+            draw_frame(editor, workspace, scope);
+            const prefab_target target(context, context.viewed_prefab()->address());
+            REQUIRE(static_cast<bool>(target));
+            CONJURE_REQUIRE_OK(support::run_status(context, "entity.create", core::json::object({{"name", "New"}})));
+        };
+        edit(car);
+        edit(wheel);
+        SUBCASE("quit") {
+            CHECK(workspace.request_close(context));
+        }
+        SUBCASE("return to the start screen") {
+            workspace.request_start_screen(context);
+        }
+        draw_frame(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, "prefab_changes"));
+        click_dialog_button(editor, workspace, scope, "prefab_changes", "alternative");
+        REQUIRE(popup_open(editor, workspace, scope, "prefab_changes"));
+        REQUIRE(context.prefab_depth() == 1);
+        CHECK(context.viewed_prefab()->id == car);
+        click_dialog_button(editor, workspace, scope, "prefab_changes", "cancel");
+        draw_frame(editor, workspace, scope);
+        REQUIRE(context.prefab_depth() == 1);
+        CHECK(context.viewed_prefab()->dirty);
+        CHECK_FALSE(workspace.unsaved_prompt_pending());
+        CHECK(context.scene_dirty());
+        CHECK(context.undo().size() == steps);
     }
 
     TEST_CASE("editor_workspace - the nested arrow and Back keep each prefab's selection and view controls") {
@@ -1574,7 +1715,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(part.min == level.min);
             CHECK(part.max == level.max);
         };
-        same("##find_part", filter);
+        same("##filter", filter);
         same(inspector_panel::ENABLED_KEY, enabled);
         same("##name", name);
         same(inspector_panel::SETTINGS_KEY, settings);
@@ -1674,7 +1815,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(std::ranges::any_of(record.items(), [&](const kit::record_item &row) {
             return record.text_of(row) == view.path;
         }));
-        CHECK(std::ranges::any_of(record.items(), [&](const kit::record_item &row) {
+        CHECK_FALSE(std::ranges::any_of(record.items(), [&](const kit::record_item &row) {
             return record.text_of(row) == "Read-only";
         }));
         view.camera.orbit(0.3f, 0.2f);
@@ -1693,7 +1834,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
-    TEST_CASE("editor_workspace - prefab switches and the mesh picker keep their places but cannot edit") {
+    TEST_CASE("editor_workspace - prefab switches edit the draft and the mesh picker keeps its place") {
         editor_test::headless_editor editor = {};
         const auto cube = editor.ok("entity.create", core::json::object({{"kind", "cube"}}));
         const auto made = editor.ok("prefab.create", core::json::object({
@@ -1717,6 +1858,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 frame();
             }
         };
+        auto &draft = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
         for (const auto type : {"conjure.physics.box_collider", "conjure.renderer.mesh_renderer"}) {
             CAPTURE(type);
             const auto header = CONJURE_REQUIRE_NOT_NULL(record.find(type)).bounds;
@@ -1725,26 +1867,90 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 return item.kind == kit::widget_kind::CHECKBOX && header.contains(item.bounds.centre());
             });
             REQUIRE(box != items.end());
-            CHECK(box->has(kit::item_state_flags::DISABLED));
+            CHECK_FALSE(box->has(kit::item_state_flags::DISABLED));
             CHECK(box->bounds.centre().x < header.centre().x);
+            const auto component = context.components().find(core::string_id(type));
+            REQUIRE(draft.world.is_component_enabled(draft.root, component));
             click(box->bounds.centre());
+            CHECK_FALSE(draft.world.is_component_enabled(draft.root, component));
         }
         const auto mesh = CONJURE_REQUIRE_NOT_NULL(record.find("/mesh")).bounds;
         for (const auto key : {"slot_list", "slot_clear"}) {
             const auto &button = CONJURE_REQUIRE_NOT_NULL(record.find(key));
             CHECK(mesh.contains(button.bounds.centre()));
-            CHECK(button.has(kit::item_state_flags::DISABLED));
-            click(button.bounds.centre());
+            CHECK_FALSE(button.has(kit::item_state_flags::DISABLED));
         }
         CHECK(std::ranges::any_of(record.items(), [&](const kit::record_item &item) {
             return item.kind == kit::widget_kind::TEXT_FIELD && mesh.contains(item.bounds.centre()) &&
-              item.has(kit::item_state_flags::DISABLED) && record.text_of(item) == "cube.glb";
+              !item.has(kit::item_state_flags::DISABLED) && record.text_of(item) == "cube.glb";
         }));
+        CHECK(draft.history.size() == 2);
+        CHECK(draft.dirty);
+        click(CONJURE_REQUIRE_NOT_NULL(record.find("slot_list")).bounds.centre());
+        frame();
+        CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size > 0);
+        press_escape(editor, workspace, scope);
+        REQUIRE(context.viewed_prefab() == &draft);
         CHECK(context.undo().size() == depth);
         const auto header = CONJURE_REQUIRE_NOT_NULL(record.find("conjure.renderer.mesh_renderer")).bounds;
         click(header.centre());
         frame();
         CHECK(record.find("/mesh") == nullptr);
+    }
+
+    TEST_CASE("editor_workspace - imported model switches and mesh picker stay disabled") {
+        editor_test::headless_editor editor = {};
+        // One triangle with an embedded buffer: three u16 indices, then three POSITION vectors.
+        constexpr std::string_view TRIANGLE_GLTF = R"({
+  "asset": {"version": "2.0"},
+  "scene": 0,
+  "scenes": [{"nodes": [0]}],
+  "nodes": [{"mesh": 0, "name": "triangle"}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 1}, "indices": 0}]}],
+  "buffers": [{
+    "uri": "data:application/octet-stream;base64,AAABAAIAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAA=",
+    "byteLength": 44
+  }],
+  "bufferViews": [
+    {"buffer": 0, "byteOffset": 0, "byteLength": 6, "target": 34963},
+    {"buffer": 0, "byteOffset": 8, "byteLength": 36, "target": 34962}
+  ],
+  "accessors": [
+    {"bufferView": 0, "componentType": 5123, "count": 3, "type": "SCALAR", "max": [2], "min": [0]},
+    {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3", "max": [1, 1, 0], "min": [0, 0, 0]}
+  ]
+})";
+        auto &context = editor.context();
+        CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://triangle.gltf", TRIANGLE_GLTF));
+        const auto model = editor.ok("asset.import", core::json::object({{"source", "triangle.gltf"}}));
+        const auto made = editor.ok("prefab.create", core::json::object({{"asset", model.root()["uuid"]}}));
+        const auto id = core::uuid::parse(made.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        imgui_frame_scope scope(math::vec2(1600.0f, 1200.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        CONJURE_REQUIRE_OK(context.open_prefab(*id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        REQUIRE(view.fromModel);
+        std::vector<ecs::entity> parts = {};
+        view.scene.find_by_name(core::string_id("triangle"), parts);
+        REQUIRE_FALSE(parts.empty());
+        view.selected = parts.front();
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        const auto &record = uiKit.kit().record();
+        const auto header = CONJURE_REQUIRE_NOT_NULL(record.find("conjure.renderer.mesh_renderer")).bounds;
+        CHECK(std::ranges::any_of(record.items(), [&](const kit::record_item &item) {
+            return item.kind == kit::widget_kind::CHECKBOX && header.contains(item.bounds.centre()) &&
+              item.has(kit::item_state_flags::DISABLED);
+        }));
+        for (const auto key : {"slot_list", "slot_clear", "##name", inspector_panel::ADD_COMPONENT_KEY.data()}) {
+            CAPTURE(key);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(record.find(key)).has(kit::item_state_flags::DISABLED));
+        }
+        CHECK_FALSE(view.dirty);
+        CHECK_FALSE(view.history.can_undo());
     }
 #endif
 

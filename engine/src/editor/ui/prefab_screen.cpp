@@ -4,6 +4,7 @@
 #include "editor/core/prefab_view.h"
 #include "editor/core/scene_view.h"
 #include "editor/core/scene_view_items.h"
+#include "editor/ui/asset_picker.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/inspector_selection.h"
 #include "editor/ui/scene_picture.h"
@@ -13,6 +14,7 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/picker.h"
+#include "conjure/editor/ui/prompt.h"
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/ui/panels/hierarchy_panel.h"
 #include "conjure/editor/ui/panels/inspector_panel.h"
@@ -41,6 +43,10 @@ namespace conjure::editor::ui {
     }
 
     void request_prefab_view(editor_context &context, const core::uuid &id) {
+        if (auto *draft = context.editing_prefab()) {
+            draft->openChild = id;    // open only after the local target has released the context
+            return;
+        }
         auto &imports = context.imports();
         const auto *current = context.viewed_prefab();
         const auto address = current ? current->address() : prefab_address{};
@@ -72,7 +78,8 @@ namespace conjure::editor::ui {
         mPages.resize(context.prefab_depth());
         auto &current = mPages.back();
         if (!current || current->token != view.token) {
-            current = std::make_unique<page>();
+            current = std::make_unique<page>(mDrawers);
+            current->tree.cache().set_expanded(view.scene, view.root, true);
             current->token = view.token;
             current->hierarchy.set_expanded(view.scene, view.root, true);
         }
@@ -88,6 +95,30 @@ namespace conjure::editor::ui {
         auto &current = *mPages.back();
         if (!view || view->token != current.token) {
             return;     // Assets already opened the next document. Begin its panels together next frame.
+        }
+        if (view->writable && (name == "viewport" || name == "hierarchy" || name == "inspector")) {
+            const prefab_target target(context, view->address());
+            if (!target) {
+                return;
+            }
+            const kit::id_scope scope(view->token);
+            if (name == "hierarchy") {
+                current.tree.update(context);
+                current.tree.draw_contents(context, shell);
+            } else if (name == "inspector") {
+                current.inspector.draw_contents(context, shell);
+                if (current.inspector.mLocalPicker) {
+                    (void) current.inspector.mLocalPicker->end();
+                }
+            } else {
+                draw_path(*view);
+                draw_scene(context, *view, current.tree.cache());
+            }
+            view->selected = view->scene.find_guid(view->selection.primary());
+            if (!view->openChild.is_null()) {
+                mOpen = std::exchange(view->openChild, core::uuid{});
+            }
+            return;
         }
         if (name == "viewport") {
             const kit::id_scope scope(view->token);
@@ -126,10 +157,145 @@ namespace conjure::editor::ui {
         if (!view || view->token != mPages.back()->token) {
             return;
         }
-        if (mBack) {
-            context.leave_prefab();
+        if (mQuestion != question::NONE) {
+            answer(context);
+            return;
+        }
+        constexpr auto GLOBAL = kit::shortcut_route::GLOBAL;
+        const bool shortcut = kit::shortcut(platform::key::S, platform::key_modifier_flags::CONTROL, GLOBAL);
+        const bool undo = kit::shortcut(platform::key::Z, platform::key_modifier_flags::CONTROL, GLOBAL);
+        const bool redo = kit::shortcut(platform::key::Y, platform::key_modifier_flags::CONTROL, GLOBAL);
+        const bool keys = !mHadPopup && !context.scene_flying() && !kit::text_input_active();
+        const bool requested = std::exchange(mSave, false);
+        if (context.is_dragging() || view->history.has_transaction(0)) {
+            return;
+        }
+        if (mBack || mLeaveAll) {
+            mLeave = true;
+            if (view->dirty) {
+                ask(context, question::SAVE);
+            } else {
+                leave(context);
+            }
+        } else if ((requested || (keys && shortcut)) && (view->writable || view->dirty)) {
+            (void) save(context);
+        } else if (keys && (undo || redo) &&
+          (undo ? view->history.can_undo_locally() : view->history.can_redo_locally())) {
+            if (const prefab_target target(context, view->address()); target) {
+                (void) support::run_status(context, undo ? "history.undo" : "history.redo", core::json::object({}));
+            }
         } else if (!mOpen.is_null()) {
             request_prefab_view(context, mOpen);
+        }
+    }
+
+    namespace {
+        constexpr std::string_view DRAFT_QUESTION = "prefab_changes";
+    }
+
+    void prefab_screen::ask(editor_context &context, question kind) {
+        if (mQuestion == question::NONE) {
+            mAsked = context.viewed_prefab()->address();
+            kit::open_popup(DRAFT_QUESTION);
+        }
+        mQuestion = kind;
+    }
+
+    void prefab_screen::cancel() {
+        mLeave = false;
+        mLeaveAll = false;
+        mQuestion = question::NONE;
+        mProblem.clear();
+    }
+
+    void prefab_screen::leave(editor_context &context) {
+        release(context);
+        context.leave_prefab();
+        mLeave = false;
+        mQuestion = question::NONE;
+        mProblem.clear();
+    }
+
+    bool prefab_screen::save(editor_context &context, std::string_view path) {
+        auto &view = *context.viewed_prefab();
+        const auto saved = editor::support::save_view(context, view.address(), path);
+        if (!saved.has_value()) {
+            if (path.empty() && view.conflict) {
+                ask(context, question::CONFLICT);
+            } else {
+                mProblem = saved.get_error().message();
+                if (mQuestion == question::NONE) {
+                    ask(context, question::FAILURE);
+                }
+            }
+            return false;
+        }
+        if (mLeave) {
+            leave(context);
+        } else {
+            cancel();
+        }
+        return true;
+    }
+
+    void prefab_screen::answer(editor_context &context) {
+        auto &view = *context.viewed_prefab();
+        if (!kit::is_popup_open(DRAFT_QUESTION) || mAsked != view.address()) {
+            prompt::close(DRAFT_QUESTION);
+            cancel();
+            return;
+        }
+        const auto keep = [this] {
+            cancel();
+            return true;
+        };
+        if (mQuestion == question::SAVE) {
+            prompt dialog("Unsaved Changes");
+            string_builder line("Save your changes to ");
+            line.append_name(view.name, icons::of_asset(view.sourcePath));
+            dialog.add_text_line(std::move(line.append("?")));
+            dialog.add_problem(mProblem);
+            dialog.add_button("Save", button_look::PRIMARY, [&] { return save(context); });
+            dialog.add_button("Don't Save", button_look::PLAIN, [&] {
+                view.dirty = false;
+                leave(context);
+                return true;
+            });
+            dialog.add_button("Cancel", button_look::PLAIN, keep);
+            dialog.draw(DRAFT_QUESTION);
+        } else if (mQuestion == question::CONFLICT) {
+            prompt dialog(std::format("{} Changed on Disk", view.name), icons::IMPORTANT);
+            dialog.add_text_line("The file was changed outside this editor.");
+            dialog.add_text_line("Save your edits as a separate prefab, or keep editing.");
+            dialog.add_button("Save As...", button_look::PRIMARY, [&] {
+                mCopy = view.name + " Copy";
+                mProblem.clear();
+                mQuestion = question::COPY;
+                return false;
+            });
+            dialog.add_button("Keep Editing", button_look::PLAIN, keep);
+            dialog.draw(DRAFT_QUESTION);
+        } else if (mQuestion == question::COPY) {
+            prompt dialog("Save Prefab As");
+            dialog.add_text_field("Path in Assets", mCopy, [this](std::string_view value) {
+                mCopy = value;
+                mProblem.clear();
+            });
+            dialog.add_problem(mProblem);
+            dialog.add_button("Save", button_look::PRIMARY, [&] {
+                if (mCopy.empty()) {
+                    mProblem = "Enter a name for the new prefab.";
+                    return false;
+                }
+                return save(context, mCopy);
+            });
+            dialog.add_button("Cancel", button_look::PLAIN, keep);
+            dialog.draw(DRAFT_QUESTION);
+        } else {
+            prompt dialog("Could Not Save Prefab", icons::FAILED);
+            dialog.add_problem(mProblem);
+            dialog.add_button("Close", button_look::PLAIN, keep);
+            dialog.draw(DRAFT_QUESTION);
         }
     }
 
@@ -152,7 +318,8 @@ namespace conjure::editor::ui {
           .colour = kit::colour_token::MUTED,
           .align = kit::text_align::RIGHT,
         };
-        const f32 note = std::min(kit::measure(readOnly, metrics, tokens).x, path.width() * 0.5f);
+        const f32 note = view.writable ? 0.0f :
+          std::min(kit::measure(readOnly, metrics, tokens).x, path.width() * 0.5f);
         if (note > 0.0f) {
             const auto area = kit::rect{math::vec2(path.max.x - note, path.min.y), path.max};
             kit::label(readOnly, area);
@@ -171,12 +338,15 @@ namespace conjure::editor::ui {
         const auto paint = kit::painter::window();
         const kit::clip_scope clip(paint, path);
         const f32 icon = tokens.px(kit::metric::ICON);
-        const f32 width = metrics.measure(kit::type_role::HEADING, view.name).x;
+        const std::string_view names = view.path;
+        const auto split = names.rfind(" / ");
+        const auto label = split == std::string_view::npos ? names : names.substr(split + 3);
+        const f32 width = metrics.measure(kit::type_role::HEADING, label).x;
         const f32 last = path.max.x - width - icon - gap;
         const f32 y = kit::centre_in(path.min.y, path.height(), icon);
-        std::string_view names = view.path;
-        while (names.size() > view.name.size()) {
-            const auto part = names.substr(0, names.find(" / "));
+        std::string_view rest = names;
+        while (rest.size() > label.size()) {
+            const auto part = rest.substr(0, rest.find(" / "));
             const f32 end = path.min.x + metrics.measure(kit::type_role::CONTROL, part).x;
             if (end + 2.0f * gap + icon > last) {
                 break;
@@ -184,12 +354,12 @@ namespace conjure::editor::ui {
             paint.text_in(kit::type_role::CONTROL, path, kit::colour_token::MUTED, part);
             paint.icon("chevron.down", {end + gap, y}, icon, kit::colour_token::MUTED, kit::icon_turn::QUARTER);
             path.min.x = end + 2.0f * gap + icon;
-            names.remove_prefix(part.size() + 3);
+            rest.remove_prefix(part.size() + 3);
         }
         paint.icon("entity.prefab", {path.min.x, y}, icon, kit::colour_token::PREFAB);
         path.min.x += icon + gap;
         if (!path.empty()) {
-            paint.text_in(kit::type_role::HEADING, path, kit::colour_token::STRONG, view.name);
+            paint.text_in(kit::type_role::HEADING, path, kit::colour_token::STRONG, label);
         }
         (void) kit::tooltip(view.path);
     }
@@ -257,7 +427,9 @@ namespace conjure::editor::ui {
         }
         if (events.activate && *events.activate < rows.size()) {
             view.selected = rows[*events.activate].entity;
-            view.focus(view.selected);
+            if (!view.selected.is_null()) {
+                view.focus(view.selected);
+            }
         }
         if (events.open && *events.open < rows.size()) {
             const auto *instance = view.world.get<const scene::prefab_instance>(rows[*events.open].entity);
@@ -363,8 +535,9 @@ namespace conjure::editor::ui {
         panel.mRectSize = size;
         panel.mPicture->set_rectangle(origin, size);
         const bool twoD = view.mode == editor_context::view_mode::TWO_D;
-        const auto guid = view.scene.guid_of(view.selected).value_or(core::uuid{});
-        if (view.selection.primary() != guid) {
+        if (!view.writable && !view.selected.is_null() &&
+          view.scene.find_guid(view.selection.primary()) != view.selected) {
+            const auto guid = view.scene.guid_of(view.selected).value_or(core::uuid{});
             view.selection.set(std::array{guid});
             view.selection.rebuild(view.scene);
         }
@@ -390,7 +563,9 @@ namespace conjure::editor::ui {
             outline->members.push_back(selected);
             mOutline = std::move(outline);
         }
-        camera.outline = mOutline;
+        if (!view.selected.is_null()) {
+            camera.outline = mOutline;
+        }
         if (panel.mPicture->render(context.renderer(), camera)) {
             context.submit_prefab_view();
         }
@@ -406,8 +581,15 @@ namespace conjure::editor::ui {
           .backdrop = kit::picture_backdrop::NONE, .input = kit::picture_input::SURFACE,
         }, area);
         const bool popup = kit::any_popup_open();
+        bool usingTool = false;
+        if (view.writable) {
+            if (!popup && !context.scene_flying()) {
+                panel.handle_tool_shortcuts();
+            }
+            usingTool = panel.draw_gizmo(context) || panel.gizmo().is_over() || panel.gizmo().is_dragging();
+        }
         using kit::mouse_button;
-        if (!popup && surface.hovered && kit::mouse_clicked(mouse_button::LEFT)) {
+        if (!popup && !usingTool && surface.hovered && kit::mouse_clicked(mouse_button::LEFT)) {
             kit::focus_window();
             if (!twoD && has_flag(kit::modifiers_held(), platform::key_modifier_flags::ALT)) {
                 panel.begin_orbit(context, false);
@@ -425,6 +607,8 @@ namespace conjure::editor::ui {
                 }
                 if (hit) {
                     view.selected = view.scene.find_guid(*hit);
+                    view.selection.set(std::array{*hit});
+                    view.selection.rebuild(view.scene);
                     cache.reveal(view.scene, view.selected);
                 }
             }
@@ -432,7 +616,9 @@ namespace conjure::editor::ui {
         panel.handle_camera_input(context, surface.hovered, surface.held);
         if (!popup && !context.scene_flying() && !kit::text_input_active() && kit::window_focused() &&
             kit::key_pressed(platform::key::F, true)) {
-            view.focus(view.selected);
+            if (!view.selected.is_null()) {
+                view.focus(view.selected);
+            }
         }
         panel.draw_overlays(context, area, surface.hovered);
     }

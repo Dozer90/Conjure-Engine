@@ -2139,7 +2139,8 @@ namespace conjure::editor::ui {
             const kit::rect revertSlot{actions.min, math::vec2(actions.min.x + half, actions.max.y)};
             const kit::rect applySlot{math::vec2(actions.max.x - half, actions.min.y), actions.max};
             const kit::id_scope prefabOwner(mActionScope);
-            const kit::disabled_scope incomplete(prefabIncomplete || mSelection != nullptr);
+            const bool insideSource = context.editing_prefab() != nullptr;
+            const kit::disabled_scope incomplete(insideSource || prefabIncomplete || mSelection != nullptr);
             {
                 // An unloaded prefab can still be loaded by prefab.revert. An incomplete copy cannot be used.
                 const bool nothing = overrides.has_value() && *overrides == 0;
@@ -2154,6 +2155,7 @@ namespace conjure::editor::ui {
                 }
                 (void) kit::tooltip(
                   mSelection ? SINGLE_OBJECT_HINT :
+                  insideSource ? "Return to the scene to revert an instance." :
                   prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
                   nothing ? "Nothing to revert: the instance is as its prefab has it" :
                             "Put the instance back as its prefab has it, dropping its overrides"
@@ -2163,7 +2165,8 @@ namespace conjure::editor::ui {
             if (kit::button(APPLY_PREFAB_KEY, apply, applySlot)) {
                 apply_prefab(context, guid);
             }
-            (void) kit::tooltip(mSelection ? SINGLE_OBJECT_HINT : prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
+            (void) kit::tooltip(insideSource ? "Open this prefab to edit its source." :
+              mSelection ? SINGLE_OBJECT_HINT : prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
               "Write this instance's changes back into its prefab");
         }
         if (problemHeight > 0.0f) {

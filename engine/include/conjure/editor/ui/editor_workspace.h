@@ -270,6 +270,7 @@ namespace conjure::editor::ui {
             status_bar mStatusBar = {};
             start_screen mStartScreen = {};
             std::unique_ptr<prefab_screen> mPrefabScreen{};
+            std::optional<pending_action> mAfterPrefab = {};
             std::optional<pending_action> mPending = std::nullopt;  // what a scene, export or import question holds
             std::vector<std::string> mSceneList = {};   // project.list_scenes, read when Open scene opens
             std::vector<std::string> mPanelsToHide = {};    // the Window menu's hides, done once the panels drew

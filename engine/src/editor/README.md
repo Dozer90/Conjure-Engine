@@ -517,10 +517,15 @@ again and advances the draft's baseline only when the transaction succeeds. Each
 own `draft_watch`. Start it before loading the document's assets. At a safe editing frame, `tick_draft`
 can apply one completed batch to that document even when another has already followed the same assets.
 
-Use a short prefab_target scope for commands on the visible source. It checks the asset, view token, and
+Use a short `prefab_target` scope for commands on the visible source. It checks the asset, view token, and
 revision before directing the editor's scene, selection, events, and history to that document. The same guard
 covers the commands inside batches and replay. Only the project stack records the file change. The local
 stack remembers the actual saved entry so a new branch at the same depth still counts as an edit.
+
+Back and project changes resolve each dirty prefab from the inside out. A new source at Save As uses
+Create's file pair transaction. Unchanged copies in the level still refer to the old source. File Recovery
+keeps a separate lock and deadline for each draft, including a parked parent. It compares the original
+asset, source bytes, and nested versions before allowing Save to the same file.
 
 After a code module change, a failed reread can leave a prefab resident without some component values
 (#376). The Inspector hides the override count even if it cached one at the same version. Revert and Apply

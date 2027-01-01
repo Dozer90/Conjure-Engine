@@ -36,6 +36,7 @@ namespace conjure::editor::ui {
 
     class CONJURE_API editor_panel {
         friend class editor_workspace;
+        friend class prefab_screen;
         private:
             kit::panel_chrome mChrome;
             asset_picker *mSharedPicker = nullptr;

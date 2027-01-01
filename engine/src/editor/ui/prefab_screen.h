@@ -1,6 +1,10 @@
 #pragma once
 
+#include "editor/core/prefab_view.h"
+
 #include "conjure/editor/ui/hierarchy_cache.h"
+#include "conjure/editor/ui/panels/hierarchy_panel.h"
+#include "conjure/editor/ui/panels/inspector_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
 #include "conjure/editor/ui/property_drawer.h"
 
@@ -35,24 +39,45 @@ namespace conjure::editor::ui {
     class prefab_screen {
         private:
             struct page {
+                explicit page(const property_drawer_registry &drawers) : inspector(drawers) {}
+                hierarchy_panel tree = {};
+                inspector_panel inspector;
                 u64 token = 0;
                 hierarchy_cache hierarchy = {};
                 std::string search = {};
             };
 
+            property_drawer_registry mDrawers = {};
             std::vector<std::unique_ptr<page>> mPages = {};
             viewport_panel mViewport = {};
-            property_drawer_registry mDrawers = {};
             std::shared_ptr<const renderer::selection_outline> mOutline = {};
             core::uuid mOpen = {};
             bool mHadPopup = false;
             bool mBack = false;
             bool mDrawn = false;
+            bool mSave = false;
+            bool mLeave = false;
+            bool mLeaveAll = false;
+            enum class question : u8 { NONE, SAVE, CONFLICT, COPY, FAILURE };
+            question mQuestion = question::NONE;
+            prefab_address mAsked = {};
+            std::string mProblem = {};
+            std::string mCopy = {};
+
+            void ask(editor_context &context, question kind);
+            void answer(editor_context &context);
+            bool save(editor_context &context, std::string_view path = {});
+            void leave(editor_context &context);
+            void cancel();
 
         public:
             [[nodiscard]] bool begin(editor_context &context);
             void draw(editor_context &context, std::string_view name, kit::panel_shell &shell);
             void finish(editor_context &context);
+            [[nodiscard]] gizmo_controller &gizmo() { return mViewport.gizmo(); }
+            void request_save() { mSave = true; }
+            void request_exit() { mLeaveAll = true; }
+            [[nodiscard]] bool exiting() const { return mLeaveAll; }
             void release(editor_context &context);
 
         private:

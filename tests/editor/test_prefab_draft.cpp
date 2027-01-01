@@ -283,6 +283,7 @@ TEST_SUITE("editor/prefab_draft") {
         editor_test::write_file_with_folders(edit.path, "Changed outside");
         CHECK_FALSE(editor::support::save_view(context, address).has_value());
         REQUIRE(view.conflict);
+        CHECK_FALSE(editor::support::save_view(context, address, "Wheel").has_value());
         const auto taken = edit.path.parent_path() / "Other.prefab.json";
         editor_test::write_file_with_folders(taken, "Another save");
         CHECK_FALSE(editor::support::save_view(context, address, "Other").has_value());
@@ -466,6 +467,53 @@ TEST_SUITE("editor/prefab_draft") {
         CHECK(parent.scene.name_of(parent.root).view() == "Car");
         CHECK(parent.world.entity_count() == 3);
         CHECK_FALSE(parent.dirty);
+    }
+
+    TEST_CASE("prefab edit - saving Wheel twice then dropping Car gives the level two exact file steps") {
+        wheel_editor edit;
+        auto &context = edit.context;
+        const auto car = import_file(edit.host, containing("Car", 20, edit.id));
+        const auto carPath = edit.path.parent_path() / "Car.prefab.json";
+        const auto original = editor_test::read_text_file(carPath);
+        const auto parked = core::uuid::parse(edit.host.create_entity("Untouched")).value();
+        context.selection().set(std::span(&parked, 1));
+        context.selection().rebuild(context.scene());
+        const auto level = context.write_scene();
+        CONJURE_REQUIRE_OK(level);
+        const auto position = context.camera().position();
+        const auto count = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(car));
+        (void) local(context, "entity.rename", named(core::uuid(1, 20).to_string(), "Outer"));
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        const auto child = [&](std::string_view name) {
+            (void) local(context, "entity.rename", named(core::uuid(1, 10).to_string(), name));
+            CONJURE_REQUIRE_OK(editor::support::save_view(context, context.viewed_prefab()->address()));
+            return editor_test::read_text_file(edit.path);
+        };
+        const auto first = child("First");
+        const auto second = child("Second");
+        REQUIRE(first != second);
+        context.leave_prefab();
+        auto &parent = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        CHECK(parent.path.ends_with("Car*"));
+        CHECK(parent.scene.name_of(parent.root).view() == "Outer");
+        parent.dirty = false;      // confirmed Don't Save
+        context.leave_prefab();
+        REQUIRE_FALSE(context.viewed_prefab());
+        REQUIRE(context.undo().size() == count + 2);
+        (void) edit.host.ok("history.undo");
+        CHECK(editor_test::read_text_file(edit.path) == first);
+        (void) edit.host.ok("history.undo");
+        CHECK(editor_test::read_text_file(edit.path) == edit.before);
+        (void) edit.host.ok("history.redo");
+        CHECK(editor_test::read_text_file(edit.path) == first);
+        (void) edit.host.ok("history.redo");
+        CHECK(editor_test::read_text_file(edit.path) == second);
+        CHECK(editor_test::read_text_file(carPath) == original);
+        CHECK(context.scene_dirty());
+        CHECK(context.write_scene().value() == level.value());
+        CHECK(context.selection().primary() == parked);
+        CHECK(context.camera().position() == position);
     }
 
     TEST_CASE("prefab edit - an atomic batch rolls back without changing level or draft history") {

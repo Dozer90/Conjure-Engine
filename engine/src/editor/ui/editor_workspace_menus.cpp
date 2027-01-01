@@ -708,9 +708,11 @@ namespace conjure::editor::ui {
     }
 
     bool editor_workspace::request_close(editor_context &context) {
-        // No preview edits to resolve. Show any normal save question over the level it belongs to.
-        while (context.viewed_prefab()) {
-            context.leave_prefab();
+        if (context.viewed_prefab()) {
+            if (!mAfterPrefab) {
+                request_quit(context);
+            }
+            return true;
         }
         if (mPending.has_value() || mSaveAsPending) {
             // A question is up already: the user answers it first.
@@ -802,6 +804,17 @@ namespace conjure::editor::ui {
     }
 
     core::result<void> editor_workspace::guard_action(editor_context &context, pending_action action) {
+        if (context.viewed_prefab()) {
+            if (!ends_engine(action.kind) || mAfterPrefab) {
+                return core::make_error(core::error_code::INVALID_STATE, "Finish editing the prefab first.");
+            }
+            if (!mPrefabScreen) {
+                mPrefabScreen = std::make_unique<prefab_screen>();
+            }
+            mAfterPrefab = std::move(action);
+            mPrefabScreen->request_exit();
+            return core::status::success();
+        }
         const bool replacesScene = action.kind == pending_kind::OPEN_SCENE || action.kind == pending_kind::NEW_SCENE;
         if (replacesScene && context.is_dragging()) {
             return grouped_change_open();
@@ -1116,7 +1129,6 @@ namespace conjure::editor::ui {
             mRecentPaths.clear();
             return;
         }
-        const kit::disabled_scope readOnly(prefab_menu_notice(context));
         if (item("New project...", {}, canSwitch)) {
             open_dialog(context, dialog_kind::NEW_PROJECT);
         }
@@ -1156,6 +1168,18 @@ namespace conjure::editor::ui {
             request_start_screen(context);
         }
         kit::menu_separator();
+        if (const auto *view = context.viewed_prefab()) {
+            if (item("Save prefab", "Ctrl+S", view->writable || view->dirty)) {
+                if (mPrefabScreen) {
+                    mPrefabScreen->request_save();
+                }
+            }
+            kit::menu_separator();
+            if (item("Quit")) {
+                request_quit(context);
+            }
+            return;
+        }
         if (item("New scene", {}, canOpenScene)) {
             request_new_scene(context);
         }
@@ -1224,6 +1248,16 @@ namespace conjure::editor::ui {
         const bool anyItem = any_enabled({canUndo, canRedo, hasScene, canDelete, true});
         const kit::menu menu("Edit", {.label = "Edit", .enabled = anyItem});
         if (!menu.open()) {
+            return;
+        }
+        if (const auto *view = context.viewed_prefab(); view && view->writable) {
+            const prefab_target target(context, view->address());
+            if (item("Undo", "Ctrl+Z", target && view->history.can_undo_locally())) {
+                fire_menu_item(context, UNDO_ITEM);
+            }
+            if (item("Redo", "Ctrl+Y", target && view->history.can_redo_locally())) {
+                fire_menu_item(context, REDO_ITEM);
+            }
             return;
         }
         const kit::disabled_scope readOnly(prefab_menu_notice(context));

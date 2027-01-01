@@ -435,7 +435,10 @@ namespace conjure::editor::ui {
         submit_dockspace();
         // The bars after the dockspace: each side bar reserves its strip of the work area from the next frame on.
         draw_menu_bar(context);
-        mToolbar.draw(context, scene_gizmo());
+        if (context.viewed_prefab() && !mPrefabScreen) {
+            mPrefabScreen = std::make_unique<prefab_screen>();
+        }
+        mToolbar.draw(context, mPrefabScreen && context.viewed_prefab() ? &mPrefabScreen->gizmo() : scene_gizmo());
         syncText();     // the menu or toolbar can start or stop Play before the Inspector draws
         if (context.safe_mode()) {
             const kit::disabled_scope locked(context.viewed_prefab() != nullptr);
@@ -454,9 +457,6 @@ namespace conjure::editor::ui {
             // Leave edits, selection, the camera and all other panel state on the level.
             mDroppedFiles.clear();
             mDropWaitFrames = 0;
-            if (!mPrefabScreen) {
-                mPrefabScreen = std::make_unique<prefab_screen>();
-            }
             const bool opening = mPrefabScreen->begin(context);
             if (opening) {
                 // An asset's Properties may be in front of the Inspector when opened from Assets.
@@ -482,7 +482,20 @@ namespace conjure::editor::ui {
             draw_prompts();
             paint_dock_chrome();
             retire_closed_tabs();
+            if (kit::require_kit().edits().holds_value()) {
+                mValueMoment = context.moment();
+                context.set_value_drag(true);
+            }
             mPrefabScreen->finish(context);
+            if (mAfterPrefab && !mPrefabScreen->exiting()) {
+                mAfterPrefab.reset();      // cancelled at any depth
+            } else if (mAfterPrefab && !context.viewed_prefab()) {
+                auto action = *std::exchange(mAfterPrefab, std::nullopt);
+                const auto next = guard_action(context, std::move(action));
+                if (!next.has_value()) {
+                    show_message(next.get_error().message());
+                }
+            }
             ++mFramesDrawn;
             return;
         }

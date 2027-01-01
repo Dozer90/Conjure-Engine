@@ -457,8 +457,13 @@ namespace conjure::editor::ui {
             return;
         }
         if (events.activate.has_value() && *events.activate > 0 && *events.activate - 1 < rows.size()) {
-            const std::string guid = guid_text(scene, rows[*events.activate - 1].entity);
-            support::fire_command(context, "view.focus", core::json::object({{"entity", guid}}));
+            const auto entity = rows[*events.activate - 1].entity;
+            if (auto *draft = context.editing_prefab()) {
+                draft->focus(entity);
+            } else {
+                const std::string guid = guid_text(scene, entity);
+                support::fire_command(context, "view.focus", core::json::object({{"entity", guid}}));
+            }
         }
         if (events.drop.has_value()) {
             apply_drop(context, *events.drop);
@@ -474,7 +479,12 @@ namespace conjure::editor::ui {
         const std::span<const hierarchy_row> rows = mCache.rows();
         const kit::edit_session::scene_scope sceneEdits(kit::require_kit().edits());
         // The scene's own heading row first, then the cache's rows one deeper while the scene row is expanded.
-        const usize count = mSceneExpanded ? rows.size() + 1 : 1;
+        // A draft has no extra scene heading. Keep the existing action indices (one-based)
+        // at the boundary so keyboard navigation, drag/drop, selection and rename agree.
+        const bool draft = context.editing_prefab() != nullptr;
+        const usize heading = draft ? 0 : 1;
+        const usize skip = 1 - heading;
+        const usize count = mSceneExpanded ? rows.size() + heading : heading;
         // The keyboard never lands on the scene's row, which is no entity: Up from the first root, Home and Page Up
         // stop at the first root, so a Shift range reaches it and a plain move never empties the selection.
         const kit::tree_view_props props = {
@@ -482,9 +492,9 @@ namespace conjure::editor::ui {
           .multiSelect = true,
           .dragDrop = true,
           .keyed = true,
-          .firstKeyRow = 1,
+          .firstKeyRow = heading,
         };
-        kit::tree_view tree(TREE_KEY, props);
+        kit::tree_view tree(draft ? "prefab_hierarchy" : TREE_KEY, props);
         // The child window's content origin includes its scroll. The heading and the space below the rows
         // both place at scene root. Use the tree's normal markers, without starting a reparent of its own.
         const auto asset = dragged_asset();
@@ -496,8 +506,8 @@ namespace conjure::editor::ui {
             if (rowAt >= 0.0f && rowAt < static_cast<f32>(count)) {
                 const usize index = static_cast<usize>(rowAt);
                 tree.preview_drop(index, kit::drop_place::INSIDE);
-                if (index > 0) {
-                    placement.parent = scene.guid_of(rows[index - 1].entity).value_or(core::uuid{});
+                if (index >= heading) {
+                    placement.parent = scene.guid_of(rows[index - heading].entity).value_or(core::uuid{});
                 }
             } else {
                 tree.preview_drop(kit::NO_VIEW_ROW, kit::drop_place::END);
@@ -512,7 +522,7 @@ namespace conjure::editor::ui {
             const std::optional<usize> row = target.is_null() ? std::nullopt : mCache.find_row(target);
             if (row.has_value() && mSceneExpanded) {
                 revealRow = *row + 1;
-                tree.reveal(revealRow);
+                tree.reveal(revealRow - skip);
             } else {
                 // Gone, filtered out or collapsed away under the scene's row: nothing to scroll to.
                 mScrollTarget = {};
@@ -523,7 +533,7 @@ namespace conjure::editor::ui {
               mRenameSession == context.play().session_changes();
             const usize row = sameScene ? renamed_row() : rows.size();
             if (row < rows.size() && mSceneExpanded) {
-                tree.rename(row + 1, mRenameBuffer, mRenameStart);
+                tree.rename(row + heading, mRenameBuffer, mRenameStart);
             } else {
                 // Its row went (destroyed, collapsed away, filtered out): the rename ends without a change.
                 mRenaming = {};
@@ -567,8 +577,8 @@ namespace conjure::editor::ui {
         const bool playing = !context.play().is_editing();
 
         while (tree.step()) {
-            const usize first = tree.first();
-            const usize last = tree.last();
+            const usize first = tree.first() + skip;
+            const usize last = tree.last() + skip;
             if (last > 1) {
                 // Refreshed in place for the rows this run shows: 'rows' stays valid and sees the new names.
                 mCache.refresh_labels(scene, context.selection(), first == 0 ? 0 : first - 1, last - 1);
@@ -608,8 +618,9 @@ namespace conjure::editor::ui {
                 row.icon = type_icon(context, entry, iconIds);
                 row.iconSpace = true;
                 row.key = entry.entity.to_u64();
-                row.parent = entry.parent == NO_HIERARCHY_PARENT ? 0 : static_cast<usize>(entry.parent) + 1;
-                row.depth = static_cast<u16>(std::min<u32>(entry.depth + 1u, 0xFFFFu));
+                row.parent = entry.parent == NO_HIERARCHY_PARENT ? (draft ? kit::NO_VIEW_ROW : 0) :
+                  static_cast<usize>(entry.parent) + heading;
+                row.depth = static_cast<u16>(std::min<u32>(entry.depth + (draft ? 0u : 1u), 0xFFFFu));
                 row.hasChildren = has_flag(entry.flags, hierarchy_row_flags::HAS_CHILDREN);
                 row.expanded = has_flag(entry.flags, hierarchy_row_flags::EXPANDED);
                 row.selected = has_flag(entry.flags, hierarchy_row_flags::SELECTED);
@@ -629,7 +640,7 @@ namespace conjure::editor::ui {
                 if (!dragged.is_null() && lies_under(rows, cacheIndex, dragged)) {
                     row.drops = kit::tree_drop_flags::NONE;
                 }
-                tree.row(index, row);
+                tree.row(index - skip, row);
             }
         }
 
@@ -645,6 +656,28 @@ namespace conjure::editor::ui {
             mDragMoment = context.moment();
         }
         events = tree.events();
+        if (draft) {
+            const auto adjust = [](usize &row) {
+                if (row != kit::NO_VIEW_ROW) {
+                    ++row;
+                }
+            };
+            if (events.select) {
+                adjust(events.select->row);
+            }
+            if (events.toggle) {
+                adjust(events.toggle->row);
+            }
+            if (events.drop) {
+                adjust(events.drop->source);
+                adjust(events.drop->target);
+            }
+            for (auto *row : {&events.open, &events.activate, &events.context}) {
+                if (row->has_value()) {
+                    adjust(**row);
+                }
+            }
+        }
         keys = tree.has_keyboard();
         if (asset.has_value() && pointer.has_value() && kit::mouse_released(kit::mouse_button::LEFT)) {
             kit::focus_window();            // from Assets, whose Del would delete the file just dropped
