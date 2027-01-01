@@ -71,6 +71,23 @@ press **Play**, then click inside the **Game** panel so that the game gets the k
 either game to restart the open scene. If you've never saved the scene, the Console asks you to save it
 first and the game keeps running.
 
+#### Example Projects
+
+To start with a working game, choose **Example Projects** on the start screen. Beside **Grid Sweeper**,
+choose **Download**. You can switch tabs or create a project while it downloads. **Cancel** or closing
+the editor stops an unfinished download.
+
+When you see **Installed**, choose **New Project...** to select the game as your template. Give your copy
+a name and location, then choose **Create**. To build it yourself instead, start with
+[First Flight Project](grid-sweeper-first-flight-project.md).
+
+To take just part of the game, choose **Empty** and expand **Grid Sweeper** under **Starter Content**.
+Tick a group or individual items. A dash means some items are selected. Grey ticks show what your
+choices need. For example, choosing **Cell** also includes its **Relay** picture.
+
+To remove the installed example, right-click its entry and choose **Uninstall**. With the button focused,
+the Menu key or **Shift+F10** opens the same menu. Your projects keep their copies.
+
 ### While your files are imported
 
 Before the editor can use a file, it imports it: it makes a version of the file that the engine reads quickly. It does
