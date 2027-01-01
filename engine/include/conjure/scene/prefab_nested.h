@@ -435,6 +435,19 @@ namespace conjure::scene {
     };
 
     /// <summary>
+    /// A prefab open for editing. 'bytes' and 'tree' are the source as read or last saved. Instantiate its
+    /// archive once in an empty scene with guid_policy::KEEP. 'kept' is the private scene's working text,
+    /// including the versions of its nested copies. Following a copy may change it without changing 'bytes'.
+    /// </summary>
+    struct prefab_draft {
+        assets::asset_id id = {};
+        std::string bytes = {};
+        std::shared_ptr<const joined_tree> tree = {};
+        scene_text kept = {};
+        std::string normalised = {};       // only when the source differs from the current writer's spelling
+    };
+
+    /// <summary>
     /// The "version" of a scene or prefab text, after its "format" was checked. BAD_FORMAT, UNSUPPORTED_VERSION.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<u32> read_file_version(const core::json::value &in);
@@ -614,6 +627,29 @@ namespace conjure::scene {
       std::string_view fileName,
       const prefab_lookup &inner,
       const ecs::component_registry &registry
+    );
+
+    /// <summary>
+    /// Joins a source of either version, keeping the exact bytes for conflict detection and Undo. The lookup
+    /// supplies complete, acyclic dependencies. A missing or circular copy cannot stand in for an editable part.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<prefab_draft> read_prefab_draft(
+      const assets::asset_id &id,
+      std::string bytes,
+      std::string_view fileName,
+      const prefab_lookup &inner,
+      const ecs::component_registry &registry
+    );
+
+    /// <summary>
+    /// Captures the isolated scene as one prefab and checks the result by joining it again. The original root
+    /// must still be the sole root. Adopt the returned draft only after its bytes have been saved successfully.
+    /// No file or live entity changes here.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<prefab_draft> write_prefab_draft(
+      const scene &source,
+      const prefab_draft &draft,
+      const prefab_lookup &inner
     );
 
     /// <summary>

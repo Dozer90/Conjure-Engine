@@ -199,6 +199,10 @@ changed yet), one `.cpp` per public header.
   the result of replaying previous changes with the current part. Entity fields compare by resolved target.
   The serializer's `keyedList` hook supplies entry keys and class defaults without a dependency on scripting.
   The functions operate on JSON in memory. They do not change the scene or prefab file format.
+- **Editing a Prefab.** `read_prefab_draft` keeps the source bytes and the nested versions shown in a private
+  scene. Instantiate its archive once with `guid_policy::KEEP`. `write_prefab_draft` captures against those
+  versions and checks the joined result against the live parts before the editor publishes it. The root stays
+  an own part. Only the private scene needs a list of member guids. A save with no edits keeps the original bytes.
 - **Files From Before Version 2.** A prefab file from before version 2 that holds copies is tied to their
   prefabs when it loads (`older_file_text`): its entries are matched, written as a text of today that shows
   the same, and joined. So its parts have the names a file of today gives them, and a scene can name them.

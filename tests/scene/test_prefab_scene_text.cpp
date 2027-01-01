@@ -341,6 +341,164 @@ namespace {
 
 TEST_SUITE("scene/prefab_scene_text") {
 
+    TEST_CASE("prefab draft - save keeps the original root, nested ownership, waiting changes and references") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        const auto loaded = fixture.assets.load_blocking(asset(1));
+        CONJURE_REQUIRE_OK(loaded);
+        const auto prefabs = scene::published_prefabs(&fixture.assets);
+        auto file = car();
+        file.entities.front().components = text(named_link("body", FIRST));
+        file.entities.front().components.set("Game.Unknown", text(R"({"key":42})"));
+        file.references.push_back({FIRST, at({11, 2})});
+        file.oldIds.push_back({at({97}), at({11, 2})});
+        file.changes.push_back(moved({11, 3}, under({11, 41})));
+        file.changes.push_back(values({11, 2}, R"({"test.speed:off":{"add":{}}})"));
+        const std::string original = "\xEF\xBB\xBF  " + text_of(file);
+        const auto opened = scene::read_prefab_draft(asset(2), original, "Car", prefabs, fixture.registry);
+        CONJURE_REQUIRE_OK(opened);
+        const auto &draft = opened.value();
+        CHECK(draft.id == asset(2));
+        CHECK(draft.bytes == original);
+        REQUIRE(draft.tree != nullptr);
+        REQUIRE(draft.tree->waiting.size() == 1);
+        REQUIRE(draft.kept.switches.size() == 1);
+        REQUIRE(draft.kept.joinedWith.size() == 1);
+        auto &source = fixture.active();
+        ecs::entity root = {};
+        CONJURE_REQUIRE_OK(source.instantiate_archive(
+          draft.tree->archive, 1, {.guids = scene::guid_policy::KEEP}, std::span(&root, 1)
+        ));
+        CHECK(guid_of(fixture, root) == id(10));
+        CHECK_FALSE(fixture.world.has<scene::prefab_instance>(root));
+        const auto front = only_child(fixture, root);
+        const auto rim = child_named(fixture, front, "rim");
+        REQUIRE_FALSE(rim.is_null());
+        CHECK(holder_of(fixture, root).other == rim);
+        CHECK(scene::prefab::link_owner(source, rim) == front);
+        const auto first = scene::write_prefab_draft(source, draft, prefabs);
+        CONJURE_REQUIRE_OK(first);
+        CHECK(first.value().bytes == original);
+        REQUIRE(first.value().kept.file.guids.size() == 2);
+        CHECK(first.value().kept.file.guids.front().part == at({11, 2}));
+        CHECK(first.value().kept.file.guids.front().guid == guid_of(fixture, rim));
+        auto interrupted = draft;
+        interrupted.kept.released.push_back("test.speed");
+        CONJURE_CHECK_ERROR(
+          scene::write_prefab_draft(source, interrupted, prefabs), scene::scene_error::PREFAB_NOT_LOADED
+        );
+
+        // The wheel on disk has since changed. Compare against what was opened, never against the new wheel.
+        publish(fixture, 1, faster_wheel(4.0f));
+        CONJURE_REQUIRE_OK(source.set_name(root, core::string_id("chassis")));
+        const auto saved = scene::write_prefab_draft(source, draft, prefabs);
+        CONJURE_REQUIRE_OK(saved);
+        const auto changed = read(saved.value().bytes);
+        CHECK(changed.kind == scene::prefab_file_kind::PREFAB);
+        CHECK(changed.name == file.name);
+        CHECK(changed.guids.empty());
+        REQUIRE(changed.entities.size() == 1);
+        CHECK(changed.entities.front().guid == id(10));
+        const auto components = changed.entities.front().components.root();
+        CHECK(components["conjure.scene.name"]["value"].as_string() == "chassis");
+        CHECK(components["Game.Unknown"]["key"].as_u64() == 42);
+        REQUIRE(changed.instances.size() == 1);
+        CHECK(changed.instances.front().guid == id(11));
+        CHECK(changed.instances.front().prefab == asset(1));
+        REQUIRE(changed.oldIds.size() == 1);
+        CHECK(changed.oldIds.front().was == at({97}));
+        CHECK(changed.oldIds.front().now == at({11, 2}));
+        REQUIRE(changed.references.size() == 1);
+        CHECK(changed.references.front().number == FIRST);
+        CHECK(changed.references.front().part == at({11, 2}));
+        const auto &edit = CONJURE_REQUIRE_NOT_NULL(change_at(changed, at({11, 2})));
+        CHECK(edit.components.root().contains("test.speed:off"));
+        CHECK_FALSE(edit.components.root().contains("test.speed"));
+        const auto &waiting = CONJURE_REQUIRE_NOT_NULL(change_at(changed, at({11, 3})));
+        REQUIRE(waiting.place.has_value());
+        CHECK(waiting.place->parent == at({11, 41}));
+        CHECK(draft.bytes == original);
+        CHECK(speed_of(fixture, rim) == 2.0f);
+
+        CONJURE_REQUIRE_NOT_NULL(fixture.world.get<test_speed>(rim)).value = 8.0f;
+        const auto second = scene::write_prefab_draft(source, saved.value(), prefabs);
+        CONJURE_REQUIRE_OK(second);
+        const auto edited = read(second.value().bytes);
+        const auto &speed = CONJURE_REQUIRE_NOT_NULL(change_at(edited, at({11, 2})));
+        CHECK(speed.components.root()["test.speed"]["set"]["value"].as_f64() == 8.0);
+        const auto reopened =
+          scene::read_prefab_draft(asset(2), second.value().bytes, "Car", prefabs, fixture.registry);
+        CONJURE_REQUIRE_OK(reopened);
+        CHECK(reopened.value().tree->table.size() == draft.tree->table.size());
+    }
+
+    TEST_CASE("prefab draft - an older source stays byte exact until a real edit") {
+        scene_fixture fixture = {};
+        const auto components = core::json::object({
+          {"conjure.scene.guid", core::json::object({{"value", id(10).to_string()}})},
+          {"conjure.scene.name", core::json::object({{"value", "body"}})}
+        });
+        const auto entries = core::json::array({core::json::object({{"components", components}})});
+        const auto file = core::json::object({
+          {"format", "conjure.prefab"}, {"version", 1}, {"name", "Car"},
+          {"archive", core::json::object({{"entities", entries}})}
+        });
+        const auto opened = scene::read_prefab_draft(asset(2), file.to_string(), "Car", {}, fixture.registry);
+        CONJURE_REQUIRE_OK(opened);
+        auto &source = fixture.active();
+        ecs::entity root = {};
+        CONJURE_REQUIRE_OK(source.instantiate_archive(
+          opened.value().tree->archive, 1, {.guids = scene::guid_policy::KEEP}, std::span(&root, 1)
+        ));
+        const auto unchanged = scene::write_prefab_draft(source, opened.value(), {});
+        CONJURE_REQUIRE_OK(unchanged);
+        CHECK(unchanged.value().bytes == file.to_string());
+        const auto child = fixture.create("seat", root);
+        const auto saved = scene::write_prefab_draft(source, opened.value(), {});
+        CONJURE_REQUIRE_OK(saved);
+        const auto written = read(saved.value().bytes);
+        REQUIRE(written.entities.size() == 2);
+        CHECK(written.entities[0].guid == id(10));
+        CHECK(written.entities[1].guid == guid_of(fixture, child));
+        CHECK(written.entities[1].place.parent == at({10}));
+    }
+
+    TEST_CASE("prefab draft - a level, missing copy, cycle or replacement root cannot become the source") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        CONJURE_CHECK_ERROR(
+          scene::read_prefab_draft(asset(2), text_of(level_file()), "Car", {}, fixture.registry),
+          scene::scene_error::BAD_FORMAT
+        );
+        CONJURE_CHECK_ERROR(
+          scene::read_prefab_draft(asset(2), text_of(car()), "Car", {}, fixture.registry),
+          scene::scene_error::PREFAB_NOT_LOADED
+        );
+        cook(fixture, asset(1), wheel());
+        const auto loaded = fixture.assets.load_blocking(asset(1));
+        CONJURE_REQUIRE_OK(loaded);
+        CONJURE_CHECK_ERROR(
+          scene::read_prefab_draft(
+            asset(1), text_of(car()), "Loop", scene::published_prefabs(&fixture.assets), fixture.registry
+          ),
+          scene::scene_error::HIERARCHY_CYCLE
+        );
+        const auto opened = scene::read_prefab_draft(asset(1), text_of(wheel()), "Wheel", {}, fixture.registry);
+        CONJURE_REQUIRE_OK(opened);
+        auto &source = fixture.active();
+        const auto other = fixture.create("wheel");
+        CONJURE_CHECK_ERROR(
+          scene::write_prefab_draft(source, opened.value(), {}), scene::scene_error::BAD_FORMAT
+        );
+        CONJURE_REQUIRE_OK(source.set_guid(other, id(1)));
+        (void) fixture.create("second root");
+        CONJURE_CHECK_ERROR(
+          scene::write_prefab_draft(source, opened.value(), {}), scene::scene_error::BAD_FORMAT
+        );
+        CHECK(opened.value().bytes == text_of(wheel()));
+    }
+
     TEST_CASE("scene text - a scene that nobody changed is written with the bytes it was opened from") {
         scene_fixture fixture = {};
         register_types(fixture);

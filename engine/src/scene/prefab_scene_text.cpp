@@ -668,6 +668,18 @@ namespace {
         return false;
     }
 
+    // Writing brings nothing to the scene. A switch that waited still waits while the text gives it, also when
+    // its component can be switched by now.
+    void keep_switches(scene_text &next, const prefab_file &file, const scene_text &kept) {
+        for (const kept_switch &waits : kept.switches) {
+            if (gives_switch(file, waits)) {
+                next.switches.push_back(waits);
+            }
+        }
+        std::sort(next.switches.begin(), next.switches.end());
+        next.switches.erase(std::unique(next.switches.begin(), next.switches.end()), next.switches.end());
+    }
+
     /// <summary>
     /// What a text can name: its own parts, its instances, and the prefabs it gives parts, with nothing removed or
     /// moved, so that a part the text removes still has its name.
@@ -834,6 +846,131 @@ detail::opened_scene detail::tie_older_scene(
     return std::move(tied).value();
 }
 
+namespace {
+    // Join as a prefab first, with its single root and size/depth limits. Only the in-memory copy is a scene:
+    // this lets the ordinary move and follow code work on it, without giving the source a wrapping instance.
+    [[nodiscard]] core::result<prefab_draft> joined_draft(
+      const assets::asset_id &id,
+      prefab_file file,
+      const prefab_lookup &inner,
+      const ecs::component_registry &registry
+    ) {
+        if (id.is_null() || file.kind != prefab_file_kind::PREFAB) {
+            return core::make_error(scene_error::BAD_FORMAT, "'{}': expected a prefab with an asset id", file.name);
+        }
+        CONJURE_TRY_ASSIGN(detail::opened_scene opened, detail::join_scene_file(std::move(file), inner, registry));
+        const scene_component_ids ids = scene_component_ids::resolve(registry);
+        const joined_tree &tree = *opened.tree;
+        for (u32 entry = 0; entry < tree.table.size(); ++entry) {
+            if (tree.table[entry].owner == entry) {
+                const auto marker = detail::read_component<prefab_instance>(*tree.archive, entry, ids.prefabInstance);
+                if (marker.has_value() && marker->prefab.id() == id) {
+                    return core::make_error(
+                      scene_error::HIERARCHY_CYCLE, "'{}': the prefab contains itself", opened.kept.file.name
+                    );
+                }
+            }
+            if (tree.table[entry].placeholder) {
+                return core::make_error(
+                  scene_error::PREFAB_NOT_LOADED,
+                  "'{}': the nested prefab {} is missing",
+                  opened.kept.file.name,
+                  tree.table[entry].originPrefab
+                );
+            }
+        }
+        if (!opened.missing.empty()) {
+            return core::make_error(
+              scene_error::PREFAB_NOT_LOADED,
+              "'{}': cannot read the nested prefab {}",
+              opened.kept.file.name,
+              opened.missing.front()
+            );
+        }
+        prefab_draft draft = {};
+        draft.id = id;
+        draft.tree = std::move(opened.tree);
+        draft.kept = std::move(opened.kept);
+        draft.kept.file.kind = prefab_file_kind::SCENE;
+        return draft;
+    }
+
+    // A prefab derives member guids from the current path. A scene can derive them from a former path, and
+    // a newly placed copy can have its own guids. Keep the live ones in the private scene only, by path.
+    void keep_draft_guids(prefab_draft &draft, const joined_tree &live, const scene_component_ids &ids) {
+        for (u32 entry = 0; entry < live.table.size(); ++entry) {
+            const prefab_path &part = live.table[entry].path;
+            if (part.size() > 1) {
+                const auto guid = detail::entry_guid(*live.archive, entry, ids);
+                if (guid.has_value()) {
+                    draft.kept.file.guids.push_back({part, *guid});
+                }
+            }
+        }
+        std::ranges::sort(draft.kept.file.guids, {}, &listed_guid::part);
+    }
+}
+
+core::result<prefab_draft> read_prefab_draft(
+  const assets::asset_id &id,
+  std::string bytes,
+  std::string_view fileName,
+  const prefab_lookup &inner,
+  const ecs::component_registry &registry
+) {
+    std::string_view text = bytes;
+    if (text.starts_with("\xEF\xBB\xBF")) {
+        text.remove_prefix(3);
+    }
+    CONJURE_TRY_ASSIGN(const auto parsed, core::json::document::parse(text));
+    CONJURE_TRY_ASSIGN(prefab_file file, read_prefab_text(parsed.root(), fileName, inner, registry));
+    CONJURE_TRY_ASSIGN(std::string normalised, write_prefab_file(file));
+    CONJURE_TRY_ASSIGN(prefab_draft draft, joined_draft(id, std::move(file), inner, registry));
+    keep_draft_guids(draft, *draft.tree, scene_component_ids::resolve(registry));
+    if (normalised != bytes) {
+        draft.normalised = std::move(normalised);
+    }
+    draft.bytes = std::move(bytes);
+    return draft;
+}
+
+core::result<prefab_draft> write_prefab_draft(
+  const scene &source,
+  const prefab_draft &draft,
+  const prefab_lookup &inner
+) {
+    const auto &registry = source.world().registry();
+    const std::string &name = draft.kept.file.name;
+    if (!draft.kept.released.empty()) {
+        return core::make_error(scene_error::PREFAB_NOT_LOADED, "'{}': wait for its components to reload", name);
+    }
+    if (!draft.tree || draft.tree->table.empty() || draft.tree->table.front().path.size() != 1 ||
+        source.roots().size() != 1 ||
+        source.guid_of(source.roots().front().entity) != draft.tree->table.front().path.ids.front()) {
+        return core::make_error(scene_error::BAD_FORMAT, "'{}': keep the original prefab root", name);
+    }
+    kept_versions versions = {.joinedWith = draft.kept.joinedWith, .now = &inner};
+    const prefab_lookup shown = versions.lookup();
+    CONJURE_TRY_ASSIGN(const settled_scene settled, settle_scene(source, draft.kept, shown));
+    const scene_text &kept = settled.text(draft.kept);
+    detail::shown_file text = file_of(source, settled.shown, kept);
+    text.kind = prefab_file_kind::PREFAB;
+    text.name = name;
+    CONJURE_TRY_ASSIGN(prefab_file file, detail::capture_file(text, shown, registry));
+    CONJURE_TRY_ASSIGN(std::string bytes, write_prefab_file(file));
+    CONJURE_TRY_ASSIGN(prefab_draft next, joined_draft(draft.id, std::move(file), shown, registry));
+    CONJURE_TRY(detail::check_same_look(settled.shown.tree, *next.tree, text.kind, name, registry));
+    keep_switches(next.kept, next.kept.file, kept);
+    keep_draft_guids(next, settled.shown.tree, source.ids());
+    if (bytes == draft.normalised) {
+        next.normalised = std::move(bytes);
+        next.bytes = draft.bytes;
+    } else {
+        next.bytes = std::move(bytes);
+    }
+    return next;
+}
+
 core::result<scene_text> open_scene_text(
   scene &target,
   const core::json::value &in,
@@ -893,19 +1030,8 @@ core::result<written_scene> write_scene_text(
     // it now, so no wait has to be remembered beside it.
     CONJURE_TRY_ASSIGN(join_result again, join(file, inner, registry));
     written.kept.unapplied = std::move(again.unapplied);
-    // Writing brings nothing to the scene: a switch that waited still waits while the text gives it, also when its
-    // component can be switched by now.
     written.kept.switches = std::move(again.switches);
-    for (const kept_switch &waits : kept.switches) {
-        if (gives_switch(file, waits)) {
-            written.kept.switches.push_back(waits);
-        }
-    }
-    std::sort(written.kept.switches.begin(), written.kept.switches.end());
-    written.kept.switches.erase(
-      std::unique(written.kept.switches.begin(), written.kept.switches.end()),
-      written.kept.switches.end()
-    );
+    keep_switches(written.kept, file, kept);
     written.kept.wentWithRemoved = std::move(again.wentWithRemoved);
     written.kept.pendingNames = file.oldIds;
     sort_versions(versions.asked);
