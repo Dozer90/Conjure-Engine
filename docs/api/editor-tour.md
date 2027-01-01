@@ -212,6 +212,8 @@ Right-click a row for its menu:
 | Item | What it does |
 |---|---|
 | **Create** | **Parent** puts every selected entity under one new entity, without moving them. **Child** adds an empty entity under this one, and **Shape**, **Light**, **Camera**, **Sprite**, and **Sound** add one of those |
+| **Copy** (Ctrl+C) or **Cut** (Ctrl+X) | takes the selected objects and their children together |
+| **Paste** (Ctrl+V) | the row's menu makes the objects children of that row. The shortcut keeps their original parents where possible |
 | **Duplicate** (Ctrl+D) | copies every selected entity, with its children, next to it |
 | **Rename** (F2) | renames it in place |
 | **Focus** (F) | frames this entity in the Scene view |
@@ -227,6 +229,27 @@ the checkbox beside its name in the [Inspector](#inspector).
 
 Selection is shared by the whole editor. An entity you click in the Scene view is selected in the Hierarchy too, which
 expands its parents and scrolls to it.
+
+#### Copy, Cut, and Paste Objects
+
+While editing, select the objects in the Hierarchy or Scene view and press **Ctrl+C**. A child comes
+with its parent even if you didn't select it. Selecting both still gives you just one copy of the child.
+You can open a different scene or switch to another Conjure editor window before you paste.
+
+- In the **Hierarchy**, press **Ctrl+V** to put the copies at the end of their original parents' lists.
+  In another scene, or if the original parent is gone, they go at the root.
+- Right-click a **Hierarchy** row and choose **Paste** to put them under that object. Use the scene's
+  own row for roots. The objects keep their positions in the scene.
+- To choose a spot instead, [paste in the Scene view](#paste-in-the-scene-view).
+
+The editor selects the pasted objects. Links between them point to the new copies. A link to an object
+you left behind can survive in the same open scene. In another scene, check the Console for cleared links.
+A whole prefab instance keeps its connection. A part copied out of it can become an ordinary object.
+
+**Cut** leaves the originals in place until you paste. To move them, paste in the same open scene
+before making another edit. **Escape** cancels the move. Pasting in another scene or editor makes
+copies and leaves the originals alone. Pasting again after a move makes copies too.
+**Ctrl+Z** undoes the whole paste in the destination, or puts the moved objects back together in one step.
 
 ### Inspector
 
@@ -1208,6 +1231,14 @@ Right-click an object in the Scene view, without moving the mouse, for the same 
 root entity. Over empty space the menu adds an entity at that point: **Create empty**, **Shape**, **Light**, **Camera**,
 **Sprite**, or **Sound**.
 
+#### Paste in the Scene View
+
+With the Scene view focused, point at a spot and press **Ctrl+V**, or right-click and choose **Paste**.
+The first object's pivot in Hierarchy order lands there. The rest move by the same distance, as roots
+of the scene. With the pointer outside the picture, the shortcut uses the centre. In 2D the objects
+keep their depth. **Snap** rounds the placement on the grid. To choose a parent, use
+[Paste in the Hierarchy](#copy-cut-and-paste-objects) instead.
+
 ### Selecting With a Box
 
 To select several entities at once, choose the **Select** tool (Q), then press the left button in the Scene view and
@@ -1805,6 +1836,7 @@ yours](make-it-yours.md) covers your layouts, themes, and the other ways to set 
 | Q, W, E, R | Select, Move, Rotate, Scale | Scene panel focused or under the pointer |
 | W, A, S, D, E, Q | [fly](#moving-the-camera); Shift is faster | Scene view, while you hold the right button |
 | F | frame the selection | anywhere |
+| Ctrl+C, Ctrl+X, Ctrl+V | [copy, cut, and paste objects](#copy-cut-and-paste-objects) | Hierarchy or Scene, while editing outside a text field |
 | Ctrl+D | duplicate the selected entities; in Assets, copy the selected files and folders | anywhere |
 | F2 | rename the selected entity, file, or folder | Hierarchy, Scene, Assets |
 | Del | delete the selected entities; in Assets, delete the selected file or folder | Hierarchy, Scene, Assets |

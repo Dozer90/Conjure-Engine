@@ -588,6 +588,22 @@ Replies, `entity.get`, `component.get` and the undo history spell a float that i
 only finite numbers. `entity.restore` (the undo of `entity.destroy`) reads its archive as a prefab is read: an unusable
 rotation becomes no rotation, with a warning in the log.
 
+### Copy and Paste Objects
+
+In Edit mode, send `entity.copy` with a non-empty `entities` array of entity references. The result
+is one portable document in Hierarchy order, including descendants and script values. Inspect-only
+clients can read it. Neither command needs the desktop clipboard.
+
+Pass that result as `args.document` to `entity.paste` with full control, outside a batch.
+Omit `parent` to reuse surviving parents in the same opening of the scene. Elsewhere the copies
+land at the root. Use `parent: null` for roots or a parent's guid for children. In a prefab, roots
+go under the prefab's root. An optional `position` of three numbers moves the first root pivot
+and translates the group with it. With a position and no parent, the group goes at the root.
+
+The reply lists the new root `guids` and `warnings`. Missing assets keep their references, but
+a missing required prefab or insufficient Undo space stops the whole paste. Undo and Redo use
+the recorded [scene changes](../../../engine/scene/guides/scene-files-and-prefabs.md#snapshots-for-paste).
+
 ### Prefabs
 
 `prefab.create`, `prefab.instantiate`, `prefab.apply` and `prefab.revert` wait for their prefab asset to load, so

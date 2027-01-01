@@ -235,6 +235,10 @@ changed yet), one `.cpp` per public header.
   the root marker. `unpack` stops at nested instance roots unless
   recursive. `prefab_builder` produces a document from nodes and components by registered name (the
   engine's model converter uses it).
+- **Copying objects.** `snapshot_scene` settles retained text against the prefab versions on display.
+  It can lift nested parts in the resulting file and updates their part paths in the returned guid
+  table. The [paste snapshot](../../../docs/handbook/engine/scene/guides/scene-files-and-prefabs.md#snapshots-for-paste)
+  leaves the source scene intact.
 - **Snapshots.** A `scene_snapshot` is the typed archive of every entity in hierarchy order plus the root
   order, owners, settings, name and the structure version at capture (informational: `restore` cannot
   rewind the counter, its clear and instantiate bump it like any structural change); `restore` clears the

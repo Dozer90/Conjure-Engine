@@ -337,6 +337,18 @@ restore cannot give the scene back, `capture` refuses what `restore` would refus
 32 or more fails the capture with `BAD_FORMAT` naming the entity, so play never starts on a scene that stop would
 lose.
 
+### Snapshots for Paste
+
+`snapshot_scene` in `conjure/scene/prefab_nested.h` captures the writer's view of a scene in a
+`prefab_file_snapshot`. It pairs the file with a map from part paths to live guids. Passing subtree
+roots in `lift` lets the caller take parts out of a prefab in that file without changing the live
+instance or its retained text. The returned names reflect any paths that changed.
+
+Copy keeps the selected trees from this snapshot. Paste takes a separate snapshot of the destination,
+assigns fresh guids, reconnects references, and compares the resulting file with the original.
+The editor records the changed rows in both directions so Redo can reproduce the paste even after
+another Copy. The typed Play snapshot above serves a different purpose.
+
 ### The scene manager's records
 
 A script may load, unload or replace scenes during play. That changes the `scene_manager`'s records of the loaded

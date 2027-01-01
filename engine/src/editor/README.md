@@ -366,6 +366,11 @@ camera. `play_controller::start_from_here` prepares the pose before autosave and
 the snapshot and Undo freeze, before scripts start. Stop uses the usual restore and pin rules.
 See [Starting Play from the Scene View](../../../docs/handbook/editor/applications.md#starting-play-from-the-scene-view).
 
+For [object transfers](../../../docs/handbook/editor/editor/guides/ai-protocol.md#copy-and-paste-objects),
+`entity.copy` reads the selected subtrees. `entity.paste` checks the Undo budget before applying scene rows.
+Only the UI can move originals with Cut. It checks the clipboard contents, scene, edit revision, and
+history revision before grouping the parent changes. A paste in another editor always copies.
+
 Undo reconnects script and reflected entity fields that still hold a former ID of an object the editor
 has restored. The history remembers each session ID and the object it named. Only restoring that object
 from history or the Play snapshot gives it a new ID. Passing a guid to another object gives it no links.
