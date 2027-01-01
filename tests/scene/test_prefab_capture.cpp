@@ -559,7 +559,7 @@ TEST_SUITE("scene/prefab_capture") {
         CHECK(plan->renamed[0].path.size() == 2);
         CHECK(plan->renamed[0].path.ids[0] == id(30));
         CHECK(plan->renamed[0].owner == box);
-        CHECK(plan->file.references[0].part.ids == std::vector<core::uuid>{plan->renamed[0].path.ids[1]});
+        CHECK(plan->file.references[0].part == scene::prefab_path{{plan->renamed[0].path.ids[1]}});
 
         // The scene: the box is an instance, and its parts are the prefab's.
         CHECK(plan->scene.entities.empty());

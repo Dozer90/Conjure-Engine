@@ -1254,7 +1254,7 @@ TEST_SUITE("editor/prefab_rows") {
 
         // Same row number in the file, different live target. The comparison must follow the link first.
         REQUIRE(next.references.size() == 1);
-        REQUIRE(next.references.front().part.ids == std::vector<core::uuid>{id(30)});
+        REQUIRE(next.references.front().part == scene::prefab_path{{id(30)}});
         next.references.front().part.ids = {id(20)};
         CONJURE_REQUIRE_OK(scene::bring_scene_to_text(open, brought->kept, next, published));
         const auto changed = runtime.scripts_of(holder);

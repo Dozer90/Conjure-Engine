@@ -13,6 +13,7 @@
 #include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_serializer.h"
 
+#include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
 #include "conjure/ecs/command_buffer.h"
@@ -130,7 +131,7 @@ namespace {
         std::vector<core::uuid> guids = {};                // per entry
         std::vector<u32> parents = {};                     // per entry, NO_ENTRY for a root
         std::vector<u32> linkOwners = {};                  // per entry: the root of the copy its link names
-        std::map<core::uuid, u32> byGuid = {};
+        core::flat_hash_map<core::uuid, u32> byGuid = {};
     };
 
     /// <summary>
@@ -160,12 +161,13 @@ namespace {
         const u32 count = captured.entity_count();
 
         shown_scene shown = {};
-        std::map<core::uuid, u32> &live = shown.byGuid;
+        core::flat_hash_map<core::uuid, u32> &live = shown.byGuid;
+        live.reserve(count);
         std::vector<core::uuid> &guids = shown.guids;
         guids.resize(count);
         for (u32 entry = 0; entry < count; ++entry) {
             const std::optional<core::uuid> id = detail::entry_guid(captured, entry, ids);
-            if (!id.has_value() || !live.emplace(*id, entry).second) {
+            if (!id.has_value() || !live.try_emplace(*id, entry).second) {
                 return core::make_error(
                   scene_error::BAD_FORMAT,
                   "'{}': an entity has no guid, or two share one, so the scene's text cannot name it",
@@ -178,14 +180,15 @@ namespace {
         // What the text said when it was opened or last written, joined with what the copies show.
         join_result before = {};
         std::vector<u32> beforeParents = {};
-        std::map<core::uuid, u32> named = {};
+        core::flat_hash_map<core::uuid, u32> named = {};
         if (kept.file.version == NESTED_FORMAT_VERSION) {
             CONJURE_TRY_ASSIGN(before, join(kept.file, inner, registry));
             beforeParents = detail::archive_parents(*before.tree.archive, ids);
+            named.reserve(before.tree.table.size());
             for (u32 entry = 0; entry < before.tree.table.size(); ++entry) {
                 const std::optional<core::uuid> id = detail::entry_guid(*before.tree.archive, entry, ids);
                 if (id.has_value()) {
-                    named.emplace(*id, entry);
+                    named.try_emplace(*id, entry);
                 }
             }
         }
@@ -368,7 +371,7 @@ namespace {
             const auto hangs_inside = [&]() {
                 prefab_path above = was->path;
                 above.ids.pop_back();
-                const u32 root = live.at(before_guid(beforeLive.at(above)));
+                const u32 root = live.find(before_guid(beforeLive.at(above)))->second;
                 for (u32 at = shown.parents[entry], steps = 0; at != NO_ENTRY && steps <= count; ++steps) {
                     if (at == root) {
                         return true;

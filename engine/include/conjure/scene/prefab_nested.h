@@ -5,6 +5,7 @@
 
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/api.h"
+#include "conjure/core/containers/small_vector.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/result.h"
@@ -96,7 +97,7 @@ namespace conjure::scene {
     /// a field says "none" (no parent, at the start). Ordered id by id, which is the order files are sorted in.
     /// </summary>
     struct prefab_path {
-        std::vector<core::uuid> ids = {};
+        core::small_vector<core::uuid, 3> ids = {};        // a scene with a prefab inside a prefab needs three
 
         [[nodiscard]] bool operator==(const prefab_path &) const = default;
         [[nodiscard]] auto operator<=>(const prefab_path &) const = default;
