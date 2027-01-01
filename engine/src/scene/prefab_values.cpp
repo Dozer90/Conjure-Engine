@@ -141,7 +141,7 @@ namespace {
     // When an instance added a script first, the prefab gaining it later must not produce two scripts or
     // silently discard either set of fields. Translate its explicit values to the same edits a person types.
     [[nodiscard]] std::optional<document> inherited_additions(
-      const ecs::keyed_list_hook *hook, value inner, value edit
+      const ecs::keyed_list_hook *hook, value inner, value edit, list_changes *local = nullptr
     ) {
         if (hook == nullptr || hook->uniqueKey == nullptr || !inner[hook->listMember].is_array()) {
             return std::nullopt;
@@ -185,6 +185,9 @@ namespace {
                 continue;
             }
             changed = true;
+            if (local != nullptr) {
+                local->emplace(prefab_list_key{std::to_string(key), 0}, added);
+            }
             auto change = document::object();
             change.set(hook->keyMember, key);
             change.set("nth", 0);
@@ -728,10 +731,29 @@ namespace {
         return all;
     }
 
+    // Undo can take away the inherited class again. Keep the original identity but only the fields the copy
+    // owns. An omitted switch on an addition means on, even if the prefab currently has it off.
+    [[nodiscard]] document local_entry(const ecs::keyed_list_hook &hook, value original, value now, value change) {
+        auto entry = document::from_value(original);
+        entry.set(hook.fieldsMember, document::object());
+        if (!hook.entityFieldsMember.empty()) {
+            entry.erase(hook.entityFieldsMember);
+        }
+        if (!hook.enabledMember.empty()) {
+            if (enabled(hook, now)) {
+                entry.erase(hook.enabledMember);
+            } else {
+                entry.set(hook.enabledMember, false);
+            }
+        }
+        return apply_entry(hook, entry.root(), change);
+    }
+
     [[nodiscard]] document diff_list(
       const ecs::keyed_list_hook &hook,
       const prefab_values &part,
-      reference_table table
+      reference_table table,
+      const list_changes &local
     ) {
         const auto list = hook.listMember;
         auto current = group_entries(hook, part.now[list]);
@@ -758,13 +780,21 @@ namespace {
             } else {
                 const auto now = group[index++];
                 const auto replay = old.is_valid() ? apply_entry(hook, entry, old) : document::from_value(entry);
+                const auto added = local.find({key, nth});
                 if (same_entry(hook, now, replay.root(), table)) {
-                    if (old.is_valid() && !old.contains("removed")) {
+                    if (added != local.end()) {
+                        output.push_back(json::object({{"add", added->second}}));
+                    } else if (old.is_valid() && !old.contains("removed")) {
                         output.push_back(old);
                     }
                     continue;
                 }
                 change = changed_entry(hook, {now, entry, old, replay.root()}, table);
+                if (added != local.end()) {
+                    const auto own = local_entry(hook, added->second, now, change.root());
+                    output.push_back(json::object({{"add", own}}));
+                    continue;
+                }
             }
             if (change.root().size() != 0) {
                 change.set(hook.keyMember, entry[hook.keyMember]);
@@ -828,7 +858,7 @@ core::result<core::json::document> conjure::scene::diff_part(
     }
     auto changes = document::object();
     for (const auto name : names) {
-        auto part = values.member(name);
+        const auto part = values.member(name);
         const auto owner = switched(name);
         if (!owner.empty()) {
             if (!can_switch(now, owner, registry)) {
@@ -845,10 +875,6 @@ core::result<core::json::document> conjure::scene::diff_part(
         }
         const auto *info = component(registry, name);
         const auto *hook = info == nullptr ? nullptr : info->serializer.keyedList;
-        const auto merged = inherited_additions(hook, part.inner, part.old);
-        if (merged) {
-            part.old = merged->root();
-        }
         const bool keyed = hook != nullptr && part.now[hook->listMember].is_array();
         const bool fits = part.now == part.replay || (keyed && part.replay.is_valid()
           && same_list(*hook, part.now[hook->listMember], part.replay[hook->listMember], references));
@@ -866,13 +892,31 @@ core::result<core::json::document> conjure::scene::diff_part(
         }
         const bool whole = !part.inner.is_valid() || part.old.contains("add");
         if (keyed) {
-            if (whole) {
+            // The merged list is only a comparison basis. Preserve the form that also works without the prefab.
+            list_changes local = {};
+            const auto merged = inherited_additions(hook, part.inner, part.old, &local);
+            if (whole && !merged) {
                 changes.set(name, json::object({{"add", added_list(*hook, part, references)}}));
-            } else {
-                const auto list = diff_list(*hook, part, references);
-                if (list.root().size() != 0) {
-                    changes.set(name, json::object({{"list", list}}));
+                continue;
+            }
+            const prefab_values compare{part.now, part.inner, merged ? merged->root() : part.old, part.replay};
+            const auto list = diff_list(*hook, compare, references, local);
+            if (whole) {
+                auto additions = document::array();
+                for (const auto row : list.root()) {
+                    if (row.contains("add")) {
+                        additions.push_back(row["add"]);
+                    }
                 }
+                if (additions.root().size() == list.root().size()) {
+                    auto componentText = document::from_value(part.old["add"]);
+                    componentText.set(hook->listMember, additions);
+                    changes.set(name, json::object({{"add", componentText}}));
+                    continue;
+                }
+            }
+            if (list.root().size() != 0) {
+                changes.set(name, json::object({{"list", list}}));
             }
         } else {
             const bool readable = info != nullptr && registry.is_available(info->id) && hook == nullptr;

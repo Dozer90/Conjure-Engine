@@ -41,6 +41,7 @@
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/prefab.h"
+#include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_serializer.h"
 
@@ -60,6 +61,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -2268,14 +2270,14 @@ TEST_SUITE("editor/commands_script") {
           {"entity", source}, {"className", "Game.Motor"},
           {"fields", core::json::object({{"Speed", 3}, {"Range", 8}})},
         }));
-        const auto check = [&](bool inherited) {
+        const auto check = [&](bool inherited, i32 speed = 7) {
             const auto got = editor.ok("component.get", core::json::object({{"entity", copy}, {"path", "script"}}));
             const auto scripts = got.root()["value"]["scripts"];
             REQUIRE(scripts.size() == slot + 1);
             const auto motor = scripts[slot];
             CHECK(motor["class"].as_string() == "Game.Motor");
             CHECK_FALSE(motor["enabled"].as_bool(true));
-            CHECK(motor["fields"]["Speed"].as_i64() == 7);
+            CHECK(motor["fields"]["Speed"].as_i64() == speed);
             const auto peer = editor.scene().find_guid(core::uuid::parse(source).value());
             CHECK(motor["fields"]["Peer"].as_u64() == peer.to_u64());
             CHECK(motor["entityFields"][0].as_string() == "Peer");
@@ -2290,6 +2292,74 @@ TEST_SUITE("editor/commands_script") {
         check(false);
         (void) editor.ok("history.redo");
         check(true);
+
+        // The scene must still describe the copy's own addition. A live value alone would pass even if the
+        // next save turned it into an edit of a script that Undo is about to take out of the prefab.
+        const auto saved_edit = [&]() {
+            std::shared_ptr<const scene::scene_text> written = {};
+            CONJURE_REQUIRE_OK(editor.context().write_scene(&written));
+            REQUIRE(written != nullptr);
+            const scene::prefab_path path{{core::uuid::parse(copy).value()}};
+            const auto &changes = written->file.changes;
+            const auto found = std::ranges::find(changes, path, &scene::file_change::part);
+            REQUIRE(found != changes.end());
+            return core::json::document::from_value(found->components.root()["conjure.scripting.script_component"]);
+        };
+        const auto check_addition = [&](i32 speed) {
+            const auto change = saved_edit();
+            const auto own = slot == 0 ? change.root()["add"]["scripts"][0] : change.root()["list"][0]["add"];
+            REQUIRE(own["class"].as_string() == "Game.Motor");
+            CHECK(own["fields"]["Speed"].as_i64() == speed);
+            CHECK_FALSE(own["fields"].contains("Range"));
+            CHECK_FALSE(own["enabled"].as_bool(true));
+            CHECK(own["fields"].contains("Peer"));
+            CHECK(own["entityFields"][0].as_string() == "Peer");
+        };
+        check_addition(7);
+        (void) editor.ok("component.set", core::json::object({
+          {"entity", copy}, {"path", std::format("script.scripts[{}].fields.Speed", slot)}, {"value", 12},
+        }));
+        check(true, 12);
+        check_addition(12);
+        (void) editor.ok("history.undo");
+        check(true);
+        (void) editor.ok("history.undo");
+        check(false);
+        (void) editor.ok("history.redo");
+        check(true);
+        (void) editor.ok("history.redo");
+        check(true, 12);
+        check_addition(12);
+
+        // Back at the original local Speed, Revert uses the prefab. Undo Revert, then Undo Apply.
+        (void) editor.ok("history.undo");
+        check(true);
+        (void) editor.ok("prefab.revert", core::json::object({{"entity", copy}}));
+        const auto reverted = editor.ok("component.get", core::json::object({{"entity", copy}, {"path", "script"}}));
+        const auto scripts = reverted.root()["value"]["scripts"];
+        REQUIRE(scripts.size() == slot + 1);
+        CHECK(scripts[slot]["class"].as_string() == "Game.Motor");
+        CHECK(scripts[slot]["fields"]["Speed"].as_i64() == 3);
+        CHECK(scripts[slot]["fields"]["Range"].as_i64() == 8);
+        (void) editor.ok("history.undo");
+        check(true);
+        (void) editor.ok("history.undo");
+        check(false);
+        (void) editor.ok("history.redo");
+        check(true);
+        if (slot == 1) {
+            // Deliberately removing Motor while Horn remains must still suppress the inherited Motor.
+            const auto before = editor.ok("component.get", core::json::object({{"entity", copy}, {"path", "script"}}));
+            (void) editor.ok("component.set", core::json::object({
+              {"entity", copy}, {"path", "script.scripts"},
+              {"value", core::json::array({before.root()["value"]["scripts"][0]})},
+            }));
+            const auto removal = saved_edit();
+            REQUIRE(removal.root()["list"].size() == 1);
+            CHECK(removal.root()["list"][0]["removed"].as_bool());
+            (void) editor.ok("history.undo");
+            check(true);
+        }
         (void) editor.ok("scene.save");
         (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}}));
         check(true);
