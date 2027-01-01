@@ -187,7 +187,7 @@ namespace conjure::editor::ui {
         }
     }
 
-    std::string example_projects::draw(
+    std::string_view example_projects::draw(
       editor_context &context,
       example_packs &service,
       recent_icons &pictures,

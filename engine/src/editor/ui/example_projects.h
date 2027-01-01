@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace conjure::editor {
@@ -35,9 +36,9 @@ namespace conjure::editor::ui {
         public:
             /// <summary>
             /// Draws the service's current snapshot. Returns the requested New Project template ID,
-            /// empty unless an installed example was chosen.
+            /// empty unless an installed example was chosen. It stays valid until the next draw.
             /// </summary>
-            [[nodiscard]] std::string draw(
+            [[nodiscard]] std::string_view draw(
               editor_context &context,
               example_packs &service,
               recent_icons &pictures,

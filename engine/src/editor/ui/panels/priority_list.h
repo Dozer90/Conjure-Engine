@@ -51,6 +51,7 @@ namespace conjure::editor::ui::priorities {
             order_list mOrder = {};
             scene_moment mMoment = {};
             std::unordered_map<usize, row_fields> mFields = {};
+            property_draw_context mDraw = {};   // kept: a new one's strings allocate with MSVC's debug iterators
             std::optional<persist_entry> mTarget = {};
             core::uuid mFollow = {};
             kind mKind = {};

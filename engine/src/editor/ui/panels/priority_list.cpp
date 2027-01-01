@@ -185,6 +185,7 @@ namespace conjure::editor::ui::priorities {
         [[nodiscard]] bool draw_cell(
           editor_context &context,
           const property_drawer_registry &drawers,
+          property_draw_context &draw,
           const entry &item,
           kit::rect area,
           cell &field,
@@ -218,7 +219,9 @@ namespace conjure::editor::ui::priorities {
             const cell_host host(area);
             const bool asChoice = !field.names.empty() ||
               (local && field.field->kind == core::reflect::field_kind::BOOL);
-            const property_draw_context draw = {.field = field.field, .readOnly = disabled, .marks = marks};
+            draw.field = field.field;
+            draw.readOnly = disabled;
+            draw.marks = marks;
             const bool edited = asChoice ? choice(field, marks) : drawers.draw(field.field->kind, draw, field.value);
             if (edited && !disabled) {
                 commit(context, item, field);
@@ -374,9 +377,10 @@ namespace conjure::editor::ui::priorities {
         if (fresh) {
             read_fields(context, item, settings(mGroup)[mSetting], fields);
         }
-        const bool rank = draw_cell(context, mDrawers, item, row.cell(2), fields.rank, nullptr);
+        const bool rank = draw_cell(context, mDrawers, mDraw, item, row.cell(2), fields.rank, nullptr);
         const bool value = draw_cell(
-          context, mDrawers, item, row.cell(3), fields.value, fields.tick.field != nullptr ? &fields.tick : nullptr
+          context, mDrawers, mDraw, item, row.cell(3), fields.value,
+          fields.tick.field != nullptr ? &fields.tick : nullptr
         );
         if (rank || value) {
             mEditing = true;
