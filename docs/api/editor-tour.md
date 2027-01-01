@@ -880,6 +880,22 @@ An **Audio Source** with **Spatial** on needs an **Audio Listener** in the scene
 listener is enabled, the **Inspector** says so above the source's **Clip**, and **Add Listener to Main Camera** or
 **Enable Listener on Main Camera** puts that right in one Undo step.
 
+#### Sound Tabs
+
+Double-click a sound or music file in **Assets** to listen to it before adding it to your game.
+Opening the same file again brings its tab forward. A stereo file has one waveform for the
+left channel (**L**) and one for the right (**R**). A mono file has one waveform.
+
+- Press **Play** in the tab to listen, and **Pause** to hold your place. Turn on **Loop**
+  to repeat the whole clip.
+- Click or drag on the waveform or the bar beside the time to jump to a point in the clip.
+- Drag the slider beside the speaker to change how loudly you hear this tab. The file and
+  its volume in the game stay the same.
+
+The [import settings](#import-settings) on the right are the same ones you see in
+[Properties](#properties). Press **Apply** to reimport the sound with your changes.
+Reimporting the file, closing its tab, or starting the game stops the preview.
+
 #### Dropping files into the project
 
 Drag files or whole folders from your file manager onto the Assets panel to copy them into the open folder. A folder
@@ -948,8 +964,9 @@ editor, move the file you don't want out of the project together with its `.meta
 ### Properties
 
 Right-click a file in [Assets](#assets) and choose **Properties** to see its import settings
-and messages. Double-clicking a sound, model, or material opens **Properties** too.
-Double-clicking a picture opens a [picture tab](#picture-tabs).
+and messages. Double-clicking a model or material opens **Properties** too.
+Double-clicking a picture opens a [picture tab](#picture-tabs). Double-clicking a sound
+or music file opens a [sound tab](#sound-tabs).
 
 Click another file in Assets to show it in the open panel. To stay on one file, press the
 lock at the top, **Keep showing this file**. Choosing **Properties** on a different file
