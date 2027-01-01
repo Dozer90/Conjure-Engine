@@ -10882,6 +10882,88 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
     }
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("inspector_panel - a script frames the selected target only while it can take the drop") {
+        editor_test::headless_editor editor = {};
+        const auto target = editor.create_entity("Player");
+        (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+        auto &context = editor.context();
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://scripts/Flight.cs");
+        REQUIRE(id.has_value());
+        select(editor, target);
+        bool eligible = false;
+        SUBCASE("selected in Edit") {
+            eligible = true;
+        }
+        SUBCASE("nothing selected") {
+            context.selection().clear();
+        }
+        SUBCASE("selected in Play") {
+            (void) editor.ok("play.start");
+        }
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(1100, 650));
+        editor_test::ui_kit uiKit;
+        const auto before = context.undo().size();
+        const auto inspect = [&](bool held) {
+            const auto *window = content_window();
+            const auto &bounds = window->InnerClipRect;
+            const auto &ink = kit::require_kit().tokens().colour(kit::colour_token::DROP_LINE);
+            bool left = false;
+            bool right = false;
+            for (const auto &vertex : kit_test::window_draw_list(window).VtxBuffer) {
+                if (vertex.col == IM_COL32(ink.r, ink.g, ink.b, ink.a)) {
+                    left = left || (vertex.pos.x < bounds.Min.x + 6.0f && vertex.pos.y < bounds.Min.y + 6.0f);
+                    right = right || (vertex.pos.x > bounds.Max.x - 6.0f && vertex.pos.y > bounds.Max.y - 6.0f);
+                }
+            }
+            CHECK(left == (held && eligible));
+            CHECK(right == (held && eligible));
+        };
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), {160, 200}, {800, 600}, inspect);
+        CHECK(context.undo().size() == before + (eligible ? 1u : 0u));
+    }
+
+    TEST_CASE("inspector_panel - script release draws the properties and owns the tile above Clip") {
+        editor_test::headless_editor editor = {};
+        const auto target = editor.create_entity("Speaker");
+        constexpr std::string_view AUDIO = "conjure.audio.audio_source";
+        (void) editor.ok("component.add", core::json::object({{"entity", target}, {"type", AUDIO}}));
+        (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+        select(editor, target);
+        auto &context = editor.context();
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://scripts/Flight.cs");
+        REQUIRE(id.has_value());
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(math::vec2(1100.0f, PANEL_SIZE.y + 200.0f));
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(AUDIO, "/clip"));
+        const auto *slot = inside(kit::widget_kind::ASSET_SLOT, row.bounds);
+        REQUIRE(slot != nullptr);
+        const auto before = context.undo().size();
+        const auto audio = [&] {
+            return editor.ok("component.get", core::json::object({{"entity", target}, {"path", AUDIO}}));
+        };
+        const auto original = audio();
+        const auto inspect = [&](bool held) {
+            CHECK(panel.components_drawn() > 0);
+            CHECK(row_in(AUDIO, "/clip") != nullptr);
+            CHECK(record().find(inspector_panel::ADD_COMPONENT_KEY) != nullptr);
+            CHECK(kit::require_kit().drag_refusal().empty());
+            CHECK(context.undo().size() == before + (held ? 0u : 1u));
+        };
+        const math::vec2 point = slot->bounds.centre();
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), point, {PANEL_SIZE.x, PANEL_SIZE.y}, inspect);
+        CHECK(context.undo().size() == before + 1);
+        CHECK(audio().root()["value"] == original.root()["value"]);
+        const auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.scripting());
+        const auto entity = context.scene().find_guid(uuid_of(target));
+        CHECK(runtime.has_script(entity, scripting::script_name_hash("Game.Flight")));
+    }
+
     TEST_CASE("inspector_panel - a dropped script uses the selection and refuses a repeat or Play") {
         editor_test::headless_editor editor = {};
         const auto a = editor.create_entity("Runner");

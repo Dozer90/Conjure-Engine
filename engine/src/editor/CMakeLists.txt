@@ -549,6 +549,7 @@ set(CONJURE_EDITOR_KIT_SOURCES
     kit/typography.h
     kit/action_list.h
     kit/view_frame.cpp
+    kit/tile_drop.h
     kit/view_frame.h
     kit/views.cpp
     kit/widget.cpp

@@ -4,6 +4,7 @@
 #include "editor/core/component_access.h"
 #include "editor/core/property_help.h"
 #include "editor/kit/edit_session.h"
+#include "editor/kit/tile_drop.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/clip_kinds.h"
@@ -1719,16 +1720,10 @@ namespace conjure::editor::ui {
             show_nothing("The selected entity no longer exists.");
             return;
         }
-        // The Inspector owns a script drop, including over an asset slot inside a component.
-        if (const auto file = dragged_asset(); file && dragging_script(context, *file)) {
-            if (kit::mouse_released(kit::mouse_button::LEFT)) {
-                if (context.play().is_editing()) {
-                    kit::focus_window();
-                    drop_script(context, *file, primary);
-                }
-                return;
-            }
-        }
+        // Keep drawing through release. The Inspector owns the script tile, including over a component slot.
+        const auto file = dragged_asset();
+        const bool script = file && dragging_script(context, *file);
+        const kit::tile_drop_scope claim(script);
         const auto moment = context.moment();
         // A press and the popup it opens must end on their original selection, even if a command
         // switches away and back between draws. Keep section folding independent of that selection.
@@ -1807,6 +1802,16 @@ namespace conjure::editor::ui {
         mObjects.resolve = {};
         mObjects.list = {};
         mClipKinds->end(context);
+        const auto *draft = context.viewed_prefab();
+        if (script && context.play().is_editing() && !context.script_request() &&
+          (!draft || (draft == context.editing_prefab() && draft->writable && !draft->fromModel))) {
+            if (kit::mouse_released(kit::mouse_button::LEFT)) {
+                kit::focus_window();
+                drop_script(context, *file, primary);
+            } else if (kit::mouse_down(kit::mouse_button::LEFT) && context.can_run_scripts() && context.has_project()) {
+                kit::draw_drop_frame();
+            }
+        }
     }
 
     void inspector_panel::reveal_pin(const persist_entry &entry) {
