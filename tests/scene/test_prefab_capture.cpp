@@ -930,6 +930,21 @@ TEST_SUITE("scene/prefab_capture") {
         CHECK(all.on.speed_of(after, secondRim) == 7.0f);
         CHECK(all.on.link_of(after, nut) == firstRim);
         CHECK(bytes_of(capture(all.on, after, plan->scene.kind, &plan->scene, {})) == bytes_of(plan->scene));
+
+        // The prefab itself says it: a copy the scene says nothing about shows the same.
+        scene::prefab_file other = new_level("other");
+        other.instances.push_back(copy_of(70, 2));
+        const scene::joined_tree fresh = all.on.join(other).tree;
+        const auto there = [&](const prefab_path &copy, u64 part) {
+            prefab_path path = at({70});
+            path.ids.push_back(copy.ids[1]);
+            return entry_named(fresh, below(path, part));
+        };
+        REQUIRE(there(first, 2) != NO_ENTRY);
+        REQUIRE(there(second, 3) != NO_ENTRY);
+        CHECK(all.on.speed_of(fresh, there(first, 2)) == 5.0f);
+        CHECK(all.on.speed_of(fresh, there(second, 2)) == 7.0f);
+        CHECK(all.on.link_of(fresh, there(second, 3)) == there(first, 2));
     }
 
     TEST_CASE("plan_apply - refuses what is no copy, a missing prefab, and a prefab that would hold itself") {

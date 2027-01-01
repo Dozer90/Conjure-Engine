@@ -3378,6 +3378,36 @@ TEST_SUITE("scene/prefab_scene_text") {
         }
     }
 
+    TEST_CASE("plan_scene_apply - a prefab keeps the waiting switch it says of a part of the prefab inside it") {
+        constexpr std::string_view OFF = "test.switched_speed:off";
+        scene_fixture fixture = {};
+        register_types(fixture);
+        CONJURE_REQUIRE_OK(fixture.registry.register_component<switched_speed>());
+        auto turning = wheel();
+        turning.entities[1].components.set("test.switched_speed", text(R"({"value":2.0})"));
+        auto holding = car();
+        holding.changes.push_back(values({11, 2}, R"({"test.switched_speed:off":{"add":{}}})"));
+        cook(fixture, asset(1), turning);
+        cook(fixture, asset(2), holding);
+        text_shelf texts = {};
+        texts.add(asset(1), turning);
+        texts.add(asset(2), holding);
+        auto level = level_file();
+        level.changes.push_back(values({20, 11, 2}, R"({"test.speed":{"set":{"value":9.0}}})"));
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level);
+        const auto kept = open_level(fixture, fs);
+        const auto prefabs = scene::published_prefabs(&fixture.assets);
+        const auto applied = scene::plan_scene_apply(
+          fixture.active(), *kept, root_named(fixture, "car"), texts.lookup(), prefabs
+        );
+        CONJURE_REQUIRE_OK(applied);
+        const auto row = std::ranges::find(applied->file.changes, at({11, 2}), &scene::file_change::part);
+        REQUIRE(row != applied->file.changes.end());
+        CHECK(row->components.root()["test.speed"]["set"]["value"].as_f64() == 9.0);
+        CHECK(row->components.root()[OFF].contains("add"));
+    }
+
     TEST_CASE("plan_scene_apply - a switch that waits for its type stays in the text that says it") {
         constexpr std::string_view OFF = "test.switched_speed:off";
         scene_fixture fixture = {};

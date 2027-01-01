@@ -404,6 +404,52 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         }
     }
 
+    TEST_CASE("gizmo_controller - a ring seen at ten degrees to its edge turns with the way along it too") {
+        // On the ring's own plane a pixel across it would be six along the eye's way, and the object would jump.
+        const auto turn = [](f32 wobble) {
+            drag_scene view = {};
+            const f32 half = glm::radians(5.0f);
+            (void) view.editor.ok("entity.set_transform", core::json::object({
+              {"entity", view.guid}, {"rotation", core::json::array({0.0f, std::sin(half), 0.0f, std::cos(half)})}
+            }));
+            view.editor.pump(1);
+            view.gizmo.set_operation(gizmo_operation::ROTATE);
+            view.gizmo.set_space(gizmo_space::LOCAL);
+            const math::quat before = view.local(view.guid).rotation;
+            math::vec2 press = view.centre;
+            for (f32 offset = -12.0f; offset <= 12.0f; offset += 1.0f) {
+                press = view.centre + math::vec2(offset, 10.0f);
+                view.hover(press);
+                if (view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X)) {
+                    break;
+                }
+            }
+            REQUIRE(view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X));
+            view.frame(press, true);
+            REQUIRE(view.gizmo.is_dragging());
+            std::vector<f32> angles = {};
+            for (i32 step = 1; step <= 10; ++step) {
+                const f32 across = step % 2 == 0 ? wobble : -wobble;
+                view.frame(press + math::vec2(across, -4.0f * static_cast<f32>(step)), true);
+                const math::quat turned = glm::inverse(before) * view.local(view.guid).rotation;
+                CHECK(std::abs(turned.y) < 1.0e-3f);
+                CHECK(std::abs(turned.z) < 1.0e-3f);
+                angles.push_back(-glm::degrees(2.0f * std::atan2(turned.x, turned.w)));
+            }
+            return angles;
+        };
+        const std::vector<f32> straight = turn(0.0f);
+        const std::vector<f32> wobbling = turn(5.0f);
+        CHECK(straight.back() > 50.0f);
+        CHECK(straight.back() < 75.0f);
+        for (usize index = 0; index < straight.size(); ++index) {
+            CAPTURE(index);
+            const f32 even = straight.back() * static_cast<f32>(index + 1) / 10.0f;
+            CHECK(straight[index] == doctest::Approx(even).epsilon(0.02));
+            CHECK(std::abs(wobbling[index] - straight[index]) < 1.5f);
+        }
+    }
+
     TEST_CASE("gizmo_controller - a ring that faces the eye follows the pointer round it") {
         drag_scene view = {};
         view.gizmo.set_operation(gizmo_operation::ROTATE);
@@ -430,12 +476,20 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         CHECK_FALSE(view.gizmo.lit_axis().has_value());
         view.frame(at(45.0f), true);
         REQUIRE(view.gizmo.is_dragging());
+        f32 snap = 0.0f;
+        SUBCASE("freely") {}
+        // Steps that do not divide a whole turn, so an angle that starts again at the half turn lands elsewhere.
+        SUBCASE("in steps of 50 degrees") {
+            snap = 50.0f;
+            view.gizmo.set_snap(true, 0.5f, snap, 0.1f);
+        }
         // Three quarters round, past the half turn where an angle changes its sign.
         for (f32 turned = 30.0f; turned <= 270.0f; turned += 30.0f) {
             CAPTURE(turned);
             view.frame(at(45.0f + turned), true);
-            const f32 expected = angle_of(at(45.0f + turned)) - angle_of(at(45.0f));
-            REQUIRE(std::abs(std::remainder(expected - glm::radians(turned), glm::two_pi<f32>())) < 0.03f);
+            const f32 reached = angle_of(at(45.0f + turned)) - angle_of(at(45.0f));
+            REQUIRE(std::abs(std::remainder(reached - glm::radians(turned), glm::two_pi<f32>())) < 0.03f);
+            const f32 expected = snap > 0.0f ? glm::radians(snap * std::round(turned / snap)) : reached;
             const math::vec3 side = view.local(view.guid).rotation * math::vec3(1.0f, 0.0f, 0.0f);
             CHECK(side.x == doctest::Approx(std::cos(expected)).epsilon(0.002));
             CHECK(side.y == doctest::Approx(std::sin(expected)).epsilon(0.002));
