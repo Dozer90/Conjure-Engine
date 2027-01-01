@@ -42,6 +42,12 @@ namespace kit_test {
     }
 
     /// <summary>
+    /// Fails the running case, from now on, for every mistake the current ImGui context finds. ImGui repairs most of
+    /// them and only logs the line, such as an id pushed in one window and popped in another.
+    /// </summary>
+    void fail_on_imgui_errors();
+
+    /// <summary>
     /// A headless kit frame: an ImGui context (imgui_frame_scope) at a display size, a current kit context with a
     /// theme applied (Midnight by default), and frame() that runs a body inside one window covering the display.
     /// </summary>

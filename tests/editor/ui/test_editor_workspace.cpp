@@ -1559,10 +1559,15 @@ TEST_SUITE("editor/ui/editor_workspace") {
         SUBCASE("return to the start screen") {
             workspace.request_start_screen(context);
         }
-        draw_frame(editor, workspace, scope);
-        REQUIRE(popup_open(editor, workspace, scope, "prefab_changes"));
+        // A question is measured in its first frame and takes its place in the next.
+        const auto asks = [&] {
+            draw_frame(editor, workspace, scope);
+            REQUIRE(popup_open(editor, workspace, scope, "prefab_changes"));
+            draw_frame(editor, workspace, scope);
+        };
+        asks();
         click_dialog_button(editor, workspace, scope, "prefab_changes", "alternative");
-        REQUIRE(popup_open(editor, workspace, scope, "prefab_changes"));
+        asks();
         REQUIRE(context.prefab_depth() == 1);
         CHECK(context.viewed_prefab()->id == car);
         click_dialog_button(editor, workspace, scope, "prefab_changes", "cancel");

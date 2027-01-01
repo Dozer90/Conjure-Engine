@@ -101,16 +101,18 @@ namespace conjure::editor::ui {
             if (!target) {
                 return;
             }
-            const kit::id_scope scope(view->token);
             if (name == "hierarchy") {
+                shell.set_subject(view->token);
                 current.tree.update(context);
                 current.tree.draw_contents(context, shell);
             } else if (name == "inspector") {
+                shell.set_subject(view->token);
                 current.inspector.draw_contents(context, shell);
                 if (current.inspector.mLocalPicker) {
                     (void) current.inspector.mLocalPicker->end();
                 }
             } else {
+                const kit::id_scope scope(view->token);
                 draw_path(*view);
                 draw_scene(context, *view, current.tree.cache());
             }

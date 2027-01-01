@@ -1263,6 +1263,7 @@ namespace conjure::editor::kit {
             }
             mChrome->mFooterShown = mFooter;
         }
+        mSubject.reset();
         if (mPrompt && mVisible) {
             forget_gone_item(*mWindow);
         }
@@ -1735,6 +1736,15 @@ namespace conjure::editor::kit {
         }
         ImGui::DockNodeEndAmendTabBar();
         return pressed;
+    }
+
+    void panel_shell::set_subject(u64 subject) {
+        CONJURE_ASSERT(mBegun && mVisible && !mSideOpen, "a body is told its subject in a visible panel_shell");
+        CONJURE_ASSERT(!mSubject && !mContentOpen, "a body has one subject, set before its content");
+        if (!mBegun || !mVisible || mSideOpen || mContentOpen || mSubject) {
+            return;
+        }
+        mSubject.emplace(subject);
     }
 
     bool panel_shell::begin_content() {

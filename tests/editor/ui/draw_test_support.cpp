@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "ui/draw_test_support.h"
+#include "kit/support/kit_test_support.h"
 #include "ui/font_test_support.h"
 
 #include "editor/kit/text/font_loader.h"
@@ -361,6 +362,7 @@ namespace editor_test {
         if (!mKit->applied_theme().has_value() || *mKit->applied_theme() != shown) {
             mKit->apply_theme(shown, mKit->ui_scale());
         }
+        kit_test::fail_on_imgui_errors();
         mKit->begin_frame();
     }
 

@@ -24,6 +24,12 @@ namespace kit_test {
         return *found;
     }
 
+    void fail_on_imgui_errors() {
+        ImGuiContext *context = ImGui::GetCurrentContext();
+        REQUIRE(context != nullptr);
+        context->ErrorCallback = [](ImGuiContext *, void *, const char *message) { FAIL_CHECK(message); };
+    }
+
     /*===========================================================================*/
     /*===========================================================================*/
     // kit_test_frame
@@ -39,6 +45,7 @@ namespace kit_test {
 
     ImGuiWindow *kit_test_frame::open_frame() {
         mScope.begin_frame();
+        fail_on_imgui_errors();
         mKit.begin_frame();
         const math::vec2 size = mScope.display_size();
         ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));

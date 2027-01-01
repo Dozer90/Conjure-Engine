@@ -172,7 +172,8 @@ namespace editor_test {
     /// <summary>
     /// One kit frame of the current kit context, inside an ImGui frame: the theme the editor shows applied when it
     /// differs from the kit's, begin_frame when made and end_frame when it ends, as editor_layer brackets the
-    /// workspace. The test fails when the frame has an id_conflict (#415). Nothing without a current kit context.
+    /// workspace. The test fails when the frame has an id_conflict (#415) or ImGui finds a mistake in it. Nothing
+    /// without a current kit context.
     /// </summary>
     class kit_frame final {
         private:

@@ -994,6 +994,44 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(chrome.frame() == static_cast<u64>(ImGui::GetFrameCount()) - 1);
     }
 
+    TEST_CASE("panel_shell - what it shows gives its body and content ids of their own") {
+        kit_test::kit_test_frame frame{};
+        const fixed_text_metrics metrics{};
+        frame.kit().set_metrics(&metrics);
+        panel_chrome chrome("Hierarchy", "hierarchy");
+        struct ids {
+            u32 above = 0;
+            u32 inside = 0;
+            u32 content = 0;
+        };
+        const auto draw = [&](u64 subject) {
+            ids found = {};
+            (void) frame.frame([&] {
+                panel_shell shell(chrome);
+                REQUIRE(shell.begin());
+                shell.set_subject(subject);
+                CONJURE_CHECK_ASSERTS(shell.set_subject(subject));
+                (void) button("above", {.label = "Above"});
+                REQUIRE(shell.begin_content());
+                found.content = CONJURE_REQUIRE_NOT_NULL(ImGui::GetCurrentWindowRead()).ID;
+                (void) button("inside", {.label = "Inside"});
+            });
+            found.above = recorded(frame, "above").id;
+            found.inside = recorded(frame, "inside").id;
+            return found;
+        };
+        const ids car = draw(1);
+        const ids wheel = draw(2);
+        const ids again = draw(1);
+        CHECK(car.above != wheel.above);
+        CHECK(car.inside != wheel.inside);
+        CHECK(car.content != wheel.content);
+        CHECK(car.above == again.above);
+        CHECK(car.inside == again.inside);
+        CHECK(car.content == again.content);
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("panel_shell - pinned actions keep their place below scrolling content and the optional footer") {
         kit_test::kit_test_frame frame{};
         const fixed_text_metrics metrics{};

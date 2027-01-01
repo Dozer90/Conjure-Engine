@@ -785,6 +785,7 @@ namespace conjure::editor::kit {
             math::vec2 mFloatingSize = math::vec2(FLOATING_PANEL_WIDTH, FLOATING_PANEL_HEIGHT);
             std::string_view mPromptContent = {};
             f32 mPromptHeight = 0.0f;
+            std::optional<id_scope> mSubject = std::nullopt;    // what the body shows (set_subject)
 
         public:
             /// <summary>
@@ -945,6 +946,14 @@ namespace conjure::editor::kit {
             /// anchor in window coordinates. An empty anchor means the tabs left no room for the dropdown.
             /// </summary>
             [[nodiscard]] bool header_dropdown(std::string_view key, std::string_view value, bool open, rect &anchor);
+
+            /// <summary>
+            /// Gives the body, its content included, ids of its own for the thing it shows, such as one of several open
+            /// prefabs: two of them share no scroll position, open row or edited field. An id_scope around
+            /// begin_content() would end inside the content child, so the shell holds this one. Once per frame, after a
+            /// visible begin() and before anything of the body.
+            /// </summary>
+            void set_subject(u64 subject);
 
             /// <summary>
             /// Opens the scrolling child the rest of the body goes in, below what was submitted so far (the panel's
