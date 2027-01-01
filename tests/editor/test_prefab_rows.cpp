@@ -268,6 +268,81 @@ TEST_SUITE("editor/prefab_rows") {
         }
     }
 
+    TEST_CASE("prefab rows - apply and revert one child each take one independent undo step") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto root = editor.create_entity("Car");
+        const auto child = [&](std::string_view name) {
+            const auto part = editor.ok("entity.create", core::json::object({{"name", name}, {"parent", root}}));
+            return std::string(part.root()["guid"].as_string());
+        };
+        const auto horn = child("Horn");
+        const auto tyre = child("Tyre");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/car"}}));
+        const auto path = editor.project_directory() / "assets/prefabs/car.prefab.json";
+        const auto original = editor_test::read_text_file(path);
+        (void) editor.ok("entity.rename", core::json::object({{"entity", horn}, {"name", "Siren"}}));
+        (void) editor.ok("entity.rename", core::json::object({{"entity", tyre}, {"name", "Spare"}}));
+        const auto rows = [&] { return editor.ok("prefab.changes", core::json::object({{"entity", root}})); };
+        const auto shown = rows();
+        const auto action = [&](std::string_view value) {
+            for (const auto row : shown.root()["changes"]) {
+                if (row["copy"].as_string() == value) {
+                    return core::json::object({{"entity", root}, {"change", row["key"]}});
+                }
+            }
+            FAIL("Missing named change");
+            return core::json::document{};
+        };
+        const auto first = action("Siren");
+        const auto second = action("Spare");
+        const auto steps = context.undo().size();
+        const auto name = [&](const std::string &guid) {
+            const auto result = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            return std::string(result.root()["name"].as_string());
+        };
+        SUBCASE("two changes and two independent history records") {
+            (void) editor.ok("prefab.apply", first);
+            CHECK(context.undo().size() == steps + 1);
+            const auto saved = editor_test::read_text_file(path);
+            CHECK(saved.find("Siren") != std::string::npos);
+            CHECK(saved.find("Spare") == std::string::npos);
+            CHECK(name(tyre) == "Spare");
+            CHECK(rows().root()["overrides"].as_u64() == 1);
+            (void) editor.ok("prefab.revert", second);
+            CHECK(context.undo().size() == steps + 2);
+            CHECK(name(tyre) == "Tyre");
+            CHECK(rows().root()["overrides"].as_u64() == 0);
+            CHECK_FALSE(editor.send("prefab.apply", second).ok);
+            CHECK_FALSE(editor.send("prefab.revert", first).ok);
+            CHECK(context.undo().size() == steps + 2);
+            (void) editor.ok("history.undo");
+            CHECK(name(tyre) == "Spare");
+            CHECK(editor_test::read_text_file(path) == saved);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(path) == original);
+            CHECK(rows().root()["overrides"].as_u64() == 2);
+            (void) editor.ok("history.redo");
+            (void) editor.ok("history.redo");
+            CHECK(name(horn) == "Siren");
+            CHECK(name(tyre) == "Tyre");
+            CHECK(editor_test::read_text_file(path) == saved);
+            (void) editor.ok("scene.save");
+            (void) editor.ok("scene.open", core::json::object({{"path", context.scene_path()}}));
+            CHECK(name(horn) == "Siren");
+            CHECK(name(tyre) == "Tyre");
+            CHECK(rows().root()["overrides"].as_u64() == 0);
+        }
+        SUBCASE("source changed without a scan") {
+            editor_test::write_file_with_folders(path, original + " ");
+            CHECK_FALSE(editor.send("prefab.apply", first).ok);
+            CHECK_FALSE(editor.send("prefab.revert", first).ok);
+            CHECK(context.undo().size() == steps);
+            CHECK(name(horn) == "Siren");
+            CHECK(editor_test::read_text_file(path) == original + " ");
+        }
+    }
+
     TEST_CASE("prefab.changes - querying a renamed child reports both values without changing history") {
         editor_test::headless_editor editor = {};
         const auto root = editor.create_entity("Car");

@@ -1,6 +1,7 @@
 #include "editor/core/prefab_changes.h"
 
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/prefab_draft.h"
 #include "editor/core/property_display.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
@@ -54,6 +55,7 @@ namespace conjure::editor::changes {
 
         namespace display = ui::display;
         using kind = core::reflect::field_kind;
+        using operation = scene::copy_change::operation;
 
         struct appearance {
             kind type = kind::COUNT;
@@ -304,6 +306,8 @@ namespace conjure::editor::changes {
               appearance style,
               std::string_view owner = {}
             ) {
+                row.target.action = operation::FIELD;
+                row.target.field = path;
                 row.key += core::json::array({path}).to_string();
                 const auto leaf = path.substr(path.rfind('.') + 1);
                 if (row.component == "conjure.scene.name" && path == "value") {
@@ -371,6 +375,7 @@ namespace conjure::editor::changes {
             }
 
             void enabled(line row, bool was, bool now) {
+                row.target.action = operation::ENABLED;
                 row.key += "/enabled";
                 row.label += " / Enabled";
                 row.prefabValue = raw(core::json::array({was}).root()[0]);
@@ -397,9 +402,11 @@ namespace conjure::editor::changes {
                         removed[identity(change, hook)].insert(static_cast<usize>(change["nth"].as_u64()));
                     }
                 }
+                usize entryIndex = 0;
                 const auto entry_row = [&](const std::string &id, usize nth, value left, value right) {
                     line row = base;
                     row.script = true;
+                    row.target.entry = entryIndex++;
                     row.key += core::json::array({id, nth}).to_string();
                     const auto name = right["class"].as_string(left["class"].as_string(id));
                     row.label = display::script_title(name);
@@ -463,6 +470,7 @@ namespace conjure::editor::changes {
                     const bool flip = key.ends_with(":off");
                     const auto type = flip ? key.substr(0, key.size() - 4) : key;
                     line row = base;
+                    row.target.component = type;
                     row.component = type;
                     row.key += core::json::array({type}).to_string();
                     row.placement = root && (type == "conjure.scene.name" || type == "conjure.scene.local_transform");
@@ -515,6 +523,7 @@ namespace conjure::editor::changes {
 
             void append(const scene::part_difference &part) {
                 line row = {};
+                row.target.part = part.edit.part;
                 row.key = path_key(part.edit.part);
                 const auto &left = part.inherited;
                 const auto &right = part.current;
@@ -527,16 +536,20 @@ namespace conjure::editor::changes {
                 row.part = shown.hierarchy;
                 row.label = shown.name;
                 if (!left || !right) {
+                    row.target.action = left ? operation::REMOVE_PART : operation::ADD_PART;
                     row.unavailable = !right && !part.edit.removed;
                     presence(row, left.has_value(), right.has_value());
                     return;
                 }
                 const bool root = part.edit.part == copy.root;
                 if (part.movedOut || (part.edit.place && !root)) {
-                    moved(row, *left, *right);
+                    line move = row;
+                    move.target.action = part.movedOut ? operation::MOVE_OUT : operation::MOVE;
+                    moved(std::move(move), *left, *right);
                 }
                 if (part.edit.prefab && !root) {
                     line source = row;
+                    source.target.action = operation::SOURCE;
                     source.key += "/prefab";
                     source.label += " / Prefab";
                     const auto from = left->prefab.to_string();
@@ -558,7 +571,7 @@ namespace conjure::editor::changes {
         presenter output{copy, registry, context};
         output.result.source = copy.sourceName;
         output.result.count = copy.count;
-        output.result.nested = copy.root.size() > 1;
+        output.result.nested = copy.root.size() > 1 || (context && context->editing_prefab());
         for (const auto &link : copy.links) {
             output.links.emplace(link.number, &link);
         }
@@ -586,6 +599,22 @@ namespace conjure::editor::changes {
           output.result.rows.begin(), active, [](const line &row) { return !row.placement; }
         );
         return std::move(output.result);
+    }
+
+    core::status check_source(editor_context &context, const assets::asset_id &id) {
+        const auto *database = context.asset_database();
+        if (!database) {
+            return support::not_available("Open a project first.");
+        }
+        CONJURE_TRY_ASSIGN(const auto file, support::read_source(*database, id));
+        const auto record = database->find(id);
+        const auto hash = core::hash::fnv1a64(file.bytes);
+        if (!record || record->sourceHash != (hash == 0 ? 1 : hash)) {
+            return core::make_error(
+              protocol_error_code::STALE_STATE, "'{}' changed. Wait for it to reload and check the list.", file.path
+            );
+        }
+        return support::require_writable(context, file.path);
     }
 
     core::result<comparison> inspect(editor_context &context, ecs::entity root) {
@@ -617,6 +646,16 @@ namespace conjure::editor::changes {
         return result;
     }
 
+    bool comparison::may_apply(const line &row) const noexcept {
+        return !row.unavailable && !row.local && (!row.placement || (!nested && row.target.field != "position"));
+    }
+
+    bool comparison::may_apply_all() const {
+        return count != 0 || std::ranges::any_of(rows, [this](const line &row) {
+            return row.placement && may_apply(row);
+        });
+    }
+
     std::string_view comparison::apply_hint() const noexcept {
         return nested ?
           "Apply All keeps the inner prefab's root name, position, rotation and scale. "
@@ -634,6 +673,7 @@ namespace conjure::editor::changes {
               {"prefabValue", row.prefabValue}, {"copyValue", row.copyValue},
               {"prefabPath", row.beforeHint}, {"copyPath", row.afterHint},
               {"prefabPosition", row.oldPosition}, {"copyPosition", row.newPosition},
+              {"canApply", may_apply(row)}, {"canRevert", !row.unavailable},
               {"placement", row.placement}, {"local", row.local}, {"unavailable", row.unavailable}, {"list", row.list}
             }));
         }

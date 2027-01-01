@@ -153,6 +153,12 @@ in project Undo, and updates the draft's saved position in its own history. As n
 versions arrive, the scene and parked drafts follow their dependencies. `prefab.close` needs
 explicit discard for unsaved changes. A model's own prefab stays read-only.
 
+For connected copies, `prefab.changes` lists stable keys beside display and stored values.
+`prefab.apply` and `prefab.revert` accept a single `change` key. Omit it for the whole copy.
+In a writable document, name the document explicitly. Revert uses that document's history.
+Apply records the child file in project history and rejoins the parent before committing the
+write. Only saving the parent writes its own overrides.
+
 ## How a command runs
 
 1. A transport yields a line; `protocol_server::poll` parses it (`PARSE_ERROR` and `INVALID_REQUEST` answered

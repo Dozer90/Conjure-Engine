@@ -259,6 +259,77 @@ TEST_SUITE("editor/prefab_draft") {
         CHECK(editor_test::read_text_file(edit.path) == edit.before);
     }
 
+    TEST_CASE("prefab agents - inner Apply uses project history while Revert stays in the outer draft") {
+        wheel_editor edit;
+        edit.add_rim();
+        const auto parked = edit.host.create_entity("Parked");
+        const auto car = import_file(edit.host, containing("Car", 20, edit.id));
+        const auto path = edit.host.project_directory() / "assets/Car.prefab.json";
+        const auto carBefore = editor_test::read_text_file(path);
+        const auto wheelBefore = editor_test::read_text_file(edit.path);
+        const auto steps = edit.context.undo().size();
+        CONJURE_REQUIRE_OK(edit.context.open_prefab(car));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(edit.context.viewed_prefab());
+        const auto token = view.token;
+        const auto copies = view.scene.tree().children_of(view.root);
+        REQUIRE(copies.size() == 1);
+        const auto root = copies.front();
+        const auto parts = view.scene.tree().children_of(root);
+        REQUIRE(parts.size() == 1);
+        const auto rim = parts.front();
+        const auto wheel = view.scene.guid_of(root).value().to_string();
+        const auto inner = core::json::object({{"entity", wheel}});
+        const auto rename = named(view.scene.guid_of(rim).value().to_string(), "Brass");
+        REQUIRE(send_to(edit, token, "entity.rename", rename).ok);
+        const auto shown = send_to(edit, token, "prefab.changes", inner);
+        REQUIRE(shown.ok);
+        auto row = inner;
+        for (const auto line : shown.result.root()["changes"]) {
+            if (line["copy"].as_string() == "Brass") {
+                row.set("change", line["key"]);
+            }
+        }
+        REQUIRE(row.root().contains("change"));
+        const auto draftSteps = view.history.size();
+        CHECK_FALSE(edit.host.send("prefab.apply", row).ok);
+        CHECK_FALSE(edit.host.send("prefab.revert", row).ok);
+        REQUIRE(send_to(edit, token, "prefab.revert", row).ok);
+        CHECK(view.history.size() == draftSteps + 1);
+        CHECK(view.scene.name_of(rim).view() == "Rim");
+        CHECK(edit.context.undo().size() == steps);
+        CHECK(editor_test::read_text_file(edit.path) == wheelBefore);
+        REQUIRE(send_to(edit, token, "history.undo").ok);
+        CHECK(view.scene.name_of(rim).view() == "Brass");
+        const auto cursor = view.history.cursor();
+        SUBCASE("single row") {
+            REQUIRE(send_to(edit, token, "prefab.apply", row).ok);
+        }
+        SUBCASE("all changes on this wheel") {
+            REQUIRE(send_to(edit, token, "prefab.apply", inner).ok);
+        }
+        CHECK(view.history.cursor() == cursor);
+        CHECK(edit.context.undo().size() == steps + 1);
+        CHECK(view.scene.name_of(rim).view() == "Brass");
+        CHECK(view.scene.name_of(root).view() == "Copy");
+        CHECK(view.dirty);
+        const auto joined = send_to(edit, token, "prefab.changes", inner);
+        REQUIRE(joined.ok);
+        CHECK(joined.result.root()["overrides"].as_u64(99) == 0);
+        const auto published = editor_test::read_text_file(edit.path);
+        CHECK(published.find("Brass") != std::string::npos);
+        CHECK(published.find("Copy") == std::string::npos);
+        CHECK(editor_test::read_text_file(path) == carBefore);
+        REQUIRE(send_to(edit, token, "prefab.close", core::json::object({{"discard", true}})).ok);
+        CHECK(editor_test::read_text_file(edit.path) == published);
+        (void) edit.host.ok("history.undo");
+        CHECK(editor_test::read_text_file(edit.path) == wheelBefore);
+        (void) edit.host.ok("history.redo");
+        CHECK(editor_test::read_text_file(edit.path) == published);
+        CHECK(editor_test::read_text_file(path) == carBefore);
+        const auto level = edit.host.ok("entity.get", core::json::object({{"entity", parked}}));
+        CHECK(level.root()["name"].as_string() == "Parked");
+    }
+
     TEST_CASE("prefab agents - neither a parked nor an expired token can change the foreground or the level") {
         wheel_editor edit;
         const auto spare = import_file(edit.host, part("Spare", 22));

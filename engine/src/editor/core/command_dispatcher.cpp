@@ -1139,17 +1139,21 @@ namespace conjure::editor {
           request.command == "script.open")) {
             return make_error_response(id, protocol_error_code::BUSY, "Use a prefab edit or an atomic editor.batch.");
         }
+        // Inner Apply owns a project file step and must never be folded into a draft batch.
+        // Both operations require the explicit document token, even from a local panel.
+        const bool copyAction = target && request.document != 0 && !mBatch && !mSuppressRecording &&
+          (request.command == "prefab.apply" || request.command == "prefab.revert");
         const bool documentFile = target && ((mSuppressRecording > 0 && files.edit) ||
           (mBatch && !mBatch->documentFileStep.empty() && mBatch->documentFileStep == request.command));
         if (&mContext->dispatcher() != this ||
             (target && (target != front || (request.clientId != 0 && !target->agent && mSuppressRecording == 0) ||
-              !(support::draft_command(request.command) || documentFile)))) {
+              !(support::draft_command(request.command) || documentFile || copyAction)))) {
             return make_error_response(id, protocol_error_code::BUSY, "This action cannot edit the open prefab.");
         }
         if (target && !has_flag(descriptor->flags, command_flags::READ_ONLY) &&
           (request.command.starts_with("entity.") || request.command.starts_with("component.") ||
           request.command.starts_with("script.") || request.command.starts_with("history.") || documentFile ||
-          request.command == "prefab.instantiate" || request.command == "scene.restore_text") &&
+          copyAction || request.command == "prefab.instantiate" || request.command == "scene.restore_text") &&
           !target->can_edit(*mContext)) {
             return make_error_response(id, protocol_error_code::BUSY, "This prefab is read-only.");
         }

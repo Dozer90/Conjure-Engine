@@ -24,6 +24,7 @@ namespace conjure::editor {
         // identity belong to one field. "before" is the joined value that Revert would reveal.
         using swatch = std::optional<std::array<u8, 4>>;
         struct line {
+            scene::copy_change target = {};
             std::string key = {};
             std::string part = {};
             std::string label = {};
@@ -51,6 +52,8 @@ namespace conjure::editor {
             std::string file = {};
             std::string guid = {};
             bool nested = false;
+            [[nodiscard]] bool may_apply(const line &row) const noexcept;
+            [[nodiscard]] bool may_apply_all() const;
             u32 count = 0;
             std::vector<line> rows = {};
 
@@ -58,6 +61,7 @@ namespace conjure::editor {
             [[nodiscard]] core::json::document describe() const;
         };
 
+        [[nodiscard]] core::status check_source(editor_context &context, const assets::asset_id &id);
         [[nodiscard]] comparison lines_of(
           const scene::copy_comparison &copy, const ecs::component_registry &registry, editor_context *context = nullptr
         );
