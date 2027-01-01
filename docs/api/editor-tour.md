@@ -251,7 +251,7 @@ From the top:
 1. **The entity block.** A checkbox that switches the entity on or off, and its name, which you can edit in place.
    Switching the entity off hides it and all its children in the game. Their scripts stop updating,
    their sounds fall silent, and they stop colliding.
-   At the end of the row, the settings button (**Inspector settings**) opens a menu with one item, **Advanced**.
+   At the end of the row, **Inspector settings** offers **Advanced** and **Paste Component Values as New**.
 2. **The Entity section.** The entity's **Layer**, chosen by the layer names of your project. Scripts find entities by
    it; what collides with what is the **[Collision Layer](project-settings.md#collision-layers)** of a rigid body or a
    character controller. With **Advanced** on, the section also shows the entity's **Guid** (its unique id) and, where
@@ -265,6 +265,21 @@ From the top:
    open and close, with a **Search components** field that takes your typing at once. Click one to add it, or press
    Enter for the highlighted one. The list never offers the guid, the parent link, or the prefab links, which the editor
    sets itself.
+
+**Copying a Component's Values**
+
+Select one object, right-click a component's header, and choose **Copy Component Values**. Select the objects
+you want to change, even in another scene or editor.
+
+- To replace values, right-click the same component or script class and choose **Paste Component Values**.
+  The on or off switch travels with the values. A Transform uses position, rotation, and scale relative to each parent.
+- To add the component where it's missing, choose **Paste Component Values as New** from **Inspector settings**
+  beside the name or from any component's header menu. It skips objects that already have that component or
+  script class, even if switched off. Every object already has a Transform.
+
+One **Undo** reverses the whole paste. An animated Sprite brings its animation with it. Pasting a still Sprite
+clears **Clip** and keeps **Speed** and **Loop**. Check the Console for fields that no longer exist and for
+missing objects and assets. Reassign missing links before saving.
 
 Right-click a component's header for **Remove** (every component except Transform) and **Copy as JSON**, which copies
 the component's values as text. A script's menu also has **Open Script**, which opens its file in the program your
