@@ -3366,6 +3366,83 @@ TEST_SUITE("scene/prefab_scene_text") {
         }
     }
 
+    TEST_CASE("plan_scene_apply - a switch that waits for its type stays in the text that says it") {
+        constexpr std::string_view OFF = "test.switched_speed:off";
+        scene_fixture fixture = {};
+        register_types(fixture);
+        // Nothing can hold this value switched off at the moment, as after a script build that changed its type.
+        CONJURE_REQUIRE_OK(fixture.registry.register_component<switched_speed>());
+        auto turning = wheel();
+        turning.entities[1].components.set("test.switched_speed", text(R"({"value":2.0})"));
+        turning.entities[2].components.set("test.switched_speed", text(R"({"value":3.0})"));
+        turning.entities[2].components.set(OFF, text("{}"));
+        cook(fixture, asset(1), turning);
+        cook(fixture, asset(2), car());
+        text_shelf texts = {};
+        texts.add(asset(1), turning);
+        texts.add(asset(2), car());
+        auto level = level_file();
+        level.entities[0].components.set("test.switched_speed", text(R"({"value":5.0})"));
+        level.entities[0].components.set(OFF, text("{}"));
+        level.changes.push_back(values(
+          {50, 2}, R"({"test.speed":{"set":{"value":9.0}},"test.switched_speed:off":{"add":{}}})"
+        ));
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level);
+        const auto kept = open_level(fixture, fs);
+        REQUIRE(kept->switches.size() == 2);
+        const auto prefabs = scene::published_prefabs(&fixture.assets);
+        const auto spare = root_named(fixture, "spare");
+        const auto box = root_named(fixture, "box");
+
+        SUBCASE("Apply") {
+            const scene::copy_change field = {
+              at({50, 2}), scene::copy_change::operation::FIELD, "test.speed", "value"
+            };
+            const scene::copy_change *only = nullptr;
+            SUBCASE("of everything") {}
+            SUBCASE("of a field on the same part") {
+                only = &field;
+            }
+            const auto applied = scene::plan_scene_apply(
+              fixture.active(), *kept, spare, texts.lookup(), prefabs, only
+            );
+            CONJURE_REQUIRE_OK(applied);
+            // The prefab keeps the switch it had, and takes none that the scene does not show.
+            REQUIRE(applied->file.entities.size() == 3);
+            CHECK(applied->file.entities[1].components.root()["test.speed"]["value"].as_f64() == 9.0);
+            CHECK_FALSE(applied->file.entities[1].components.root().contains(OFF));
+            CHECK(applied->file.entities[2].components.root().contains(OFF));
+            REQUIRE(applied->scene.changes.size() == 1);
+            CHECK(applied->scene.changes[0].part == at({50, 2}));
+            CHECK(applied->scene.changes[0].components.root().size() == 1);
+            CHECK(applied->scene.changes[0].components.root()[OFF].contains("add"));
+            CHECK(applied->scene.entities[0].components.root().contains(OFF));
+        }
+        SUBCASE("Apply of the switch alone is refused") {
+            const scene::copy_change one = {
+              at({50, 2}), scene::copy_change::operation::ENABLED, "test.switched_speed"
+            };
+            CONJURE_CHECK_ERROR(
+              scene::plan_scene_apply(fixture.active(), *kept, spare, texts.lookup(), prefabs, &one),
+              scene::scene_error::BAD_FORMAT
+            );
+        }
+        SUBCASE("a new prefab") {
+            const auto made = scene::plan_scene_create(
+              fixture.active(), *kept, box, asset(3), "box", texts.lookup(), prefabs
+            );
+            CONJURE_REQUIRE_OK(made);
+            REQUIRE(made->file.entities.size() == 1);
+            CHECK(made->file.entities[0].components.root()["test.switched_speed"]["value"].as_f64() == 5.0);
+            CHECK_FALSE(made->file.entities[0].components.root().contains(OFF));
+            REQUIRE(made->scene.changes.size() == 2);
+            CHECK(made->scene.changes[0].part == at({30}));
+            CHECK(made->scene.changes[0].components.root()[OFF].contains("add"));
+            CHECK(made->scene.changes[1].part == at({50, 2}));
+        }
+    }
+
     TEST_CASE("plan_scene_apply - publish one field without transferring placement or the other overrides") {
         scene_fixture fixture = {};
         register_types(fixture);

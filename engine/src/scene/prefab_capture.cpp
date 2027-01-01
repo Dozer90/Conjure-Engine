@@ -2619,6 +2619,73 @@ namespace {
         return picked;
     }
 
+    /// <summary>
+    /// The off keys a text gives its parts while their component's type cannot be switched. No part shows one, so
+    /// whoever writes the text again is told about them (shown_file::switches).
+    /// </summary>
+    [[nodiscard]] std::vector<kept_switch> waiting_switches(
+      const prefab_file &text, const ecs::component_registry &registry
+    ) {
+        std::vector<kept_switch> waiting = {};
+        const auto note = [&](const prefab_path &part, value components) {
+            for (const auto [key, item] : components.members()) {
+                if (!key.ends_with(ecs::OFF_TAG_SUFFIX)) {
+                    continue;
+                }
+                const std::string_view owner = key.substr(0, key.size() - ecs::OFF_TAG_SUFFIX.size());
+                const auto type = registry.find(core::string_id::from_hash(core::hash::fnv1a64(owner)));
+                if (type.is_valid() && !registry.info(type).is_switchable()) {
+                    waiting.push_back({part, std::string(key)});
+                }
+            }
+        };
+        for (const file_entity &entity : text.entities) {
+            prefab_path part = {};
+            part.ids.push_back(entity.guid);
+            note(part, entity.components.root());
+        }
+        for (const file_change &change : text.changes) {
+            note(change.part, change.components.root());
+        }
+        return waiting;
+    }
+
+    /// <summary>
+    /// The off keys that wait below 'prefix' stay in the scene's text when a prefab takes over what the parts
+    /// show: a file made from what is shown cannot say them. 'waiting' names the parts as 'shown' does.
+    /// </summary>
+    void keep_waiting(
+      prefab_file &text, std::span<const kept_switch> waiting, const prefab_path &prefix, const view &shown
+    ) {
+        std::map<prefab_path, document> said = {};
+        for (const kept_switch &waits : waiting) {
+            if (waits.part.starts_with(prefix) && shown.shows(waits.part)) {
+                auto off = document::object();
+                off.set("add", document::object());
+                said.try_emplace(waits.part, document::object()).first->second.set(waits.key, off);
+            }
+        }
+        if (said.empty()) {
+            return;
+        }
+        for (file_change &change : text.changes) {
+            const auto found = said.find(change.part);
+            if (found != said.end()) {
+                for (const auto [key, off] : found->second.root().members()) {
+                    change.components.set(key, off);
+                }
+                said.erase(found);
+            }
+        }
+        for (auto &[part, components] : said) {
+            file_change change = {};
+            change.part = part;
+            change.components = std::move(components);
+            text.changes.push_back(std::move(change));
+        }
+        sort_changes(text.changes);
+    }
+
     [[nodiscard]] core::error inseparable(const copy_change &one) {
         return core::make_error(
           scene_error::BAD_FORMAT,
@@ -2713,6 +2780,15 @@ core::result<detail::prefab_plan> detail::plan_apply(
         } else {
             if (!one->part.starts_with(prefix)) {
                 return inseparable(*one);
+            }
+            const kept_switch off = {one->part, one->component + std::string(ecs::OFF_TAG_SUFFIX)};
+            if (one->action == operation::ENABLED && !one->entry &&
+                std::ranges::find(scene.switches, off) != scene.switches.end()) {
+                return core::make_error(
+                  scene_error::BAD_FORMAT,
+                  "'{}' cannot be switched on or off at the moment, so this change stays in the scene.",
+                  one->component
+                );
             }
             unit selected = split_change(kept, *one, registry);
             if (selected.says_nothing() || (selected.parent && !selected.parent->starts_with(prefix))) {
@@ -3062,6 +3138,8 @@ core::result<detail::prefab_plan> detail::plan_apply(
     target.wentWithRemoved = wentInFile;
     target.old = &led;
     target.rows = led.oldIds;
+    const std::vector<kept_switch> waitingInFile = waiting_switches(led, registry);
+    target.switches = waitingInFile;
     CONJURE_TRY_ASSIGN(comparison fileWork, compare_view(next, target, oldLookup, registry, true));
     CONJURE_TRY_ASSIGN(prefab_file file, write_file(fileWork, target, registry));
     if (nested && !file.entities.empty() && !oldFile->entities.empty()) {
@@ -3171,6 +3249,11 @@ core::result<detail::prefab_plan> detail::plan_apply(
     outer.old = &keptAfter;
     outer.rows = held;
     outer.wentWithRemoved = went;
+    std::vector<kept_switch> waiting(scene.switches.begin(), scene.switches.end());
+    for (kept_switch &waits : waiting) {
+        waits.part = rename(waits.part);
+    }
+    outer.switches = waiting;
     CONJURE_TRY_ASSIGN(comparison out, compare_view(settled, outer, oldLookup, registry, false));
     // A removal that went into the file is the prefab's from now on, as a value or a place that went there is. The
     // scene says it today over the old files, so it is no text about a part that is merely missing: this copy
@@ -3186,6 +3269,7 @@ core::result<detail::prefab_plan> detail::plan_apply(
         return !change.part.starts_with(prefix) || (!one && settled.shows(change.part)) ||
           (change.removed && taken.contains(change.part));
     });
+    keep_waiting(keep, waiting, prefix, settled);
     shown_file inner = outer;
     inner.old = &keep;
     CONJURE_TRY_ASSIGN(comparison in, compare_view(settled, inner, newLookup, registry, false));
@@ -3478,10 +3562,16 @@ core::result<detail::prefab_plan> detail::plan_create(
             return in_copy(change.part);
         });
     }
+    std::vector<kept_switch> waiting(scene.switches.begin(), scene.switches.end());
+    for (kept_switch &waits : waiting) {
+        waits.part = rename(waits.part);
+    }
+    keep_waiting(kept, waiting, prefix, after);
     shown_file outer = scene;
     outer.old = scene.old != nullptr ? &kept : nullptr;
     outer.rows = held;
     outer.wentWithRemoved = went;
+    outer.switches = waiting;
     CONJURE_TRY_ASSIGN(comparison work, compare_view(after, outer, afterwards.lookup(), registry, true));
     CONJURE_TRY_ASSIGN(prefab_file text, write_file(work, outer, registry));
 
