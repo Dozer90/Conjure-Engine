@@ -36,6 +36,8 @@ Click the **Game** tab beside the Scene view and watch it as you change a value.
 
 ## Choose Which Settings Win
 
+To check the result at the game camera, open the [Priority List](editor-tour.md#priority-list).
+Choose **Post Process**, then the setting you want to compare.
 An override takes over a whole group. For example, when you override **Post Process** to change bloom,
 you also choose the exposure and tone mapping. Ambient occlusion has its own group, called **SSAO** in
 the Inspector.

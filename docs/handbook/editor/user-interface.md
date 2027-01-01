@@ -131,6 +131,7 @@ keeps its place. The built-in panels, in the Window menu's order:
 | Persist | `persist` | yes | the pins of the play session |
 | Console | `console` | yes | the console ring's lines in a `kit::list_view` |
 | History | `history` | no | the undo stack |
+| Priority List | `priority_list` | no | camera, scene, post process, and 2D drawing priorities when the renderer is available |
 | Profiler | `profiler` | no | the engine's frame statistics |
 | AI Session | `ai_session` | no | what the connected agents did, and an in-process protocol session over the loopback transport |
 | Export | `export` | no | the export dialog |
@@ -430,6 +431,16 @@ the game stops getting the panel's input.
 
 The editor presents no scene camera to the back buffer: the window shows the back-buffer clear, which the theme
 applier sets to the theme's panel colour, behind the panels.
+
+### Priority List
+
+The panel reads reflected cells for the selected group and setting. It orders drawing entries
+front first and evaluates post processing at the game camera. A value edit sends `component.set`
+with a coalescing key for the object and field. The list holds the row still during a drag,
+then reads back the actual values and reveals the edited object in the new order.
+
+Activating a row outside its edit cells sends the object and field path to the workspace.
+The workspace checks the selection before using the Inspector's pin reveal to show the field.
 
 ### Play-mode persist in the UI
 

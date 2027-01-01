@@ -1102,6 +1102,26 @@ Hover over a row to read what the setting does, or right-click it and choose **C
 value the project cannot use keeps its old value and shows why underneath. [Project Settings](project-settings.md)
 lists every page and row.
 
+### Priority List
+
+Choose **Window > Priority List** to see which camera or setting wins, or which object draws
+last. You can also right-click **Priority** or **Order** in the Inspector and choose
+**Show Priority List**.
+
+Choose a **Group**. Read **Result** to see why an entry wins, blends with another, or has
+no effect. The winning result appears in green.
+
+| Group | What you can change in the list |
+|---|---|
+| **Cameras** | **Is Main** and **Priority** for the camera that shows the game |
+| **Scene Settings** | Priorities and overrides for settings such as shadow distance |
+| **Post Process** | Priorities and overrides on cameras and volumes. Choose **Bloom intensity** under **Setting** to compare [their contributions](post-processing.md#choose-which-settings-win) at the game camera. |
+| **2D Drawing Order** | **Layer** and **Order** for sprites, lines, and trails. The list puts the last drawn first. |
+
+Click a name to select the object. Double-click the name or press Enter on the row to go to
+the field in the Inspector. You can also edit the numbers and switches right in the list.
+When you drag a number, the row stays put until you let go.
+
 ### History
 
 <!-- screenshot: editor-tour/history: the History panel listing Start and five entries, the third one current so two are greyed as undone; feature_test sample project with scenes/feature_test.scene.json open, the Helmet moved five times with the Move gizmo, then Edit > Undo chosen twice, editing; Midnight theme, 100 % scale -->

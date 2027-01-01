@@ -1167,6 +1167,8 @@ The shell after editor UX round 2 (2026-12-09):
   edit groups the eligible changes into one Undo step and reports missing links on paste.
   Sprite groups picture and animation values for copy, removal, and header pins. The Animated
   row edits the clip. User settings remember it per project, scene, object, and texture.
+  A Priority or Order row can open Priority List for its component. The list edits the
+  component through the dispatcher. Activating a name reveals its field in the Inspector.
   A Post Process Volume draws the rows of the table in `volume_rows.cpp`, each with a tick and a value. Both go into the
   frame's one command. Its paired rows share `prepare_edit` and `collect_edit` with the ordinary ones (`property_edit.h`).
   A partly set tick turns on for everyone, and the value takes edits once every object has the tick. `shown_by_all`
