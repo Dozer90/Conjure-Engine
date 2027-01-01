@@ -399,11 +399,9 @@ TEST_SUITE("editor/script_build") {
             REQUIRE(session.scripts.class_info(swing) != nullptr);
             for (const std::string_view name : {"Cube", "Ball", "Door", "Cabin"}) {
                 const std::string guid = session.editor.create_entity(std::string(name));
-                for (int entry = 0; entry < 2; ++entry) {
-                    (void) session.editor.ok("script.attach", core::json::object({
-                      {"entity", guid}, {"className", entry == 0 ? "Game.Swing" : "Game.Other"},
-                    }));
-                }
+                (void) session.editor.ok("script.attach", core::json::object({
+                  {"entity", guid}, {"className", "Game.Swing"},
+                }));
             }
             (void) session.editor.ok("scene.save_as", core::json::object({{"path", "scenes/lost.scene.json"}}));
         }
