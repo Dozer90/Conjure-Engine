@@ -20914,6 +20914,276 @@ TEST_SUITE("editor/commands_asset_prefab") {
     }
 #endif
 
+    TEST_CASE("model prefab - Duplicate follows the copy's model independently after tracking begins (#525)") {
+        tracked_rig rig = {};
+        const auto id = prefab_part_id(rig.text(), "Wheel");
+        bool applied = false;
+        SUBCASE("lost part without Apply") {
+            rig.reimport(R"([{"name":"Rig","children":[1]},{"name":"Tyre","mesh":0}])");
+            REQUIRE(rig.read().root()["modelBase"]["lost"].size() == 1);
+        }
+        SUBCASE("applied pose and the mesh now only in the base") {
+            const auto root = rig.place();
+            const auto wheel = rig.wheel_of(root);
+            rig.set_x(wheel, 7.0f);
+            (void) rig.editor.ok("component.remove", core::json::object({
+              {"entity", wheel}, {"type", "mesh_renderer"}
+            }));
+            rig.apply(root);
+            applied = true;
+        }
+        const auto original = rig.text();
+        (void) rig.editor.ok("asset.duplicate", core::json::object({
+          {"assets", core::json::array({"assets://models/rig.gltf"})}
+        }));
+        auto &database = CONJURE_REQUIRE_NOT_NULL(rig.editor.context().asset_database());
+        const auto mesh = database.find_by_path("assets://models/rig.gltf#mesh/0");
+        const auto copy = database.find_by_path("assets://models/rig 2.gltf#mesh/0");
+        REQUIRE(mesh.has_value());
+        REQUIRE(copy.has_value());
+        REQUIRE(copy != mesh);
+        const auto file = prefab_file(rig.editor, "models/rig 2");
+        const auto bytes = editor_test::read_text_file(file);
+        CHECK(bytes.find(copy->to_string()) != std::string::npos);
+        CHECK(bytes.find(mesh->to_string()) == std::string::npos);
+
+        write_match_model(rig.model.parent_path() / "rig 2.gltf", RIG_WITH_CAP);
+        (void) rig.editor.ok("asset.reimport", core::json::object({{"asset", "models/rig 2.gltf"}}));
+        CHECK(rig.text() == original);
+        const auto renewed = editor_test::read_text_file(file);
+        CHECK(prefab_part_id(renewed, "Wheel") == id);
+        CHECK_FALSE(prefab_part_id(renewed, "Cap").empty());
+        const auto parsed = core::json::document::parse(renewed);
+        CONJURE_REQUIRE_OK(parsed);
+        const auto rows = editor_test::own_entities(parsed->root());
+        for (const auto row : rows.root()) {
+            const auto part = row["components"];
+            if (part["conjure.scene.guid"]["value"].as_string() == id) {
+                CHECK(part.contains("conjure.renderer.mesh_renderer") == !applied);
+                CHECK(part[RIG_POSE]["position"][0].as_f32() == (applied ? 7.0f : 0.0f));
+            }
+        }
+    }
+
+    TEST_CASE("model prefab - editing a hand edit detaches it with one warning and Undo restores its bytes (#525)") {
+        tracked_rig rig = {};
+        auto &editor = rig.editor;
+        const auto root = rig.place();
+        const auto wheel = rig.wheel_of(root);
+        rig.set_x(wheel, 7.0f);
+        rig.apply(root);
+        auto edited = rig.read();
+        edited.set("name", "External");
+        const auto hand = edited.to_string();
+        write_file(rig.file, hand);
+        const testing::log_capture logs = {};
+        SUBCASE("Apply") {
+            rig.set_x(wheel, 8.0f);
+            (void) editor.ok("prefab.apply", core::json::object({{"entity", root}}));
+            CHECK(rig.components("Wheel").root()[RIG_POSE]["position"][0].as_f32() == 8.0f);
+        }
+        SUBCASE("asset.set carries the stale base in the edited document") {
+            (void) editor.ok("asset.set", core::json::object({
+              {"asset", "models/rig.prefab.json"}, {"path", "name"}, {"value", "Roadster"}
+            }));
+            CHECK(rig.read().root()["name"].as_string() == "Roadster");
+        }
+        CHECK_FALSE(rig.read().root().contains("modelBase"));
+        CHECK(std::ranges::count_if(logs.messages(core::log_level::WARN), [](const auto &line) {
+            return line.find("rig.prefab.json' was changed outside the editor, so new exports of its model no longer "
+              "reach it.") != std::string::npos;
+        }) == 1);
+        const auto changed = rig.text();
+        (void) editor.ok("history.undo");
+        CHECK(rig.text() == hand);
+        (void) editor.ok("history.redo");
+        CHECK(rig.text() == changed);
+        rig.reimport(RIG_WITH_CAP);
+        CHECK(logs.contains(core::log_level::WARN, "the prefab was edited since it was generated"));
+        CHECK(rig.text() == changed);
+    }
+
+    TEST_CASE("model prefab - a changed sidecar permits a reference clear but never a new root identity (#525)") {
+        tracked_rig rig = {};
+        const auto image = picture(rig.editor, "sticker.png");
+        const auto root = rig.place();
+        (void) rig.editor.ok("component.add", core::json::object({
+          {"entity", root}, {"type", "sprite"}, {"value", core::json::object({{"texture", image}})}
+        }));
+        rig.apply(root);
+        const auto original = rig.text();
+        const auto path = rig.file.parent_path() / "rig.prefab.json.meta";
+        auto meta = core::json::document::parse(editor_test::read_text_file(path));
+        CONJURE_REQUIRE_OK(meta);
+        REQUIRE(meta->set_pointer("/modelPrefab/payload", "0123456789abcdef"));
+        write_file(path, meta->to_string());
+        const testing::log_capture logs = {};
+        SUBCASE("clear a reference") {
+            delete_asset(rig.editor, image, "clear");
+            CHECK_FALSE(rig.read().root().contains("modelBase"));
+            CHECK(rig.components("Rig").root()[SPRITE]["texture"].as_string() != image);
+            CHECK(logs.contains(core::log_level::WARN, "rig.prefab.json' was changed outside the editor"));
+            (void) rig.editor.ok("history.undo");
+            CHECK(rig.text() == original);
+        }
+        SUBCASE("change the root") {
+            const auto result = rig.editor.send("asset.set", core::json::object({
+              {"asset", "models/rig.prefab.json"}, {"path", "entities[0].guid"},
+              {"value", core::uuid::generate().to_string()}
+            }));
+            REQUIRE_FALSE(result.ok);
+            CHECK(result.errorMessage.find("root changed identity") != std::string::npos);
+            CHECK(rig.text() == original);
+        }
+    }
+
+    TEST_CASE("model prefab - Apply and renewal keep the writer's lines and one line per tracking row (#525)") {
+        tracked_rig rig(RIG_WITH_CAP);
+        const auto root = rig.place();
+        (void) rig.editor.ok("component.add", core::json::object({{"entity", root}, {"type", "sprite"}}));
+        for (const auto &child : member_guids(rig.editor, root)) {
+            rig.set_x(child, 7.0f);
+        }
+        rig.apply(root);
+        const auto checkLines = [&](std::string_view key) {
+            const auto text = rig.text();
+            const auto plain = scene::write_prefab_file(read_prefab_text_of(text, "rig"));
+            CONJURE_REQUIRE_OK(plain);
+            const auto end = plain->rfind('}');
+            REQUIRE(end != std::string::npos);
+            CHECK(text.starts_with(std::string_view(*plain).substr(0, end)));
+            CHECK(text.ends_with(std::string_view(*plain).substr(end)));
+            const auto parsed = rig.read();
+            const auto rows = parsed.root()["modelBase"][key];
+            REQUIRE(rows.size() >= 2);
+            for (const auto row : rows) {
+                const auto entry = core::json::document::from_value(row).to_canonical_string();
+                const auto start = text.find(entry);
+                REQUIRE(start != std::string::npos);
+                const auto line = text.rfind('\n', start);
+                REQUIRE(line != std::string::npos);
+                CHECK(text.find_first_not_of(" \t", line + 1) == start);
+                CHECK(text.find_first_not_of(", \t", start + entry.size()) == text.find('\n', start));
+            }
+        };
+        checkLines("rows");
+        rig.reimport(R"([{"name":"Rig","children":[1]},{"name":"Tyre","mesh":0}])");
+        checkLines("lost");
+    }
+
+    TEST_CASE("model prefab - a generated part keeps its added parent only while that parent survives (#525)") {
+        tracked_rig rig = {};
+        auto &editor = rig.editor;
+        const auto root = rig.place();
+        const auto wheel = rig.wheel_of(root);
+        const auto group = editor.create_entity("Group", root);
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", wheel}, {"parent", group}}));
+        rig.set_x(wheel, 7.0f);
+        rig.apply(root);
+        const auto id = prefab_part_id(rig.text(), "Wheel");
+        const auto parent = prefab_part_id(rig.text(), "Group");
+        std::string expected = parent;
+        SUBCASE("the wheel stays in the model") {
+            rig.reimport(RIG_WITH_CAP);
+            REQUIRE(rig.components("Cap").root().is_object());
+        }
+        SUBCASE("the wheel disappears and returns without any further loss") {
+            rig.reimport(R"([{"name":"Rig","children":[1]},{"name":"Tyre","mesh":0}])");
+            REQUIRE_FALSE(rig.components("Wheel").root().is_object());
+            REQUIRE(rig.read().root()["modelBase"]["lost"].size() == 1);
+            SUBCASE("Group is kept") {
+                CHECK(prefab_part_id(rig.text(), "Group") == parent);
+            }
+            SUBCASE("Group is deleted and applied while Wheel is away") {
+                CONJURE_REQUIRE_NOT_NULL(editor.context().assets()).flush();
+                editor.pump(1);
+                const auto copy = rig.place();
+                for (const auto &child : member_guids(editor, copy)) {
+                    if (prefab_link_of(editor, child) == parent) {
+                        (void) editor.ok("entity.destroy", core::json::object({{"entity", child}}));
+                    }
+                }
+                rig.apply(copy);
+                REQUIRE_FALSE(rig.components("Group").root().is_object());
+                expected = prefab_part_id(rig.text(), "Rig");
+            }
+            rig.reimport(R"([{"name":"Rig","children":[1,2]},{"name":"Tyre","mesh":0},{"name":"Wheel","mesh":0}])");
+            CHECK(rig.read().root()["modelBase"]["lost"].size() == 0);
+        }
+        REQUIRE(prefab_part_id(rig.text(), "Wheel") == id);
+        const auto file = rig.read();
+        bool found = false;
+        for (const auto row : file.root()["entities"]) {
+            if (row["guid"].as_string() == id) {
+                CHECK(row["parent"][0].as_string() == expected);
+                CHECK(row["components"][RIG_POSE]["position"][0].as_f32() == 7.0f);
+                found = true;
+            }
+        }
+        CHECK(found);
+    }
+
+    TEST_CASE("model prefab - moving added children reports five names and the remaining count (#525)") {
+        tracked_rig rig = {};
+        const auto root = rig.place();
+        const auto wheel = rig.wheel_of(root);
+        for (usize index = 0; index < 7; ++index) {
+            (void) rig.editor.create_entity(std::format("Lamp{}", index), wheel);
+        }
+        rig.apply(root);
+        const testing::log_capture logs = {};
+        rig.reimport(R"([{"name":"Rig","children":[1]},{"name":"Tyre","mesh":0}])");
+        CHECK(std::ranges::count_if(logs.messages(core::log_level::WARN), [](const auto &line) {
+            return line.find(" moved ") != std::string::npos && count_of(line, "Lamp") == 5 &&
+              line.find(" and 2 more to surviving parents") != std::string::npos;
+        }) == 1);
+        for (usize index = 0; index < 7; ++index) {
+            CHECK(rig.components(std::format("Lamp{}", index)).root().is_object());
+        }
+    }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("model prefab - collision alone keeps both equal-named applied siblings and their poses (#525)") {
+        tracked_rig rig(R"([{"name":"Rig","children":[1,2]},{"name":"Leg","mesh":0},{"name":"Leg","mesh":0}])");
+        const auto root = rig.place();
+        const auto children = member_guids(rig.editor, root);
+        REQUIRE(children.size() == 2);
+        const auto left = prefab_link_of(rig.editor, children[0]);
+        const auto right = prefab_link_of(rig.editor, children[1]);
+        REQUIRE(left != right);
+        rig.set_x(children[0], -3.0f);
+        rig.set_x(children[1], 5.0f);
+        rig.apply(root);
+        const auto before = rig.read();
+        rig.collision("exact");
+        const auto file = rig.read();
+        const auto rows = file.root()["entities"];
+        REQUIRE(rows.size() == 3);
+        bool sawLeft = false;
+        bool sawRight = false;
+        for (usize index = 0; index < rows.size(); ++index) {
+            const auto row = rows[index];
+            const auto prior = before.root()["entities"][index];
+            CHECK(row["guid"] == prior["guid"]);
+            CHECK(row["order"] == prior["order"]);
+            const auto part = row["components"];
+            if (part["conjure.scene.name"]["value"].as_string() == "Leg") {
+                CHECK(part["conjure.physics.mesh_collider"]["mesh"].is_string());
+                const auto id = row["guid"].as_string();
+                if (id == left) {
+                    CHECK(part[RIG_POSE]["position"][0].as_f32() == -3.0f);
+                    sawLeft = true;
+                } else if (id == right) {
+                    CHECK(part[RIG_POSE]["position"][0].as_f32() == 5.0f);
+                    sawRight = true;
+                }
+            }
+        }
+        CHECK(sawLeft);
+        CHECK(sawRight);
+    }
+#endif
+
     TEST_CASE("model prefab - a copy's change on one of two equal-named nodes is on neither after an export (#395)") {
         editor_test::headless_editor editor = {};
         const std::filesystem::path model = import_match_model(

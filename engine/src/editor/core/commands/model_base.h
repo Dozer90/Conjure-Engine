@@ -16,6 +16,10 @@
 #include <string_view>
 #include <vector>
 
+namespace conjure::editor::support {
+    struct model_prefab_write;
+}
+
 namespace conjure::editor::model_base {
 
     // The last pure model is reconstructed only for a prefab with applied changes. Nothing here enters the cook.
@@ -53,11 +57,17 @@ namespace conjure::editor::model_base {
 
     [[nodiscard]] core::result<void> merge(
       core::json::document &file, history &data, const ecs::component_registry &registry,
-      bool lostParts, usize &count, std::vector<std::string> &moved
+      support::model_prefab_write &write
     );
 
     [[nodiscard]] core::result<void> seal(
-      core::json::document &file, core::json::value stamp, const history &data, const ecs::component_registry &registry
+      core::json::document &file, core::json::value stamp, const history &data,
+      const ecs::component_registry &registry, std::string &text
+    );
+
+    // Duplicate has already remapped every model and sub-asset ID in the authenticated source.
+    [[nodiscard]] core::result<void> seal_copy(
+      core::json::document &file, core::json::value stamp, std::string &text
     );
 
 }

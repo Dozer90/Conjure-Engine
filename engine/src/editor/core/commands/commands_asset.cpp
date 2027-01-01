@@ -5199,20 +5199,23 @@ namespace conjure::editor::support {
                   write.path, write.conflicts, write.conflicts == 1 ? "property" : "properties"
                 );
             }
-            if (!write.moved.empty()) {
+            const auto summary = [](const model_part_names &parts) {
+                auto names = core::str::join(parts.first, ", ");
+                if (parts.count > parts.first.size()) {
+                    names += std::format(" and {} more", parts.count - parts.first.size());
+                }
+                return names;
+            };
+            if (write.moved.count != 0) {
                 CONJURE_LOG_WARN(
                   LOG_EDITOR, "'{}' moved {} to surviving parents, keeping their positions.",
-                  write.path, core::str::join(write.moved, ", ")
+                  write.path, summary(write.moved)
                 );
             }
-            if (write.unmatched != 0) {
-                auto names = core::str::join(write.lostNames, ", ");
-                if (write.unmatched > write.lostNames.size()) {
-                    names += std::format(" and {} more", write.unmatched - write.lostNames.size());
-                }
+            if (write.lost.count != 0) {
                 report(std::format(
                   "'{}' could not match {} node(s) from the previous prefab ({}). Check their instance overrides.",
-                  write.path, write.unmatched, names
+                  write.path, write.lost.count, summary(write.lost)
                 ));
             } else {
                 report();

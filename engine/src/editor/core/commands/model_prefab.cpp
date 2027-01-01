@@ -221,6 +221,7 @@ namespace conjure::editor::support {
           std::vector<core::uuid> &retained,
           model_base::history &data,
           const ecs::component_registry &registry,
+          bool lostParts,
           model_prefab_write &write
         ) {
             using core::json::document;
@@ -265,7 +266,7 @@ namespace conjure::editor::support {
                     remaining.push_back(row);
                 }
             }
-            if (write.unmatched != 0) {
+            if (lostParts) {
                 const node_paths paths(before);
                 std::set<core::uuid> live(retained.begin(), retained.end());
                 std::map<core::uuid, const scene::file_entity *> originals = {};
@@ -299,10 +300,7 @@ namespace conjure::editor::support {
                         }
                     }
                     remaining.push_back(row);
-                    if (write.lostNames.size() < 5) {
-                        const auto name = before[index].name.view();
-                        write.lostNames.emplace_back(name.empty() ? id.to_string() : std::string(name));
-                    }
+                    write.lost.add(before[index].name.view(), id);
                 }
             }
             data.lost = std::move(remaining);
@@ -387,9 +385,9 @@ namespace conjure::editor::support {
                 }
             }
 
-            write.unmatched = before.size() - parents.size();
-            if (write.unmatched != 0 || data.lost.root().size() != 0) {
-                CONJURE_TRY(remember_parts(before, after, retained, data, registry, write));
+            const bool lostParts = before.size() != parents.size();
+            if (lostParts || data.lost.root().size() != 0) {
+                CONJURE_TRY(remember_parts(before, after, retained, data, registry, lostParts, write));
             }
 
             // A generated archive is immutable and carries only plain components. Check that contract
@@ -936,13 +934,10 @@ namespace conjure::editor::support {
             stamp.set("collision", collisionStamp);
         }
         if (applied) {
-            CONJURE_TRY(model_base::merge(
-              document, data, context.components(), write.unmatched != 0, write.conflicts, write.moved
-            ));
+            CONJURE_TRY(model_base::merge(document, data, context.components(), write));
         }
         if (tracking) {
-            CONJURE_TRY(model_base::seal(document, stamp.root(), data, context.components()));
-            write.text = document.to_string();
+            CONJURE_TRY(model_base::seal(document, stamp.root(), data, context.components(), write.text));
         }
         meta.unknown.set(GENERATOR, stamp);
         write.meta = assets::serialize_asset_meta(meta);

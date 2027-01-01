@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/asset_move.h"
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/model_base.h"
 #include "editor/core/undo_payload_store.h"
 #include "conjure/editor/background_imports.h"
 #include "conjure/editor/editor_context.h"
@@ -291,8 +292,8 @@ namespace conjure::editor::duplicating {
                 (void) meta.unknown.erase("modelPrefab");
                 return core::status::success();
             }
-            CONJURE_TRY_ASSIGN(const auto original, document(work, item.path));
-            if (stamp["content"].as_string() != signature(original)) {
+            CONJURE_TRY_ASSIGN(auto original, document(work, item.path));
+            if (!model_base::matches(original, stamp)) {
                 return invalid_args(std::format("{} has been edited. Duplicate the prefab on its own.", item.path));
             }
             // Preserve object GUIDs and external materials. Only complete IDs in the
@@ -310,12 +311,15 @@ namespace conjure::editor::duplicating {
                     }
                 }
             }
-            CONJURE_TRY_ASSIGN(const auto result, core::json::document::parse(generated));
-            item.replacement = std::move(generated);
+            CONJURE_TRY_ASSIGN(auto result, core::json::document::parse(generated));
             auto updated = core::json::document::from_value(stamp);
             updated.set("model", found->second.find(found->first)->second);
             updated.set("prefab", meta.id.to_string());
             updated.set("content", signature(result));
+            if (result.root().contains("modelBase")) {
+                CONJURE_TRY(model_base::seal_copy(result, updated.root(), generated));
+            }
+            item.replacement = std::move(generated);
             meta.unknown.set("modelPrefab", updated);
             return core::status::success();
         }

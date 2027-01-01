@@ -228,7 +228,7 @@ namespace conjure::editor::model_base {
 
         [[nodiscard]] core::status move_children(
           const scene::prefab_file &before, scene::prefab_file &next, const ecs::component_registry &registry,
-          std::vector<std::string> &moved
+          support::model_part_names &moved
         ) {
             const auto was = locations(before);
             const auto current = locations(next);
@@ -261,7 +261,7 @@ namespace conjure::editor::model_base {
                 }
                 part.place.parent.ids = {at->second.first};
                 part.place.after.ids.clear();
-                moved.emplace_back(name.empty() ? part.guid.to_string() : std::string(name));
+                moved.add(name, part.guid);
                 if constexpr (std::is_same_v<std::remove_cvref_t<decltype(part)>, scene::file_instance>) {
                     part.transform = at->second.second;
                 } else {
@@ -299,7 +299,7 @@ namespace conjure::editor::model_base {
 
     core::status merge(
       document &file, history &data, const ecs::component_registry &registry,
-      bool lostParts, usize &count, std::vector<std::string> &moved
+      support::model_prefab_write &write
     ) {
         CONJURE_TRY_ASSIGN(auto fresh, exported_parts(file.root()));
         std::map<core::uuid, const file_entity *> base = {};
@@ -313,6 +313,7 @@ namespace conjure::editor::model_base {
         scene::prefab_file next = {};
         next.name = data.applied.name;
         next.entities.reserve(fresh.size());
+        std::vector<std::pair<usize, const scene::part_place *>> returning = {};
         std::set<core::uuid> hidden = {};
         std::set<core::uuid> noCollider = {};
         for (const auto &part : fresh) {
@@ -333,9 +334,13 @@ namespace conjure::editor::model_base {
                     continue;
                 }
                 CONJURE_TRY_ASSIGN(const auto edit, edits_of(now->second, original, data, registry));
-                CONJURE_TRY(apply(entity, &original, now->second, edit.root(), registry, count, noCollider));
+                CONJURE_TRY(apply(entity, &original, now->second, edit.root(), registry, write.conflicts, noCollider));
             } else if (back != data.returned.end()) {
-                CONJURE_TRY(apply(entity, nullptr, nullptr, back->second.root(), registry, count, noCollider));
+                const auto edit = back->second.root();
+                if (edit.contains("place")) {
+                    returning.emplace_back(next.entities.size() - 1, &part.place);
+                }
+                CONJURE_TRY(apply(entity, nullptr, nullptr, edit, registry, write.conflicts, noCollider));
             }
         }
         if (next.entities.empty() || next.entities.front().guid != fresh.front().guid) {
@@ -350,14 +355,25 @@ namespace conjure::editor::model_base {
         next.changes = std::move(data.applied.changes);
         next.references = std::move(data.applied.references);
         next.oldIds = std::move(data.applied.oldIds);
-        if (lostParts && (next.entities.size() > 1 || !next.instances.empty())) {
-            CONJURE_TRY(move_children(data.applied, next, registry, moved));
+        // A returning part has no previous pose in this file. Its old parent can have gone away
+        // in an earlier Apply, even when this export loses nothing. Keep the other edits either way.
+        if (!returning.empty()) {
+            const auto present = locations(next);
+            for (const auto &[index, exported] : returning) {
+                auto &place = next.entities[index].place;
+                if (!present.contains(parent_of(place))) {
+                    place = *exported;
+                }
+            }
+        }
+        if (write.lost.count != 0 && (next.entities.size() > 1 || !next.instances.empty())) {
+            CONJURE_TRY(move_children(data.applied, next, registry, write.moved));
         }
         data.applied = std::move(next);
         data.original = std::move(fresh);
         data.noCollider = std::move(noCollider);
-        CONJURE_TRY_ASSIGN(const auto written, scene::write_prefab_file(data.applied));
-        CONJURE_TRY_ASSIGN(file, document::parse(written));
+        CONJURE_TRY_ASSIGN(write.text, scene::write_prefab_file(data.applied));
+        CONJURE_TRY_ASSIGN(file, document::parse(write.text));
         return {};
     }
 

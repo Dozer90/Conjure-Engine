@@ -2,10 +2,13 @@
 
 #include "editor/core/commands/command_support.h"
 
+#include "conjure/editor/log_category.h"
+
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_meta.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/json/value.h"
+#include "conjure/core/log.h"
 #include "conjure/scene/register.h"
 
 #include <algorithm>
@@ -214,15 +217,92 @@ namespace conjure::editor::model_base {
         return data;
     }
 
-    core::status seal(document &file, value stamp, const history &data, const ecs::component_registry &registry) {
-        CONJURE_TRY_ASSIGN(const auto rows, inverse(data, registry));
-        file.set("modelBase", json::object({
-          {"version", 1}, {"source", source_of(stamp)}, {"checksum", ""}, {"rows", rows}, {"lost", data.lost}
-        }));
-        if (!file.set_pointer(CHECKSUM, signature(file.to_canonical_string()))) {
-            return support::invalid_args("Could not seal the model prefab");
+    namespace {
+
+        // The ordinary writer owns the prefab lines. Only asset.set and Duplicate bring the previous
+        // base along with them. Recover the writer's spelling in that case before appending a fresh base.
+        [[nodiscard]] core::status without_base(document &file, std::string &text) {
+            if (!file.erase("modelBase")) {
+                return {};
+            }
+            if (file.root()["version"].as_u64() == scene::NESTED_FORMAT_VERSION) {
+                const auto name = file.root()["name"].as_string();
+                CONJURE_TRY_ASSIGN(const auto parts, scene::read_prefab_file(file.root(), name));
+                CONJURE_TRY_ASSIGN(text, scene::write_prefab_file(parts));
+                CONJURE_TRY_ASSIGN(file, document::parse(text));
+            } else {
+                text = file.to_string();
+            }
+            return {};
         }
-        return {};
+
+        void append_rows(std::string &text, std::string_view name, value rows) {
+            text += ",\n    \"";
+            text += name;
+            text += "\": [";
+            bool first = true;
+            for (const auto row : rows) {
+                text += first ? "\n      " : ",\n      ";
+                text += document::from_value(row).to_canonical_string();
+                first = false;
+            }
+            text += first ? "]" : "\n    ]";
+        }
+
+        [[nodiscard]] core::status write_sealed(
+          document &file, value stamp, value rows, value lost, std::string &text
+        ) {
+            const auto source = source_of(stamp);
+            const auto base = json::object({
+              {"version", 1}, {"source", source}, {"checksum", ""}, {"rows", rows}, {"lost", lost}
+            });
+            CONJURE_TRY(without_base(file, text));
+            const auto end = text.find_last_not_of(" \n\r\t");
+            if (end == std::string::npos || text[end] != '}') {
+                return support::invalid_args("Could not seal the model prefab");
+            }
+            file.set("modelBase", base);
+            const auto checksum = signature(file.to_canonical_string());
+            if (!file.set_pointer(CHECKSUM, checksum)) {
+                return support::invalid_args("Could not seal the model prefab");
+            }
+            // Put the separator with the new field so even the writer's last table line stays unchanged.
+            auto tail = text.substr(end);
+            text.resize(end);
+            if (!text.ends_with('\n')) {
+                text += '\n';
+            }
+            text += "  , \"modelBase\": {\n    \"version\": 1,\n    \"source\": \"";
+            text += source;
+            text += "\",\n    \"checksum\": \"";
+            text += checksum;
+            text += '"';
+            append_rows(text, "rows", base.root()["rows"]);
+            append_rows(text, "lost", base.root()["lost"]);
+            text += "\n  }\n";
+            text += tail;
+            return {};
+        }
+
+        [[nodiscard]] std::string_view root_id(value file) {
+            if (file["version"].as_u64() != scene::NESTED_FORMAT_VERSION) {
+                return file["archive"]["entities"][0]["components"]["conjure.scene.guid"]["value"].as_string();
+            }
+            // Both forms require the root first.
+            return file["entities"][0]["guid"].as_string();
+        }
+    }
+
+    core::status seal(
+      document &file, value stamp, const history &data, const ecs::component_registry &registry, std::string &text
+    ) {
+        CONJURE_TRY_ASSIGN(const auto rows, inverse(data, registry));
+        return write_sealed(file, stamp, rows.root(), data.lost.root(), text);
+    }
+
+    core::status seal_copy(document &file, value stamp, std::string &text) {
+        const auto base = file.root()["modelBase"];
+        return write_sealed(file, stamp, base["rows"], base["lost"], text);
     }
 
     core::status record_edit(
@@ -233,32 +313,37 @@ namespace conjure::editor::model_base {
             return {};
         }
         const auto meta = database->read_meta(id);
-        if (!meta.has_value() || !meta->unknown.root().contains("modelPrefab")) {
-            if (!meta.has_value() && before.find("\"modelBase\"") != std::string_view::npos) {
-                return support::invalid_args("Restore the model prefab's original sidecar before editing it");
-            }
+        const auto stamp = meta.has_value() ? meta->unknown.root()["modelPrefab"] : value{};
+        if (!stamp.is_valid() && before.find("\"modelBase\"") == std::string_view::npos) {
             return {};
         }
-        const auto stamp = meta->unknown.root()["modelPrefab"];
         CONJURE_TRY_ASSIGN(auto previous, document::parse(before));
-        if (meta->id != id || meta->importerId != scene::PREFAB_IMPORTER_ID || stamp["version"].as_u64() != 1 ||
-          stamp["prefab"].as_string() != id.to_string() || !matches(previous, stamp)) {
+        if (!stamp.is_valid() && !previous.root().contains("modelBase")) {
+            return {};
+        }
+        CONJURE_TRY_ASSIGN(auto edited, document::parse(after));
+        const auto root = core::uuid::parse(root_id(previous.root()));
+        if (!root || root != core::uuid::parse(root_id(edited.root()))) {
+            return support::invalid_args("The model prefab root changed identity");
+        }
+        if (!meta.has_value() || meta->id != id || meta->importerId != scene::PREFAB_IMPORTER_ID ||
+          stamp["version"].as_u64() != 1 || stamp["prefab"].as_string() != id.to_string() ||
+          !matches(previous, stamp)) {
+            // Do not guess a base for a legacy edit. A hand-edited tracked file becomes an ordinary
+            // edited prefab. The original bytes, including the stale key, still belong to Undo.
             if (previous.root().contains("modelBase")) {
-                return support::invalid_args("The model prefab or its sidecar changed outside the editor");
+                CONJURE_TRY(without_base(edited, after));
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR, "'{}' was changed outside the editor, so new exports of its model no longer reach it.",
+                  database->asset_path_of(id).value_or(id.to_string())
+                );
             }
-            // An already edited prefab from before tracking has no trustworthy base. Never invent one.
             return {};
         }
         const auto &registry = context.components();
         CONJURE_TRY_ASSIGN(auto data, read(previous.root(), registry));
-        CONJURE_TRY_ASSIGN(auto edited, document::parse(after));
         CONJURE_TRY_ASSIGN(data.applied, parts_of(edited.root(), registry));
-        if (data.applied.entities.empty() || data.applied.entities.front().guid != data.original.front().guid) {
-            return support::invalid_args("The model prefab root changed identity");
-        }
-        CONJURE_TRY(seal(edited, stamp, data, registry));
-        after = edited.to_string();
-        return {};
+        return seal(edited, stamp, data, registry, after);
     }
 
 }

@@ -688,6 +688,21 @@ namespace conjure::editor::support {
     };
 
     /// <summary>
+    /// A bounded list for a model import warning, even when a whole branch goes away.
+    /// </summary>
+    struct model_part_names {
+        usize count = 0;
+        std::vector<std::string> first = {};
+
+        void add(std::string_view name, const core::uuid &id) {
+            ++count;
+            if (first.size() < 5) {
+                first.emplace_back(name.empty() ? id.to_string() : std::string(name));
+            }
+        }
+    };
+
+    /// <summary>
     /// A staged replacement. The previous bytes let the writer reject a change during conversion.
     /// </summary>
     struct model_prefab_write {
@@ -696,10 +711,9 @@ namespace conjure::editor::support {
         std::string meta = "";
         std::optional<std::vector<std::byte>> previous = std::nullopt;
         std::optional<std::vector<std::byte>> previousMeta = std::nullopt;
-        usize unmatched = 0;
         usize conflicts = 0;
-        std::vector<std::string> lostNames = {};
-        std::vector<std::string> moved = {};
+        model_part_names lost = {};
+        model_part_names moved = {};
     };
 
     /// <summary>
