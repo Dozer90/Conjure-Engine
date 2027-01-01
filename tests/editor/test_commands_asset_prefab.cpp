@@ -69,6 +69,7 @@
 #include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/register.h"
 #include "editor/core/commands/command_support.h"
+#include "editor/core/commands/model_base.h"
 #include "editor/core/commands/prefab_files.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/scene_autosave.h"
@@ -21183,6 +21184,72 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(sawRight);
     }
 #endif
+
+    TEST_CASE("model prefab - a loop through an applied placement yields only that placement to the export (#525)") {
+        tracked_rig rig(R"([{"name":"Rig","children":[1,2]},{"name":"A","mesh":0},{"name":"B","mesh":0}])");
+        auto incoming = rig.read();
+        const auto ids = model_prefab_ids(rig.editor, {"Rig", "A", "B"});
+        const auto root = rig.place();
+        const auto children = member_guids(rig.editor, root);
+        REQUIRE(children.size() == 2);
+        REQUIRE(prefab_link_of(rig.editor, children[0]) == ids[1]);
+        REQUIRE(prefab_link_of(rig.editor, children[1]) == ids[2]);
+        auto parent = children[1];
+        bool returning = false;
+        SUBCASE("A below B") {}
+        SUBCASE("A below an added Group below B") {
+            parent = rig.editor.create_entity("Group", children[1]);
+        }
+        SUBCASE("the placement returns with A") {
+            returning = true;
+        }
+        (void) rig.editor.ok("entity.set_parent", core::json::object({{"entity", children[0]}, {"parent", parent}}));
+        rig.set_x(children[0], 7.0f);
+        rig.apply(root);
+        const bool grouped = parent != children[1];
+        const auto group = grouped ? prefab_part_id(rig.text(), "Group") : std::string{};
+        if (returning) {
+            rig.reimport(R"([{"name":"Rig","children":[1]},{"name":"B","mesh":0}])");
+        }
+        const auto &registry = rig.editor.context().components();
+        auto history = model_base::read(rig.read().root(), registry);
+        CONJURE_REQUIRE_OK(history);
+        if (returning) {
+            REQUIRE(history->lost.root().size() == 1);
+            const auto row = history->lost.root()[0];
+            REQUIRE(row["id"].as_string() == ids[1]);
+            REQUIRE(row["edit"].contains("place"));
+            history->returned.emplace(*core::uuid::parse(ids[1]), core::json::document::from_value(row["edit"]));
+        }
+        // Exercise the merge with known identities. Reparenting B in a glTF reimport alone would
+        // give it a different path and a new identity, testing lost-parent handling instead.
+        REQUIRE(incoming.set_pointer("/archive/entities/2/components/conjure.scene.parent/value", u32{1}));
+        REQUIRE(incoming.set_pointer("/archive/entities/2/components/conjure.scene.parent/siblingIndex", u32{0}));
+        support::model_prefab_write write = {};
+        CONJURE_REQUIRE_OK(model_base::merge(incoming, *history, registry, write));
+        CHECK(write.conflicts == 1);
+        CHECK(write.moved.count == 0);
+        const auto file = read_prefab_text_of(write.text, "rig");
+        REQUIRE(file.entities.size() == (grouped ? 4u : 3u));
+        for (const auto &part : file.entities) {
+            const auto id = part.guid.to_string();
+            if (id == ids[0]) {
+                CHECK(part.place.parent.empty());
+                continue;
+            }
+            REQUIRE(part.place.parent.size() == 1);
+            const auto above = part.place.parent.ids.front().to_string();
+            if (id == ids[1]) {
+                CHECK(above == ids[0]);
+                CHECK(part.components.root()[RIG_POSE]["position"][0].as_f32() == 7.0f);
+            } else if (id == ids[2]) {
+                CHECK(above == ids[1]);
+            } else {
+                CHECK(id == group);
+                CHECK(above == ids[2]);
+            }
+        }
+    }
 
     TEST_CASE("model prefab - a copy's change on one of two equal-named nodes is on neither after an export (#395)") {
         editor_test::headless_editor editor = {};

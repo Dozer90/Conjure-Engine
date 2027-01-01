@@ -183,6 +183,10 @@ namespace conjure::editor::model_base {
         struct location {
             core::uuid parent = {};
             value pose = {};
+            bool added = false;
+            bool moving = false;
+            bool visiting = false;
+            bool rooted = false;
         };
 
         using hierarchy = std::map<core::uuid, location>;
@@ -191,21 +195,133 @@ namespace conjure::editor::model_base {
             return place.parent.empty() ? core::uuid{} : place.parent.ids.front();
         }
 
-        [[nodiscard]] hierarchy locations(const scene::prefab_file &file) {
+        [[nodiscard]] hierarchy locations(
+          const scene::prefab_file &file, usize generated = std::numeric_limits<usize>::max()
+        ) {
             hierarchy rows = {};
-            for (const auto &part : file.entities) {
-                rows.emplace(part.guid, location{parent_of(part.place), part.components.root()[TRANSFORM]});
+            for (usize index = 0; index < file.entities.size(); ++index) {
+                const auto &part = file.entities[index];
+                rows.emplace(part.guid, location{parent_of(part.place), part.components.root()[TRANSFORM],
+                  index >= generated});
             }
             for (const auto &copy : file.instances) {
-                rows.emplace(copy.guid, location{parent_of(copy.place), copy.transform.root()});
+                rows.emplace(copy.guid, location{parent_of(copy.place), copy.transform.root(), true});
             }
             return rows;
+        }
+
+        struct model_parent_edit {
+            usize index = 0;
+            const scene::part_place *exported = nullptr;
+            bool counted = false;
+        };
+
+        using parent_edits = std::map<core::uuid, model_parent_edit>;
+
+        // If additions alone form a loop, skip ancestors that would take the object back into it.
+        [[nodiscard]] core::uuid surviving_parent(
+          const hierarchy &was, const hierarchy &current, core::uuid id, const core::uuid &root
+        ) {
+            for (u32 depth = 0; depth < scene::MAX_HIERARCHY_DEPTH; ++depth) {
+                const auto old = was.find(id);
+                if (old == was.end()) {
+                    break;
+                }
+                id = old->second.parent;
+                auto at = current.find(id);
+                for (u32 hop = 0; hop < scene::MAX_HIERARCHY_DEPTH && at != current.end(); ++hop) {
+                    if (at->first == root) {
+                        return id;
+                    }
+                    at = current.find(at->second.parent);
+                }
+            }
+            return root;
+        }
+
+        // Walk parent links without recursion. Only change an edge in the loop itself, never a
+        // perfectly good placement leading into it. A resolved chain is final for this merge.
+        [[nodiscard]] core::status resolve_parent_loops(
+          hierarchy &current, const hierarchy &was, scene::prefab_file &next,
+          const parent_edits &edits, usize &conflictsFound
+        ) {
+            using step = hierarchy::iterator;
+            const auto root = next.entities.front().guid;
+            current.find(root)->second.rooted = true;
+            std::vector<step> path = {};
+            for (auto start = current.begin(); start != current.end(); ++start) {
+                auto at = start;
+                while (!at->second.rooted) {
+                    if (!at->second.visiting) {
+                        at->second.visiting = true;
+                        path.push_back(at);
+                        at = current.find(at->second.parent);
+                        if (at == current.end()) {
+                            return support::invalid_args("A model part has no surviving parent");
+                        }
+                        continue;
+                    }
+                    const auto first = std::ranges::find(path, at);
+                    auto cut = path.end();
+                    auto added = path.end();
+                    const model_parent_edit *choice = nullptr;
+                    for (auto edge = first; edge != path.end(); ++edge) {
+                        auto &link = (*edge)->second;
+                        const auto edit = edits.find((*edge)->first);
+                        if (edit == edits.end()) {
+                            if (link.added && (added == path.end() || link.moving)) {
+                                added = edge;
+                            }
+                            continue;
+                        }
+                        const auto &saved = edit->second;
+                        const auto parent = parent_of(*saved.exported);
+                        if (link.parent == parent || !current.contains(parent)) {
+                            continue;
+                        }
+                        // The export is in parent-first order. Break ties by that order, never by random ID.
+                        if (!choice || saved.index < choice->index) {
+                            choice = &saved;
+                            cut = edge;
+                        }
+                    }
+                    if (choice) {
+                        next.entities[choice->index].place = *choice->exported;
+                        (*cut)->second.parent = parent_of(*choice->exported);
+                        (*cut)->second.moving = false;
+                        if (!choice->counted) {
+                            ++conflictsFound;
+                        }
+                    } else {
+                        if (added == path.end()) {
+                            return support::invalid_args("The model has no usable parent outside a loop");
+                        }
+                        cut = added;
+                        auto &link = (*cut)->second;
+                        link.parent = surviving_parent(was, current, (*cut)->first, root);
+                        link.moving = true;
+                        ++conflictsFound;
+                    }
+                    // The export's parent can itself lead to an edited edge. Check that chain too.
+                    at = *cut;
+                    for (auto edge = cut; edge != path.end(); ++edge) {
+                        (*edge)->second.visiting = false;
+                    }
+                    path.erase(cut, path.end());
+                }
+                for (const auto &node : path) {
+                    node->second.rooted = true;
+                    node->second.visiting = false;
+                }
+                path.clear();
+            }
+            return {};
         }
 
         // As scene::set_parent(KEEP_WORLD), with the prefab root as the coordinate system. The old
         // and the new chain can differ even above the first surviving parent.
         [[nodiscard]] core::result<math::transform> relative_pose(
-          const hierarchy &tree, core::uuid id, const ecs::component_info &info
+          const hierarchy &tree, core::uuid id, const ecs::component_info &info, const hierarchy *was = nullptr
         ) {
             math::transform result = {};
             for (u32 depth = 0; depth < scene::MAX_HIERARCHY_DEPTH; ++depth) {
@@ -215,6 +331,11 @@ namespace conjure::editor::model_base {
                 }
                 if (at->second.parent.is_null()) {
                     return result;
+                }
+                if (was && at->second.moving) {
+                    // This ancestor will keep its old pose relative to the root too.
+                    CONJURE_TRY_ASSIGN(const auto pose, relative_pose(*was, id, info));
+                    return pose * result;
                 }
                 if (at->second.pose.is_valid()) {
                     scene::local_transform local = {};
@@ -228,14 +349,13 @@ namespace conjure::editor::model_base {
 
         [[nodiscard]] core::status move_children(
           const scene::prefab_file &before, scene::prefab_file &next, const ecs::component_registry &registry,
-          support::model_part_names &moved
+          const parent_edits &edits, usize generated, support::model_prefab_write &write
         ) {
             const auto was = locations(before);
-            const auto current = locations(next);
-            const auto &info = registry.info(scene::scene_component_ids::resolve(registry).localTransform);
-            std::map<core::uuid, std::pair<core::uuid, document>> moves = {};
-            for (const auto &[id, where] : current) {
-                auto above = where.parent;
+            auto current = locations(next, generated);
+            // Plan all parents before evaluating a single pose, including moves caused by a loss.
+            for (auto &[id, where] : current) {
+                auto &above = where.parent;
                 if (above.is_null() || current.contains(above)) {
                     continue;
                 }
@@ -243,8 +363,18 @@ namespace conjure::editor::model_base {
                     const auto row = was.find(above);
                     above = row == was.end() ? next.entities.front().guid : row->second.parent;
                 }
+                where.moving = true;
+            }
+            CONJURE_TRY(resolve_parent_loops(current, was, next, edits, write.conflicts));
+            const auto &info = registry.info(scene::scene_component_ids::resolve(registry).localTransform);
+            std::map<core::uuid, std::pair<core::uuid, document>> moves = {};
+            for (const auto &[id, where] : current) {
+                if (!where.moving) {
+                    continue;
+                }
+                const auto above = where.parent;
                 CONJURE_TRY_ASSIGN(const auto child, relative_pose(was, id, info));
-                CONJURE_TRY_ASSIGN(const auto parent, relative_pose(current, above, info));
+                CONJURE_TRY_ASSIGN(const auto parent, relative_pose(current, above, info, &was));
                 const auto local = scene::local_transform::from_transform(parent.inverse() * child);
                 json::writer out = {};
                 CONJURE_TRY(ecs::write_component_json(info, &local, out));
@@ -261,7 +391,7 @@ namespace conjure::editor::model_base {
                 }
                 part.place.parent.ids = {at->second.first};
                 part.place.after.ids.clear();
-                moved.add(name, part.guid);
+                write.moved.add(name, part.guid);
                 if constexpr (std::is_same_v<std::remove_cvref_t<decltype(part)>, scene::file_instance>) {
                     part.transform = at->second.second;
                 } else {
@@ -314,6 +444,7 @@ namespace conjure::editor::model_base {
         next.name = data.applied.name;
         next.entities.reserve(fresh.size());
         std::vector<std::pair<usize, const scene::part_place *>> returning = {};
+        parent_edits edits = {};
         std::set<core::uuid> hidden = {};
         std::set<core::uuid> noCollider = {};
         for (const auto &part : fresh) {
@@ -342,10 +473,16 @@ namespace conjure::editor::model_base {
                 }
                 CONJURE_TRY(apply(entity, nullptr, nullptr, edit, registry, write.conflicts, noCollider));
             }
+            if (parent_of(entity.place) != parent_of(part.place)) {
+                // apply already counted a placement changed differently on both sides.
+                const bool counted = old != base.end() && old->second->place != part.place;
+                edits.emplace(part.guid, model_parent_edit{next.entities.size() - 1, &part.place, counted});
+            }
         }
         if (next.entities.empty() || next.entities.front().guid != fresh.front().guid) {
             return support::invalid_args("Cannot remove the model's root");
         }
+        const auto generated = next.entities.size();
         for (const auto &part : data.applied.entities) {
             if (!base.contains(part.guid)) {
                 next.entities.push_back(part);
@@ -366,8 +503,8 @@ namespace conjure::editor::model_base {
                 }
             }
         }
-        if (write.lost.count != 0 && (next.entities.size() > 1 || !next.instances.empty())) {
-            CONJURE_TRY(move_children(data.applied, next, registry, write.moved));
+        if (!edits.empty() || (write.lost.count != 0 && (next.entities.size() > 1 || !next.instances.empty()))) {
+            CONJURE_TRY(move_children(data.applied, next, registry, edits, generated, write));
         }
         data.applied = std::move(next);
         data.original = std::move(fresh);
