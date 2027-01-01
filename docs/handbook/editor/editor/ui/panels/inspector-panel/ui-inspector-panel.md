@@ -76,6 +76,7 @@ class CONJURE_API inspector_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Apply<wbr>Revision</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mApplyScene</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mClipKinds</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../inspector-panel.html">clip_<wbr>kinds</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Component<wbr>Clipboard</code></td><td><code class="signature"><a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Components<wbr>Drawn</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDrawers</code></td><td><code class="signature"><span class="k">const</span> <a href="../../property-drawer/ui-property-drawer-registry.html">property_<wbr>drawer_<wbr>registry</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Fields<wbr>Marked</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -106,12 +107,14 @@ class CONJURE_API inspector_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Overrides<wbr>Seen<wbr>Revision</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPartCache</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../inspector-panel.html">asset_<wbr>part_<wbr>cache</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPartSource</code></td><td><code class="signature"><a href="../../property-drawer/ui-asset-part-source.html">asset_part_source</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Priority<wbr>List</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mReveal</code></td><td><code class="signature"><a href="../../../kit/containers/kit-property-reveal.html">kit::property_reveal</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneEdit</code></td><td><code class="signature"><a href="ui-inspector-panel-scene-edit.html">scene_edit</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSelection</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../inspector-panel.html">inspector_<wbr>selection</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Changed</code></td><td><code class="signature"><a href="../../../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Scope</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Sky<wbr>Time<wbr>Refused</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Sprite<wbr>Needs<wbr>Choice</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NAME_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"name"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">OPEN_<wbr>SCRIPT_<wbr>ITEM</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"Open script"</span></code></td><td>The items of a section&#x27;s context menu, of the entity pin&#x27;s and of the settings menu, keyed by their labels.</td></tr>
 <tr><td>public</td><td><code class="signature">OVERRIDE_<wbr>RECOUNT_<wbr>FRAMES</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">15</span></code></td><td>While playing, the prefab banner counts its instance&#x27;s overrides at most once per this many simulated frames (about a quarter of a second at 60 fixed updates a second): the game moves values without a command, and the count&#x27;s diff reads every entity of the instance and its asset.</td></tr>
@@ -234,6 +237,11 @@ class CONJURE_API inspector_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid);</code></pre></div>
 
+#### `asset_labels` {#function-asset-labels}
+
+<div class="function-declaration" id="function-asset-labels-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../property-drawer.html#symbol-ui-asset-name-fn">asset_name_fn</a> asset_labels(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `choose_value_form` {#function-choose-value-form}
 
 <div class="function-declaration" id="function-choose-value-form-1"><pre><code><span class="k">void</span> choose_value_form(
@@ -242,6 +250,13 @@ class CONJURE_API inspector_panel final : public editor_panel
     std::string_view form);</code></pre></div>
 
 <p>Keeps the form a value is shown in: for this editor, and in the user&#x27;s settings where it keeps the widths a person drags.</p>
+
+#### `draw_add_button` {#function-draw-add-button}
+
+<div class="function-declaration" id="function-draw-add-button-1"><pre><code><span class="k">static</span> <span class="k">bool</span> draw_add_button(
+    <span class="k">const</span> <a href="../../../kit/containers/kit-property-grid.html">kit::property_grid</a> &amp;grid,
+    <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;button,
+    std::string_view reason);</code></pre></div>
 
 #### `draw_add_component` {#function-draw-add-component}
 
@@ -300,6 +315,14 @@ class CONJURE_API inspector_panel final : public editor_panel
     <span class="k">const</span> <a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a> &amp;guid,
     <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> *live);</code></pre></div>
 
+#### `draw_locked_header` {#function-draw-locked-header}
+
+<div class="function-declaration" id="function-draw-locked-header-1"><pre><code><span class="k">static</span> <span class="k">void</span> draw_locked_header(
+    <a href="../../../kit/containers/kit-property-grid.html">kit::property_grid</a> &amp;grid,
+    <span class="k">bool</span> enabled,
+    std::string name,
+    std::string_view hint);</code></pre></div>
+
 #### `draw_own_component` {#function-draw-own-component}
 
 <div class="function-declaration" id="function-draw-own-component-1"><pre><code><span class="k">void</span> draw_own_component(
@@ -325,11 +348,17 @@ class CONJURE_API inspector_panel final : public editor_panel
 #### `draw_settings` {#function-draw-settings}
 
 <div class="function-declaration" id="function-draw-settings-1"><pre><code><span class="k">void</span> draw_settings(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;bounds);</code></pre></div>
 
 #### `forget_apply` {#function-forget-apply}
 
 <div class="function-declaration" id="function-forget-apply-1"><pre><code><span class="k">void</span> forget_apply();</code></pre></div>
+
+#### `icon_of` {#function-icon-of}
+
+<div class="function-declaration" id="function-icon-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string_view icon_of(
+    std::string_view registered) <span class="k">noexcept</span>;</code></pre></div>
 
 #### `marker_of` {#function-marker-of}
 

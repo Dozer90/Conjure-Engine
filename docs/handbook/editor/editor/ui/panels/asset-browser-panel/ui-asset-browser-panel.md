@@ -244,6 +244,14 @@ class CONJURE_API asset_browser_panel final : public editor_panel
 
 <p>True while a drop&#x27;s files are being imported (the progress dialog is up).</p>
 
+#### `instantiate` {#function-instantiate}
+
+<div class="function-declaration" id="function-instantiate-1"><pre><code><span class="k">bool</span> instantiate(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    std::string_view uuid);</code></pre></div>
+
+<p>Instantiate places a copy in the level, waiting for outstanding imports when needed.</p>
+
 #### `offer_drop` {#function-offer-drop}
 
 <div class="function-declaration" id="function-offer-drop-1"><pre><code><span class="k">void</span> offer_drop(
@@ -258,7 +266,7 @@ class CONJURE_API asset_browser_panel final : public editor_panel
     std::string_view path,
     std::string_view uuid);</code></pre></div>
 
-<p>Opens an asset as a double click on its row does: a scene (&quot;.<code>scene.json</code>&quot;) becomes the request the workspace takes (<code>take_open_scene_request</code>), a prefab (&quot;.<code>prefab.json</code>&quot;) is instantiated into the open scene through <code>prefab.instantiate</code>, and a script opens by path through <code>script.open</code>. Other files and prefabs without an open scene ask for Properties. Returns whether the asset was asked to open.</p>
+<p>Opens an asset as a double click on its row does: a scene (&quot;.<code>scene.json</code>&quot;) becomes the request the workspace takes (<code>take_open_scene_request</code>), a prefab opens in a separate view, and a script opens by path through <code>script.open</code>. Other files ask for Properties. Returns whether an open was requested.</p>
 
 #### `pending_delete_path` {#function-pending-delete-path}
 

@@ -19,7 +19,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`ui::asset_properties_panel`](asset-properties-panel/ui-asset-properties-panel.md) | The project&#x27;s single Properties tab. An explicit open overrides the lock, which lasts for this session. Settings and cooked facts come from the source&#x27;s importer. |
+| [`ui::asset_properties_panel`](asset-properties-panel/ui-asset-properties-panel.md) | The project&#x27;s Properties panel and each picture&#x27;s sidebar. An explicit open overrides the panel&#x27;s lock for this session. Settings and cooked facts come from the source&#x27;s importer. |
 
 ## Forward Declarations
 

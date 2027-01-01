@@ -1486,6 +1486,7 @@ nav:
                   - handbook/engine/renderer/texture-asset.md
                   - "texture_asset": handbook/engine/renderer/texture-asset/texture-asset.md
                   - "texture_asset::cut": handbook/engine/renderer/texture-asset/texture-asset-cut.md
+                  - "texture_asset::picture_info": handbook/engine/renderer/texture-asset/texture-asset-picture-info.md
                   - "texture_asset::sheet_name": handbook/engine/renderer/texture-asset/texture-asset-sheet-name.md
                   - "texture_import_settings": handbook/engine/renderer/texture-asset/texture-import-settings.md
                   - "texture_importer": handbook/engine/renderer/texture-asset/texture-importer.md
@@ -1603,7 +1604,9 @@ nav:
                   - "older_match": handbook/engine/scene/prefab-nested/older-match.md
                   - "part_place": handbook/engine/scene/prefab-nested/part-place.md
                   - "planned_prefab": handbook/engine/scene/prefab-nested/planned-prefab.md
+                  - "prefab_draft": handbook/engine/scene/prefab-nested/prefab-draft.md
                   - "prefab_file": handbook/engine/scene/prefab-nested/prefab-file.md
+                  - "prefab_file_snapshot": handbook/engine/scene/prefab-nested/prefab-file-snapshot.md
                   - "prefab_lookup": handbook/engine/scene/prefab-nested/prefab-lookup.md
                   - "prefab_path": handbook/engine/scene/prefab-nested/prefab-path.md
                   - "prefab_reference": handbook/engine/scene/prefab-nested/prefab-reference.md
@@ -1966,6 +1969,10 @@ nav:
               - "editor_options.h":
                   - handbook/editor/editor/editor-options.md
                   - "editor_options": handbook/editor/editor/editor-options/editor-options.md
+              - "example_packs.h":
+                  - handbook/editor/editor/example-packs.md
+                  - "example_pack": handbook/editor/editor/example-packs/example-pack.md
+                  - "example_packs": handbook/editor/editor/example-packs/example-packs.md
               - "headless_runner.h":
                   - handbook/editor/editor/headless-runner.md
                   - "exec_summary": handbook/editor/editor/headless-runner/exec-summary.md
@@ -2144,6 +2151,7 @@ nav:
               - "editor_workspace.h":
                   - handbook/editor/editor/ui/editor-workspace.md
                   - "ui::editor_workspace": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace.md
+                  - "ui::editor_workspace::attach_target": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-attach-target.md
                   - "ui::editor_workspace::panel_instance": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-panel-instance.md
                   - "ui::editor_workspace::pending_action": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-pending-action.md
                   - "ui::editor_workspace::play_front": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-play-front.md

@@ -100,7 +100,8 @@ class CONJURE_API toolbar_panel final
 
 <div class="function-declaration" id="function-draw-tools-1"><pre><code><span class="k">void</span> draw_tools(
     <a href="../../gizmo-controller/ui-gizmo-controller.html">gizmo_controller</a> &amp;gizmo,
-    <a href="../../../kit/containers/kit-toolbar-strip.html">kit::toolbar_strip</a> &amp;strip);</code></pre></div>
+    <a href="../../../kit/containers/kit-toolbar-strip.html">kit::toolbar_strip</a> &amp;strip,
+    <span class="k">bool</span> preview);</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

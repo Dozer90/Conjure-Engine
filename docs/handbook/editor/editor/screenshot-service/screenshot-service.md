@@ -50,6 +50,7 @@ class CONJURE_API screenshot_service
 <tbody>
 <tr><td>private</td><td><code class="signature">mAlive</code></td><td><code class="signature">std::shared_ptr&lt;<span class="k">bool</span>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mBackend</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="screenshot-backend.html">screenshot_<wbr>backend</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Cancelled<wbr>Frame</code></td><td><code class="signature">std::optional&lt;<a href="../../../engine/core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCompleted</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature"><a href="../editor-context/editor-context.html">editor_context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEncoding</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -71,6 +72,13 @@ class CONJURE_API screenshot_service
 <div class="function-declaration" id="function-cancel-pending-1"><pre><code><span class="k">void</span> cancel_pending();</code></pre></div>
 
 <p>Fails every waiting request with <code>CANCELLED</code> (engine restart, shutdown) and forgets it. Captures already encoding finish writing their file, and their reply is the dispatcher&#x27;s to cancel, but <code><a href="#function-encoding-count-1">encoding_count</a>()</code> stops counting them: an engine that shuts down drops their completions with its main-thread queue, so they would be counted for ever.</p>
+
+#### `cancel_waiting` {#function-cancel-waiting}
+
+<div class="function-declaration" id="function-cancel-waiting-1"><pre><code><span class="k">void</span> cancel_waiting(
+    std::string_view reason);</code></pre></div>
+
+<p>Cancel pictures still waiting for a frame. Already captured images keep their replies and jobs.</p>
 
 #### `completed_count` {#function-completed-count}
 

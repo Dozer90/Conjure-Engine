@@ -144,6 +144,12 @@ class world;
 
 <p>Reads one component instance through the type&#x27;s serializer. <code>SERIALIZATION_FAILED</code> with the failing field path when the JSON does not match the type.</p>
 
+#### `reading_archive_components` {#function-reading-archive-components}
+
+<div class="function-declaration" id="function-reading-archive-components-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/json/value/json-value.html">core::json::value</a> reading_archive_components() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The source components of the entity being read on this thread, for diagnostics in a custom reader. Invalid outside an archive read. Borrowed for the duration of the hook only.</p>
+
 #### `write_archive_json` {#function-write-archive-json}
 
 <div class="function-declaration" id="function-write-archive-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; write_archive_json(

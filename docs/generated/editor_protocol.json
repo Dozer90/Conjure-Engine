@@ -1671,7 +1671,7 @@
         {
             "name": "editor.state",
             "title": "Get Editor State",
-            "summary": "Project, scene, play state, revision, selection, transport, script host, and the count of attached scripts without a working .NET host or class.",
+            "summary": "Project, scene, play state, revision, selection, transport, script host, and the count of attached scripts without a working .NET host or class. When a prefab is open, pass its document number beside cmd to address that prefab. A batch uses one document for all children.",
             "flags": [
                 "read_only"
             ],
@@ -2007,6 +2007,36 @@
                         "type": "boolean"
                     }
                 }
+            }
+        },
+        {
+            "name": "entity.copy",
+            "title": "Copy objects",
+            "summary": "Returns the selected trees in Hierarchy order as one portable object document. Includes script values.",
+            "flags": [
+                "requires_scene",
+                "editing_only",
+                "read_only"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "required": [
+                    "entities"
+                ],
+                "properties": {
+                    "entities": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "minItems": 1
+                    }
+                }
+            },
+            "result": {
+                "type": "object",
+                "additionalProperties": true
             }
         },
         {
@@ -2346,6 +2376,64 @@
             "result": {
                 "type": "object",
                 "additionalProperties": true
+            }
+        },
+        {
+            "name": "entity.paste",
+            "title": "Paste objects",
+            "summary": "Pastes the result of entity.copy. Omit parent for siblings, use null for roots or a guid for children. Position moves the first pivot and the whole group with it. Returns the new root guids and any warnings.",
+            "flags": [
+                "mutates",
+                "requires_scene",
+                "editing_only",
+                "not_in_batch"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "required": [
+                    "document"
+                ],
+                "properties": {
+                    "document": {
+                        "type": "object",
+                        "additionalProperties": true
+                    },
+                    "parent": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "position": {
+                        "type": "array",
+                        "items": {
+                            "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                    }
+                }
+            },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "guids": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "warnings": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "revision": {
+                        "type": "integer"
+                    }
+                }
             }
         },
         {
@@ -3803,6 +3891,29 @@
             }
         },
         {
+            "name": "prefab.close",
+            "title": "Close Prefab",
+            "summary": "Return to the previous document. Put document beside cmd. Unsaved edits require discard set to true.",
+            "flags": [
+                "requires_project",
+                "editing_only",
+                "not_in_batch"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "discard": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "result": {
+                "type": "object",
+                "additionalProperties": true
+            }
+        },
+        {
             "name": "prefab.create",
             "title": "Create Prefab",
             "summary": "Editing state only. Pass asset (a glTF model path or uuid) to create a prefab without changing the scene. Its path defaults to <model>.prefab.json beside the model. An existing name is refused. Pass entity and path to save an open scene's subtree and mark it as the prefab's first instance. The entity form answers once the new prefab has loaded (inside editor.batch at once), with STALE_STATE and the file removed when the scene, the play state, the entity or its subtree changed meanwhile. A path in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
@@ -3911,6 +4022,32 @@
             }
         },
         {
+            "name": "prefab.open",
+            "title": "Open Prefab",
+            "summary": "Open a prefab by path or UUID. If one is already open, put its document number beside cmd. Returns the new document number to use for edits, Save, and Close. Model prefabs are read-only.",
+            "flags": [
+                "requires_project",
+                "editing_only",
+                "not_in_batch"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object",
+                "properties": {
+                    "prefab": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "prefab"
+                ]
+            },
+            "result": {
+                "type": "object",
+                "additionalProperties": true
+            }
+        },
+        {
             "name": "prefab.restore_files",
             "title": "Restore Prefab Files",
             "summary": "History alone takes back, or makes again, a step that wrote several prefab and scene files: a change of a prefab together with the older files that hold it. Undo writes the changed prefab first and the files that hold it after it, Redo the other way, and the open scene's text gets back the entries the step changed. STALE_STATE, with nothing written, when another program changed the prefab since. A converted file that was changed is left as it is and the rest goes on; Redo does so only while that file names the prefabs in it. IO_ERROR naming the file when a write or the import fails: what was written is written back, and the step can be tried again.",
@@ -3976,6 +4113,24 @@
                         "type": "integer"
                     }
                 }
+            }
+        },
+        {
+            "name": "prefab.save",
+            "title": "Save Prefab",
+            "summary": "Save the current prefab with one project Undo step. Put document beside cmd. Only the person editing the prefab can save their changes.",
+            "flags": [
+                "requires_project",
+                "editing_only",
+                "not_in_batch"
+            ],
+            "owner": "editor",
+            "args": {
+                "type": "object"
+            },
+            "result": {
+                "type": "object",
+                "additionalProperties": true
             }
         },
         {
@@ -4158,7 +4313,7 @@
         {
             "name": "project.create",
             "title": "Create Project",
-            "summary": "Pass a folder to derive a .cnjr filename from the project name, or a .cnjr path to choose the file. Writes without opening. Set template to simple, empty, game-2d, or first-person for a main scene. Omit template for no scene. Pass starter item IDs such as materials.stone or sounds.jump in the starter array to copy those items and their dependencies. scene is the older name of template. A project created in a folder that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.",
+            "summary": "Pass a folder to derive a .cnjr filename from the project name, or a .cnjr path to choose the file. Writes without opening. Set template to simple, empty, game-2d, first-person, or an installed example ID such as grid-sweeper for a main scene. Omit template for no scene. Pass starter item IDs such as materials.stone or sounds.jump in the starter array to copy those items and their dependencies. scene is the older name of template. A project created in a folder that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, is not, see project.trust.",
             "flags": [
                 "mutates",
                 "not_in_batch",
@@ -4175,13 +4330,7 @@
                         "type": "string"
                     },
                     "template": {
-                        "type": "string",
-                        "enum": [
-                            "simple",
-                            "empty",
-                            "game-2d",
-                            "first-person"
-                        ]
+                        "type": "string"
                     },
                     "starter": {
                         "type": "array",
@@ -5071,7 +5220,7 @@
         {
             "name": "script.attach",
             "title": "Attach Script",
-            "summary": "Attaches a script class to an entity with optional initial fields (sugar over the script component). entityRefs name the entity fields by guid: each pointer of fields ('/<field>' or '/<field>/<index>') becomes the packed id of the entity carrying the guid when the command runs (null: the null entity), and the field is saved and loaded as an entity reference even without the class's metadata; every element of an array field it marks needs an entry.",
+            "summary": "Attaches a script class with optional initial fields. Each object can have the class only once, including when its script is off or missing. entityRefs name the entity fields by guid: each pointer of fields ('/<field>' or '/<field>/<index>') becomes the packed id of the entity carrying the guid when the command runs (null: the null entity), and the field is saved and loaded as an entity reference even without the class's metadata; every element of an array field it marks needs an entry.",
             "flags": [
                 "mutates",
                 "requires_scene"
@@ -5402,7 +5551,7 @@
         {
             "name": "script.relink",
             "title": "Relink Script",
-            "summary": "Replaces every entry of script class from with to in the open scene, keeping its values. Editing only. changed counts entries and entities counts objects. Identical names change nothing.",
+            "summary": "Replaces every entry of script class from with to in the open scene, keeping its values. Editing only. changed counts entries and entities counts objects. Identical names change nothing. If an object already has both classes the whole change is refused.",
             "flags": [
                 "mutates",
                 "requires_scene",
@@ -6669,5 +6818,5 @@
         "SAFE_MODE",
         "INTERNAL"
     ],
-    "schemaHash": "0f7eb1c7f3a46edc"
+    "schemaHash": "9c4213ac18566036"
 }

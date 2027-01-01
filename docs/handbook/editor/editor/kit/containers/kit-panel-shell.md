@@ -67,6 +67,7 @@ class CONJURE_API panel_shell final
 <tr><td>private</td><td><code class="signature">mScrollable</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSideCorner</code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSideOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSubject</code></td><td><code class="signature">std::optional&lt;<a href="../widget/kit-id-scope.html">id_scope</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mVisible</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWindow</code></td><td><code class="signature"><a href="../containers.html">ImGuiWindow</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
@@ -223,6 +224,13 @@ class CONJURE_API panel_shell final
     <span class="k">bool</span> shown) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The 7 px connected dot in online after the title (the AI session while an agent is connected). Before <code><a href="#function-begin-1">begin</a>()</code>.</p>
+
+#### `set_subject` {#function-set-subject}
+
+<div class="function-declaration" id="function-set-subject-1"><pre><code><span class="k">void</span> set_subject(
+    <a href="../../../../engine/core/types.html#symbol-u64">u64</a> subject);</code></pre></div>
+
+<p>Gives the body, its content included, ids of its own for the thing it shows, such as one of several open prefabs: two of them share no scroll position, open row or edited field. An <code><a href="../widget/kit-id-scope.html">id_scope</a></code> around <code><a href="#function-begin-content-1">begin_content</a>()</code> would end inside the content child, so the shell holds this one. Once per frame, after a visible <code><a href="#function-begin-1">begin</a>()</code> and before anything of the body.</p>
 
 #### `set_unsaved` {#function-set-unsaved}
 

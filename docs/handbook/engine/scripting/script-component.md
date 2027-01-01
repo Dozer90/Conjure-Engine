@@ -20,7 +20,7 @@ kind: header
 | [`script_component`](script-component/script-component.md) |  |
 | [`script_entry`](script-component/script-entry.md) |  |
 | [`script_entry_id`](script-component/script-entry-id.md) | Public handle to one script of one entity: the set handle plus the entry&#x27;s index in the set. |
-| [`script_set`](script-component/script-set.md) |  |
+| [`script_set`](script-component/script-set.md) | The ordered scripts of one object or archive copy, with at most one entry per class. |
 | [`script_store::set_slot`](script-component/script-store-set-slot.md) |  |
 
 ## Classes
@@ -98,6 +98,13 @@ CONJURE_ENUM_FLAGS(script_entry_flags)
 <div class="function-declaration" id="function-script-component-serializer-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../ecs/component/component-serializer.html">ecs::component_serializer</a> script_component_serializer() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The serializer hooks of the component: {&quot;scripts&quot;:[{&quot;class&quot;,&quot;hash&quot;,&quot;fields&quot;}]} (plus &quot;<code>entityFields</code>&quot; for an entry with entity references its class does not describe or that hold real ids). Loader threads parse into independent archive sets. On the main thread, remapEntities rewrites the <code>ENTITY</code> fields of every entry with the class schema, and the marked and archive-local references the schema does not describe. Without a live runtime writeJson writes {&quot;scripts&quot;:[]} for a component without a set and fails with <code>INVALID_STATE</code> for one with a set (its scripts would be lost), readJson fails with <code>INVALID_STATE</code>, remapEntities does nothing.</p>
+
+#### `stored_script_hash` {#function-stored-script-hash}
+
+<div class="function-declaration" id="function-stored-script-hash-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-u64">u64</a> stored_script_hash(
+    <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;item);</code></pre></div>
+
+<p>Identity of a stored entry, including when the class is missing. An explicit hash takes precedence.</p>
 
 <!-- doc-content:notes:start -->
 

@@ -31,6 +31,7 @@ struct recovery
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">allowSaveAs</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">discard</code></td><td><code class="signature"><a href="../prompt.html#symbol-ui-prompt-action">prompt_action</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">files</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-prompts-recovered-file.html">recovered_<wbr>file</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">keep</code></td><td><code class="signature"><a href="../prompt.html#symbol-ui-prompt-action">prompt_action</a></code></td><td><code class="signature">{}</code></td><td></td></tr>

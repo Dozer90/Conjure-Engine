@@ -147,7 +147,7 @@ class CONJURE_API script_runtime
     <span class="k">const</span> <a href="../../core/json/value/json-value.html">core::json::value</a> &amp;fields,
     std::span&lt;<span class="k">const</span> std::string&gt; entityFields = {});</code></pre></div>
 
-<p>Adds a <code><a href="../script-component/script-component.html">script_component</a></code> when missing, appends an entry with the given JSON fields (an object; invalid = defaults) and, in <code>PLAY</code> mode, queues its creation for the next flush. An invalid id when the entity is dead, the world detached or the entity already carries <code>MAX_SCRIPTS_PER_ENTITY</code> scripts. A first script on a live entity while the world is locked is deferred: the set is made now and the <code><a href="../script-component/script-component.html">script_component</a></code> is recorded in <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code>, so the flush adds it and queues the creation; the returned id stays valid. An id <code><a href="#function-is-deferred-reserved-1">is_deferred_reserved</a>()</code> answers <code>true</code> for takes the script anyway: the entry is staged in a set of its own and the <code><a href="../script-component/script-component.html">script_component</a></code> is recorded in <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code> behind the earlier commands on the id, so the flush places the entity with the set and queues the creation (a destroy or a removal of <code><a href="../script-component/script-component.html">script_component</a></code> recorded later drops the staged scripts, as it drops the component). The returned id names the entry in that set; when the entity already holds a <code><a href="../script-component/script-component.html">script_component</a></code> at the flush (a deferred instantiation root whose archive carries scripts), the staged entries are appended to its set instead and the id goes stale; entries that would take that set past <code>MAX_SCRIPTS_PER_ENTITY</code> are dropped at the flush with a <code>WARN</code>. On a reserved id the result is invalid only when the staged set already holds <code>MAX_SCRIPTS_PER_ENTITY</code> scripts or the registry has no <code><a href="../script-component/script-component.html">script_component</a></code> type. <code>entityFields</code> names the top-level fields that hold entity references (<code>script_entry::entityFields</code>; stored sorted, without repeats and without empty names), so the entry&#x27;s references survive save and load while the class&#x27;s metadata is not loaded.</p>
+<p>Adds a <code><a href="../script-component/script-component.html">script_component</a></code> when missing, appends an entry with the given JSON fields (an object; invalid = defaults) and, in <code>PLAY</code> mode, queues its creation for the next flush. An invalid id when the entity is dead, the world detached or the entity already carries this class or <code>MAX_SCRIPTS_PER_ENTITY</code> scripts. A first script on a live entity while the world is locked is deferred: the set is made now and the <code><a href="../script-component/script-component.html">script_component</a></code> is recorded in <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code>, so the flush adds it and queues the creation; the returned id stays valid. An id <code><a href="#function-is-deferred-reserved-1">is_deferred_reserved</a>()</code> answers <code>true</code> for takes the script anyway: the entry is staged in a set of its own and the <code><a href="../script-component/script-component.html">script_component</a></code> is recorded in <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code> behind the earlier commands on the id, so the flush places the entity with the set and queues the creation (a destroy or a removal of <code><a href="../script-component/script-component.html">script_component</a></code> recorded later drops the staged scripts, as it drops the component). The returned id names the entry in that set; when the entity already holds a <code><a href="../script-component/script-component.html">script_component</a></code> at the flush (a deferred instantiation root whose archive carries scripts), the staged entries are appended to its set instead and the id goes stale; entries that would take that set past <code>MAX_SCRIPTS_PER_ENTITY</code> are dropped at the flush with a <code>WARN</code>. A class already on the root wins over the staged script, with an ERROR. Known duplicates fail immediately, even in a query. <code>entityFields</code> names the top-level fields that hold entity references (<code>script_entry::entityFields</code>; stored sorted, without repeats and without empty names), so the entry&#x27;s references survive save and load while the class&#x27;s metadata is not loaded.</p>
 
 <div class="function-declaration" id="function-add-script-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../script-component/script-entry-id.html">script_entry_id</a> add_script(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
@@ -379,6 +379,14 @@ class CONJURE_API script_runtime
 
 <p><code>ops.destruct</code>: frees the set; live slots are detached and their OnDestroy (after OnDisable for an active instance) deferred.</p>
 
+#### `has_script` {#function-has-script}
+
+<div class="function-declaration" id="function-has-script-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_script(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
+    <a href="../../core/types.html#symbol-u64">u64</a> classHash) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True if adding this exact class would duplicate a known script, including deferred requests. A reserved prefab&#x27;s own scripts become known at flush.</p>
+
 #### `host` {#function-host}
 
 <div class="function-declaration" id="function-host-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../script-host/script-host.html">script_host</a> &amp;host() <span class="k">noexcept</span>;</code></pre></div>
@@ -525,6 +533,13 @@ class CONJURE_API script_runtime
     std::span&lt;<span class="k">const</span> std::byte&gt; payload);</code></pre></div>
 
 <p>Records an add on a live entity in a locked world. A switch in this scope can target that addition.</p>
+
+#### `record_locked_script_remove` {#function-record-locked-script-remove}
+
+<div class="function-declaration" id="function-record-locked-script-remove-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> record_locked_script_remove(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> entity);</code></pre></div>
+
+<p>Remove the script component during a query. A following add starts a new set.</p>
 
 #### `record_reserved_add` {#function-record-reserved-add}
 

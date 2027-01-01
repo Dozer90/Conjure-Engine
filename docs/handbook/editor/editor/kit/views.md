@@ -142,6 +142,7 @@ enum class pending_key : u8 {
     LEFT,
     RIGHT,
     ENTER,
+    OPEN,
     FIRST_CHILD
 };
 ```

@@ -58,6 +58,7 @@ class CONJURE_API texture_asset
 <tr><td>private</td><td><code class="signature">mMips</code></td><td><code class="signature">std::vector&lt;<a href="texture-mip.html">texture_mip</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mName</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWrap</code></td><td><code class="signature"><a href="../texture-asset.html#symbol-texture-wrap">texture_wrap</a></code></td><td><code class="signature">texture_<wbr>wrap::<wbr>REPEAT</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">TILE_SIDE</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">256</span></code></td><td>Width and height of one tile at the requested mip, except at the right and bottom edges.</td></tr>
 </tbody>
 </table>
 
@@ -180,6 +181,15 @@ class CONJURE_API texture_asset
 
 <p>The oriented width and height from a cooked texture. Checks level boundaries but skips pixel data.</p>
 
+#### `read_picture` {#function-read-picture}
+
+<div class="function-declaration" id="function-read-picture-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="texture-asset-picture-info.html">picture_info</a>&gt; read_picture(
+    <a href="../../core/vfs/file-system/vfs-file.html">core::vfs::file</a> &amp;file,
+    <a href="../../core/types.html#symbol-u64">u64</a> offset,
+    <a href="../../core/types.html#symbol-u64">u64</a> size);</code></pre></div>
+
+<p>Inspect the cooked levels and sheet within one bounded .ctex payload.</p>
+
 #### `read_preview` {#function-read-preview}
 
 <div class="function-declaration" id="function-read-preview-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="texture-asset.html">texture_asset</a>&gt; read_preview(
@@ -188,6 +198,17 @@ class CONJURE_API texture_asset
     <a href="../../core/types.html#symbol-u32">u32</a> side);</code></pre></div>
 
 <p>A small square picture of a cooked texture, for a thumbnail: the middle of the smallest level whose shorter side has at least <code>side</code> texels (all of a smaller texture&#x27;s), or its first square, at the left or the top, where the middle is transparent all over, with its own mips and the texture&#x27;s colour space, and its filter where it is smaller than <code>side</code> (linear otherwise). Reads that level and the few bytes before each larger one out of the .ctex blob that begins at <code>offset</code> of <code>file</code>, never the whole texture; one cooked without mips has its only level read and made smaller. Any thread. Fails with <code>INVALID_ARGUMENT</code> for a side of 0, <code>UNSUPPORTED</code> for a format other than RGBA8 or a level of more than <code>MAX_PREVIEW_READ_BYTES</code>, <code>renderer_error::INVALID_ASSET</code> for a damaged or cut blob, and as the file does.</p>
+
+#### `read_tile` {#function-read-tile}
+
+<div class="function-declaration" id="function-read-tile-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="texture-asset.html">texture_asset</a>&gt; read_tile(
+    <a href="../../core/vfs/file-system/vfs-file.html">core::vfs::file</a> &amp;file,
+    <a href="../../core/types.html#symbol-u64">u64</a> offset,
+    <a href="../../core/types.html#symbol-u64">u64</a> size,
+    <a href="../../core/types.html#symbol-u32">u32</a> mip,
+    <a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a> tile);</code></pre></div>
+
+<p>Read one tile by column and row from an imported picture. When the importer omitted the requested mip, subsample the last stored one without allocating the full image.</p>
 
 #### `set_filter` {#function-set-filter}
 

@@ -89,6 +89,12 @@ class CONJURE_API screenshot_backend
 
 <p>Asks for the picture to be drawn in the frame being built. The default does nothing (a backend that needs no frame, such as <code><a href="memory-screenshot-backend.html">memory_screenshot_backend</a></code>).</p>
 
+#### `release` {#function-release}
+
+<div class="function-declaration" id="function-release-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> release() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Releases a cancelled capture on a live backend after its last submitted frame.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

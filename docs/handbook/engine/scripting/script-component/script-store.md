@@ -71,7 +71,7 @@ class CONJURE_API script_store
     <a href="../../core/types.html#symbol-u32">u32</a> handle,
     <a href="script-entry.html">script_entry</a> entry);</code></pre></div>
 
-<p>Appends an entry; an invalid id when the set is unknown or holds <code>MAX_SCRIPTS_PER_ENTITY</code>.</p>
+<p>Appends an entry. An unknown or full set or a class already in the set returns an invalid id.</p>
 
 #### `clear` {#function-clear}
 

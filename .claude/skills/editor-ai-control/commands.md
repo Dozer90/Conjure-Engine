@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `0f7eb1c7f3a46edc`
-- commands: 143
+- schemaHash: `9c4213ac18566036`
+- commands: 148
 
 ## `asset.create_folder`
 
@@ -825,7 +825,8 @@ Result:
 Flags: `read_only`
 
 Project, scene, play state, revision, selection, transport, script host, and the count of attached scripts without a
-working .NET host or class.
+working .NET host or class. When a prefab is open, pass its document number beside cmd to address that prefab. A
+batch uses one document for all children.
 
 Arguments:
 
@@ -986,6 +987,22 @@ Result:
 - `max`: `array<any>`
 - `fromRenderBounds`: `boolean`
 
+## `entity.copy`
+
+Flags: `requires_scene`, `editing_only`, `read_only`
+
+Returns the selected trees in Hierarchy order as one portable object document. Includes script values.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `entities` | `array<string>` | yes | at least 1 items |
+
+Result:
+
+(none listed: type `map<string,any>`)
+
 ## `entity.create`
 
 Flags: `mutates`, `requires_scene`
@@ -1130,6 +1147,27 @@ Arguments:
 Result:
 
 (none listed: type `map<string,any>`)
+
+## `entity.paste`
+
+Flags: `mutates`, `requires_scene`, `editing_only`, `not_in_batch`
+
+Pastes the result of entity.copy. Omit parent for siblings, use null for roots or a guid for children. Position
+moves the first pivot and the whole group with it. Returns the new root guids and any warnings.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `document` | `map<string,any>` | yes | |
+| `parent` | `string \| null` | no | |
+| `position` | `array<number>` | no | exactly 3 items |
+
+Result:
+
+- `guids`: `array<string>`
+- `warnings`: `array<string>`
+- `revision`: `integer`
 
 ## `entity.rename`
 
@@ -1802,6 +1840,22 @@ Result:
 - `guid`: `string`
 - `revision`: `integer`
 
+## `prefab.close`
+
+Flags: `requires_project`, `editing_only`, `not_in_batch`
+
+Return to the previous document. Put document beside cmd. Unsaved edits require discard set to true.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `discard` | `boolean` | no | |
+
+Result:
+
+(none listed: type `map<string,any>`)
+
 ## `prefab.create`
 
 Flags: `mutates`, `requires_project`, `editing_only`, `async`, `sync_in_batch`
@@ -1856,6 +1910,23 @@ Result:
 - `prefab`: `string`
 - `revision`: `integer`
 
+## `prefab.open`
+
+Flags: `requires_project`, `editing_only`, `not_in_batch`
+
+Open a prefab by path or UUID. If one is already open, put its document number beside cmd. Returns the new document
+number to use for edits, Save, and Close. Model prefabs are read-only.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `prefab` | `string` | yes | |
+
+Result:
+
+(none listed: type `map<string,any>`)
+
 ## `prefab.restore_files`
 
 Flags: `mutates`, `requires_project`, `on_disk`
@@ -1898,6 +1969,21 @@ Result:
 - `entities`: `integer`; the reverted instance's entities
 - `overrides`: `integer`; the overrides the revert dropped
 - `revision`: `integer`
+
+## `prefab.save`
+
+Flags: `requires_project`, `editing_only`, `not_in_batch`
+
+Save the current prefab with one project Undo step. Put document beside cmd. Only the person editing the prefab can
+save their changes.
+
+Arguments:
+
+(none)
+
+Result:
+
+(none listed: type `map<string,any>`)
 
 ## `prefab.unpack`
 
@@ -2003,10 +2089,11 @@ Result:
 Flags: `mutates`, `not_in_batch`, `no_undo`
 
 Pass a folder to derive a .cnjr filename from the project name, or a .cnjr path to choose the file. Writes without
-opening. Set template to simple, empty, game-2d, or first-person for a main scene. Omit template for no scene. Pass
-starter item IDs such as materials.stone or sounds.jump in the starter array to copy those items and their
-dependencies. scene is the older name of template. A project created in a folder that did not exist is trusted
-(result.trust); one created in an existing folder, even an empty one, is not, see project.trust.
+opening. Set template to simple, empty, game-2d, first-person, or an installed example ID such as grid-sweeper for a
+main scene. Omit template for no scene. Pass starter item IDs such as materials.stone or sounds.jump in the starter
+array to copy those items and their dependencies. scene is the older name of template. A project created in a folder
+that did not exist is trusted (result.trust); one created in an existing folder, even an empty one, is not, see
+project.trust.
 
 Arguments:
 
@@ -2014,7 +2101,7 @@ Arguments:
 |---|---|---|---|
 | `path` | `string` | yes | |
 | `name` | `string` | yes | |
-| `template` | `"simple" \| "empty" \| "game-2d" \| "first-person"` | no | |
+| `template` | `string` | no | |
 | `starter` | `array<string>` | no | |
 | `scene` | `"simple" \| "empty" \| "game-2d" \| "first-person"` | no | |
 
@@ -2549,10 +2636,11 @@ Result:
 
 Flags: `mutates`, `requires_scene`
 
-Attaches a script class to an entity with optional initial fields (sugar over the script component). entityRefs name
-the entity fields by guid: each pointer of fields ('/\<field>' or '/\<field>/\<index>') becomes the packed id of the
-entity carrying the guid when the command runs (null: the null entity), and the field is saved and loaded as an
-entity reference even without the class's metadata; every element of an array field it marks needs an entry.
+Attaches a script class with optional initial fields. Each object can have the class only once, including when its
+script is off or missing. entityRefs name the entity fields by guid: each pointer of fields ('/\<field>' or
+'/\<field>/\<index>') becomes the packed id of the entity carrying the guid when the command runs (null: the null
+entity), and the field is saved and loaded as an entity reference even without the class's metadata; every element
+of an array field it marks needs an entry.
 
 Arguments:
 
@@ -2726,7 +2814,8 @@ Result:
 Flags: `mutates`, `requires_scene`, `editing_only`
 
 Replaces every entry of script class from with to in the open scene, keeping its values. Editing only. changed
-counts entries and entities counts objects. Identical names change nothing.
+counts entries and entities counts objects. Identical names change nothing. If an object already has both classes
+the whole change is refused.
 
 Arguments:
 

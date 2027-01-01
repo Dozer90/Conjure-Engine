@@ -35,6 +35,7 @@ struct asset_part_source
 <tr><td>public</td><td><code class="signature">find</code></td><td><code class="signature">std::<wbr>function&lt;<wbr>std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="ui-asset-part.html">asset_<wbr>part</a>&gt;(std::<wbr>string_<wbr>view holder,<wbr> std::<wbr>string_<wbr>view type)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">listed</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">picker</code></td><td><code class="signature"><a href="../property-drawer.html">asset_picker</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">show<wbr>Locked<wbr>Picker</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
 </table>
 

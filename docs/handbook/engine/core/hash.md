@@ -64,6 +64,12 @@ kind: header
 
 <p>Continues a 64-bit FNV-1a hash with one more <code><a href="types.html#symbol-byte">byte</a></code>.</p>
 
+#### `hash::sha256` {#function-hash-sha256}
+
+<div class="function-declaration" id="function-hash-sha256-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string sha256(std::span&lt;<span class="k">const</span> std::byte&gt; bytes);</code></pre></div>
+
+<p>SHA-256 of the exact input bytes as 64 lower-case hexadecimal digits.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

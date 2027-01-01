@@ -269,6 +269,13 @@ class CONJURE_API application
 
 <p>Thread-safe. The task runs on the main thread before the next <code>FRAME_BEGIN</code> (frame step 4); a task posted during the drain runs in the next frame. Pending tasks are dropped at shutdown.</p>
 
+#### `preview_world` {#function-preview-world}
+
+<div class="function-declaration" id="function-preview-world-1"><pre><code><span class="k">void</span> preview_world(
+    std::shared_ptr&lt;<a href="../../ecs/world/world.html">ecs::world</a>&gt; preview);</code></pre></div>
+
+<p>Extracts this frame&#x27;s editor views from a separate, already posed world sharing this <code><a href="application.html">application</a></code>&#x27;s registry. Keeps the document alive until extraction, even on a Back click.</p>
+
 #### `queue_game_input` {#function-queue-game-input}
 
 <div class="function-declaration" id="function-queue-game-input-1"><pre><code><span class="k">void</span> queue_game_input(

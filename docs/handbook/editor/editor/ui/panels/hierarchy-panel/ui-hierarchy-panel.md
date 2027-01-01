@@ -69,6 +69,7 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mLastPrimary</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuAnchor</code></td><td><code class="signature"><a href="../../../kit/layout/kit-rect.html">kit::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuCamera</code></td><td><code class="signature"><a href="../../../../../engine/ecs/entity/entity.html">ecs::entity</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Menu<wbr>Clipboard</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuGuid</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuMoment</code></td><td><code class="signature"><a href="../../../protocol/protocol-message/scene-moment.html">scene_moment</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuOnScene</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -211,6 +212,11 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 
 <div class="function-declaration" id="function-draw-filter-1"><pre><code><span class="k">void</span> draw_filter();</code></pre></div>
 
+<div class="function-declaration" id="function-draw-filter-2"><pre><code><span class="k">static</span> <span class="k">void</span> draw_filter(
+    <a href="../../hierarchy-cache/ui-hierarchy-cache.html">hierarchy_cache</a> &amp;cache,
+    std::string &amp;text,
+    std::string_view key);</code></pre></div>
+
 #### `draw_menu` {#function-draw-menu}
 
 <div class="function-declaration" id="function-draw-menu-1"><pre><code><span class="k">void</span> draw_menu(
@@ -227,6 +233,11 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 
 <div class="function-declaration" id="function-draw-tree-1"><pre><code><span class="k">void</span> draw_tree(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `lookup_icons` {#function-lookup-icons}
+
+<div class="function-declaration" id="function-lookup-icons-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="ui-hierarchy-panel-icon-components.html">icon_components</a> lookup_icons(
+    <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `open_menu` {#function-open-menu}
 
@@ -250,11 +261,6 @@ class CONJURE_API hierarchy_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../../../engine/ecs/entity/entity.html">ecs::entity</a> rename = {});</code></pre></div>
 
-#### `scene_title` {#function-scene-title}
-
-<div class="function-declaration" id="function-scene-title-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string_view scene_title(
-    <span class="k">const</span> <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
-
 #### `select_range` {#function-select-range}
 
 <div class="function-declaration" id="function-select-range-1"><pre><code><span class="k">void</span> select_range(
@@ -268,6 +274,13 @@ class CONJURE_API hierarchy_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../../../engine/ecs/entity/entity.html">ecs::entity</a> entity,
     <span class="k">bool</span> additive);</code></pre></div>
+
+#### `type_icon` {#function-type-icon}
+
+<div class="function-declaration" id="function-type-icon-3"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string_view type_icon(
+    <span class="k">const</span> scene::scene *target,
+    <span class="k">const</span> <a href="../../hierarchy-cache/ui-hierarchy-row.html">hierarchy_row</a> &amp;row,
+    <span class="k">const</span> <a href="ui-hierarchy-panel-icon-components.html">icon_components</a> &amp;ids);</code></pre></div>
 
 #### `update_footer` {#function-update-footer}
 
@@ -287,6 +300,8 @@ class CONJURE_API hierarchy_panel final : public editor_panel
 <a id="function-draw-rename-field-1"></a>
 <a id="function-draw-row"></a>
 <a id="function-draw-row-1"></a>
+<a id="function-scene-title"></a>
+<a id="function-scene-title-1"></a>
 <a id="function-scroll-to-target"></a>
 <a id="function-scroll-to-target-1"></a>
 <!-- doc-legacy-anchors:end -->

@@ -48,11 +48,13 @@ class CONJURE_API start_screen final
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">CREATE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"create_project"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">EXAMPLES_<wbr>TAB_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"examples_tab"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mChosen</code></td><td><code class="signature">std::optional&lt;<a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="ui-start-screen-entry.html">start_<wbr>screen_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MENU_<wbr>OPEN_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"open"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MENU_<wbr>REMOVE_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"remove"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MENU_<wbr>SHOW_<wbr>KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"show_in_folder"</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mExamples</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../start-screen.html">example_<wbr>projects</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFiles</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../start-screen.html">project_<wbr>flow::<wbr>recent_<wbr>files</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mIcons</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../start-screen.html">recent_<wbr>icons</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mListed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -60,6 +62,8 @@ class CONJURE_API start_screen final
 <tr><td>private</td><td><code class="signature">mNewProblem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mNewProject</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../start-screen.html">new_<wbr>project_<wbr>form</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOpenProblem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPickerHint</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Picker<wbr>Reason</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPointed</code></td><td><code class="signature">std::optional&lt;<a href="../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Recent<wbr>Problem</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStarted</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -181,9 +185,10 @@ class CONJURE_API start_screen final
 
 <div class="function-declaration" id="function-draw-tabs-1"><pre><code><span class="k">void</span> draw_tabs(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    <span class="k">const</span> <a href="../../kit/layout/kit-rect.html">kit::rect</a> &amp;row);</code></pre></div>
+    <span class="k">const</span> <a href="../../kit/layout/kit-rect.html">kit::rect</a> &amp;row,
+    <span class="k">bool</span> busy);</code></pre></div>
 
-<p>The two tabs from the left of <code>row</code> and Open Project... at its right end.</p>
+<p>The three tabs from the left of <code>row</code> and Open Project... at its right end.</p>
 
 #### `sync_entries` {#function-sync-entries}
 

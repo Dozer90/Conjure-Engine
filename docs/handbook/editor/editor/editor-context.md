@@ -148,6 +148,12 @@ struct edit_queries;
 struct export_review;
 ```
 
+### `held_objects` {#symbol-held-objects}
+
+```cpp
+struct held_objects;
+```
+
 ### `module_manager` {#symbol-module-manager}
 
 ```cpp
@@ -167,6 +173,12 @@ class prefab_follow;
 ```
 
 What lets the open scene&#x27;s copies follow their prefabs (editor/core/prefab_follow.h).
+
+### `prefab_view` {#symbol-prefab-view}
+
+```cpp
+struct prefab_view;
+```
 
 ### `project_rename` {#symbol-project-rename}
 

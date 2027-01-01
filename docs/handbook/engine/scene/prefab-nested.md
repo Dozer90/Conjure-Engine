@@ -34,7 +34,9 @@ kind: header
 | [`older_match`](prefab-nested/older-match.md) | The result of <code>match_older_file</code> for one archive entry. |
 | [`part_place`](prefab-nested/part-place.md) | Where a part hangs. |
 | [`planned_prefab`](prefab-nested/planned-prefab.md) | What an Apply or a Create writes: a prefab&#x27;s file, and the open scene&#x27;s text once that file is published. |
+| [`prefab_draft`](prefab-nested/prefab-draft.md) | A prefab open for editing. <code>bytes</code> and <code>tree</code> are the source as read or last saved. Instantiate its archive once in an empty scene with <code>guid_policy::KEEP</code>. <code>kept</code> is the private scene&#x27;s working text, including the versions of its nested copies. Following a copy may change it without changing <code>bytes</code>. |
 | [`prefab_file`](prefab-nested/prefab-file.md) | A version 2 file in memory, as it is read and written. Every list is sorted (entities and instances by guid with a prefab&#x27;s root first, changes and guids by path, references by number, <code>oldIds</code> by old name), so the same content always gives the same text. |
+| [`prefab_file_snapshot`](prefab-nested/prefab-file-snapshot.md) | A scene ready for a group edit. The names pair each live guid with its address in the file, including parts whose guid is derived. A part lifted without its owner becomes independent in this snapshot only. |
 | [`prefab_lookup`](prefab-nested/prefab-lookup.md) | Where a function finds the prefabs a file names. <code>find</code> returns the tree the prefab is published with at the moment, or <code>nullptr</code> while it is missing or failed. Tests hand in prefabs that exist only in memory. |
 | [`prefab_path`](prefab-nested/prefab-path.md) | The name of a part inside a file: 1 to <code>MAX_PREFAB_PATH_LENGTH</code> ids from the outermost owner inwards. One id names an own part or an instance of the file, each further id a part of the prefab the id before it names. Empty where a field says &quot;none&quot; (no parent, at the start). Ordered id by id, which is the order files are sorted in. |
 | [`prefab_reference`](prefab-nested/prefab-reference.md) | The target of one entity field. Two are the same reference when kind, path and entity agree. An <code>OUTSIDE</code> one is never written into a prefab file: there the field is empty for a new part and left out for one the prefab already has. |
@@ -131,6 +133,16 @@ A step on a copy in an open scene that changes only the scene&#x27;s text.
 
 <p>Brings a scene&#x27;s entities to what <code>text</code> says. The text is joined with the prefab versions <code>kept</code> was joined with, and <code>prefabs</code> is asked only for a prefab that is not among them: a caller that wants the copies to follow today&#x27;s prefabs hands in a <code>kept</code> without versions. Parts are matched by the name the text has for them (their path), and a part that got a new name by its guid, which no step changes. So an entity whose part the text still names stays the same entity: it gets the components, the parent, and the place among its siblings that the text gives it, and a reference to it, a selection, or an undo step goes on working. A part without an entity gets one, with the guid the text gives it. An entity whose part the text no longer names is destroyed, with what hangs below it and is not named either. The roots stand in the text&#x27;s order. The scene&#x27;s name and settings stay as they are. With <code>assets</code>, the asset references of the entities are bound as at loading. <code>text</code> is a version 2 scene text (<code>BAD_FORMAT</code> otherwise). That, an entity the text cannot name, and the errors of the join are returned before anything changes but the guids that <code>name_entities</code> gives. An error after that leaves the scene in between: the caller reads the scene again.</p>
 
+#### `check_scene_addition` {#function-check-scene-addition}
+
+<div class="function-declaration" id="function-check-scene-addition-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result.html#symbol-status">core::status</a> check_scene_addition(
+    <span class="k">const</span> <a href="prefab-nested/prefab-file.html">prefab_file</a> &amp;file,
+    <span class="k">const</span> <a href="prefab-nested/prefab-lookup.html">prefab_lookup</a> &amp;inner,
+    <span class="k">const</span> <a href="../ecs/component-registry/component-registry.html">ecs::component_registry</a> &amp;registry,
+    <a href="../core/types.html#symbol-usize">usize</a> existing);</code></pre></div>
+
+<p>Checks the hierarchy of a proposed addition before loading components. A new copy must fit at its destination without turning into a placeholder. The existing scene does not count against the paste limit.</p>
+
 #### `count_scene_changes` {#function-count-scene-changes}
 
 <div class="function-declaration" id="function-count-scene-changes-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="../core/types.html#symbol-u32">u32</a>&gt; count_scene_changes(
@@ -221,6 +233,15 @@ A step on a copy in an open scene that changes only the scene&#x27;s text.
     <span class="k">const</span> <a href="prefab-nested/joined-tree.html">joined_tree</a> &amp;prefab);</code></pre></div>
 
 <p>The name a text around a copy of <code>prefab</code> has to use for what it calls <code>path</code> (both below the copy): the longest start of <code>path</code> that is an old name of the prefab and names no part of it is replaced by the path its row gives, and again until the name names a part or no row fits. A name that names a part of the copy is never led, since another copy can have given those ids to another part. Nothing is led through a placeholder: nobody knows the names below a copy whose prefab is missing. <code>path</code> itself when no row fits. Whoever leads a name through several copies goes from the outermost inwards, and again from the top until nothing changes: the name an inner prefab leads to can be one that the prefab around it has a row for.</p>
+
+#### `map_file_links` {#function-map-file-links}
+
+<div class="function-declaration" id="function-map-file-links-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> map_file_links(
+    <a href="prefab-nested/prefab-file.html">prefab_file</a> &amp;file,
+    <span class="k">const</span> <a href="../ecs/component-registry/component-registry.html">ecs::component_registry</a> &amp;registry,
+    <span class="k">const</span> std::function&lt;std::optional&lt;<a href="../core/types.html#symbol-u32">u32</a>&gt;(<span class="k">const</span> <a href="prefab-nested/prefab-path.html">prefab_path</a> &amp;, u32, std::string_view)&gt; &amp;map);</code></pre></div>
+
+<p>Rewrites only typed entity fields in a file, including script list edits. A missing number clears the field.</p>
 
 #### `match_older_file` {#function-match-older-file}
 
@@ -340,6 +361,17 @@ A step on a copy in an open scene that changes only the scene&#x27;s text.
 
 <p>The &quot;version&quot; of a scene or prefab text, after its &quot;format&quot; was checked. <code>BAD_FORMAT</code>, <code>UNSUPPORTED_VERSION</code>.</p>
 
+#### `read_prefab_draft` {#function-read-prefab-draft}
+
+<div class="function-declaration" id="function-read-prefab-draft-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="prefab-nested/prefab-draft.html">prefab_draft</a>&gt; read_prefab_draft(
+    <span class="k">const</span> <a href="../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id,
+    std::string bytes,
+    std::string_view fileName,
+    <span class="k">const</span> <a href="prefab-nested/prefab-lookup.html">prefab_lookup</a> &amp;inner,
+    <span class="k">const</span> <a href="../ecs/component-registry/component-registry.html">ecs::component_registry</a> &amp;registry);</code></pre></div>
+
+<p>Joins a source of either version, keeping the exact bytes for conflict detection and Undo. The lookup supplies complete, acyclic dependencies. A missing or circular copy cannot stand in for an editable part.</p>
+
 #### `read_prefab_file` {#function-read-prefab-file}
 
 <div class="function-declaration" id="function-read-prefab-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="prefab-nested/prefab-file.html">prefab_file</a>&gt; read_prefab_file(
@@ -404,6 +436,16 @@ A step on a copy in an open scene that changes only the scene&#x27;s text.
 
 <p>True when <code>said</code> holds a version of a prefab that is not the one <code>kept</code> holds of it: entities that are put back as <code>said</code> knew them would stand beside copies of the same prefab in another version, and a scene shows one version of each prefab.</p>
 
+#### `snapshot_scene` {#function-snapshot-scene}
+
+<div class="function-declaration" id="function-snapshot-scene-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="prefab-nested/prefab-file-snapshot.html">prefab_file_snapshot</a>&gt; snapshot_scene(
+    <span class="k">const</span> <a href="scene/scene.html">scene</a> &amp;source,
+    <span class="k">const</span> <a href="prefab-nested/scene-text.html">scene_text</a> &amp;kept,
+    <span class="k">const</span> <a href="prefab-nested/prefab-lookup.html">prefab_lookup</a> &amp;prefabs,
+    std::span&lt;<span class="k">const</span> <a href="../ecs/entity/entity.html">ecs::entity</a>&gt; lift = {});</code></pre></div>
+
+<p>Captures the scene as the writer does, as if the subtrees in lift had left their parents. No live object, prefab or retained text is changed.</p>
+
 #### `unpack_in_file` {#function-unpack-in-file}
 
 <div class="function-declaration" id="function-unpack-in-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="prefab-nested/prefab-file.html">prefab_file</a>&gt; unpack_in_file(
@@ -423,6 +465,15 @@ A step on a copy in an open scene that changes only the scene&#x27;s text.
     <span class="k">const</span> <a href="../ecs/component-registry/component-registry.html">ecs::component_registry</a> &amp;registry);</code></pre></div>
 
 <p>The same text with prefab versions that hold no value of <code>components</code>: a module whose code made those values is about to close, and the versions an open scene was joined with are shared with nobody else by then, so they would be destroyed by code that is gone. The caller swaps the result in and drops <code>kept</code> while the binary is still mapped. The versions that held such a value are marked bare. nullopt when none did.</p>
+
+#### `write_prefab_draft` {#function-write-prefab-draft}
+
+<div class="function-declaration" id="function-write-prefab-draft-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="prefab-nested/prefab-draft.html">prefab_draft</a>&gt; write_prefab_draft(
+    <span class="k">const</span> <a href="scene/scene.html">scene</a> &amp;source,
+    <span class="k">const</span> <a href="prefab-nested/prefab-draft.html">prefab_draft</a> &amp;draft,
+    <span class="k">const</span> <a href="prefab-nested/prefab-lookup.html">prefab_lookup</a> &amp;inner);</code></pre></div>
+
+<p>Captures the isolated scene as one prefab and checks the result by joining it again. The original root must still be the sole root. Adopt the returned draft only after its bytes have been saved successfully. No file or live entity changes here.</p>
 
 #### `write_prefab_file` {#function-write-prefab-file}
 

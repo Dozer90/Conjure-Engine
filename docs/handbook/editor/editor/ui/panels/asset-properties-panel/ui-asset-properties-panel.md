@@ -31,6 +31,9 @@ class CONJURE_API asset_properties_panel final : public editor_panel
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">asset_properties_panel();</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">asset_properties_panel(
+    <a href="ui-asset-properties-panel.html">asset_properties_panel</a> &amp;properties,
+    <a href="../../../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> picture);</code></td><td>A tab for one picture with its own view and the project&#x27;s shared pending import edits.</td></tr>
 </tbody>
 </table>
 
@@ -49,6 +52,7 @@ class CONJURE_API asset_properties_panel final : public editor_panel
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::unique_ptr&lt;<a href="../../../../../engine/core/event/event-state.html">state</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">PICTURE_<wbr>PREFIX</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"picture_"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">REGISTRY_<wbr>NAME</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <span class="k">const</span> <span class="k">char</span> *</code></td><td><code class="signature"><span class="s">"asset_<wbr>properties"</span></code></td><td></td></tr>
 </tbody>
 </table>
@@ -107,11 +111,21 @@ class CONJURE_API asset_properties_panel final : public editor_panel
 
 <p>Draws the file&#x27;s head, import problems, settings, cooked facts and source details.</p>
 
+#### `fit_picture` {#function-fit-picture}
+
+<div class="function-declaration" id="function-fit-picture-1"><pre><code><span class="k">bool</span> fit_picture();</code></pre></div>
+
+<p>Handles F for a focused picture instead of framing an object in Scene.</p>
+
 #### `focused` {#function-focused}
 
 <div class="function-declaration" id="function-focused-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> focused() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Whether Properties had keyboard focus on its last draw.</p>
+
+#### `icon` {#function-icon}
+
+<div class="function-declaration" id="function-icon-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string_view icon() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
 
 #### `locked` {#function-locked}
 

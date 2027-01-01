@@ -37,6 +37,18 @@ struct script_set
 </tbody>
 </table>
 
+## Functions
+
+### Public
+
+#### `contains_class` {#function-contains-class}
+
+<div class="function-declaration" id="function-contains-class-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <span class="k">bool</span> contains_class(
+    std::span&lt;<span class="k">const</span> <a href="script-entry.html">script_entry</a>&gt; scripts,
+    <a href="../../core/types.html#symbol-u64">u64</a> hash) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Exact class identity within one object. Missing, switched-off and not-yet-created scripts count too.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
@@ -44,5 +56,4 @@ struct script_set
 <!-- doc-legacy-anchors:start -->
 <a id="constructors"></a>
 <a id="destructors"></a>
-<a id="functions"></a>
 <!-- doc-legacy-anchors:end -->

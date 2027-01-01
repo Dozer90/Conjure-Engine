@@ -17,6 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`ui::editor_workspace::attach_target`](editor-workspace/ui-editor-workspace-attach-target.md) |  |
 | [`ui::editor_workspace::panel_instance`](editor-workspace/ui-editor-workspace-panel-instance.md) |  |
 | [`ui::editor_workspace::pending_action`](editor-workspace/ui-editor-workspace-pending-action.md) |  |
 | [`ui::editor_workspace::play_front`](editor-workspace/ui-editor-workspace-play-front.md) |  |
@@ -89,12 +90,6 @@ enum class pending_kind : u8 {
 
 What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held while the prompt asks, and before that while questions about an export or imports do (<code>ends_engine</code>).
 
-### `ui::project_flow::project_template` {#symbol-ui-project-flow-project-template}
-
-```cpp
-enum class project_template : u8;
-```
-
 ### `ui::unsaved_choice` {#symbol-ui-unsaved-choice}
 
 ```cpp
@@ -131,6 +126,12 @@ struct layout_snapshot;
 
 ```cpp
 class new_project_form;
+```
+
+### `ui::prefab_screen` {#symbol-ui-prefab-screen}
+
+```cpp
+class prefab_screen;
 ```
 
 ### `ui::support::folder_picker` {#symbol-ui-support-folder-picker}
@@ -238,6 +239,7 @@ class tracked_command;
 <a id="menu_requestcommand"></a>
 <a id="structs-and-types"></a>
 <a id="symbol-kit-modal-dialog"></a>
+<a id="symbol-ui-project-flow-project-template"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>
 <a id="uieditor_workspace"></a>

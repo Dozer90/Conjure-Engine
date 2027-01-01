@@ -97,6 +97,12 @@ class CONJURE_API command_dispatcher
 
 <p>Drops the pending requests of a disconnected client (<code>CANCELLED</code>, logged) and commits its open transaction.</p>
 
+#### `cancel_for_prefab` {#function-cancel-for-prefab}
+
+<div class="function-declaration" id="function-cancel-for-prefab-1"><pre><code><span class="k">void</span> cancel_for_prefab();</code></pre></div>
+
+<p>Invalidate parked agent edits, scene queries and command files before entering a prefab. Pure frame waits, project jobs and the screenshot service keep their tickets.</p>
+
 #### `changes_scene_or_play` {#function-changes-scene-or-play}
 
 <div class="function-declaration" id="function-changes-scene-or-play-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> changes_scene_or_play(

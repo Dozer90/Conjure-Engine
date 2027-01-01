@@ -48,6 +48,12 @@ Right flies (pans in 2D), middle pans, Alt with left or right orbits.
 class convex_hull_cache;
 ```
 
+### `render_view` {#symbol-render-view}
+
+```cpp
+struct render_view;
+```
+
 ### `scene_view_items` {#symbol-scene-view-items}
 
 ```cpp

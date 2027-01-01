@@ -88,9 +88,10 @@ class CONJURE_API imgui_renderer
 
 <div class="function-declaration" id="function-register-texture-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> register_texture(
     <a href="../gpu-ids.html#symbol-gpu-texture-id">gpu_texture_id</a> texture,
-    <span class="k">bool</span> premultiplied = false);</code></pre></div>
+    <span class="k">bool</span> premultiplied = false,
+    <span class="k">bool</span> point = false);</code></pre></div>
 
-<p>Makes a renderer texture usable as an ImTextureID (returned packed as a <code><a href="../../core/types.html#symbol-u64">u64</a></code>). The id stays valid until <code>unregister_texture</code> or destruction; a stale texture draws with the font atlas texture instead. Use premultiplied for a view with <code>KEEP_COVERAGE_ALPHA</code>, whose colour already includes the contribution of its translucent surfaces.</p>
+<p>Makes a renderer texture usable as an ImTextureID (returned packed as a <code><a href="../../core/types.html#symbol-u64">u64</a></code>). The id stays valid until <code>unregister_texture</code> or destruction; a stale texture draws with the font atlas texture instead. Use premultiplied for a view with <code>KEEP_COVERAGE_ALPHA</code>, whose colour already includes the contribution of its translucent surfaces. Set point to magnify pixel art without changing how the game samples the texture.</p>
 
 #### `render` {#function-render}
 

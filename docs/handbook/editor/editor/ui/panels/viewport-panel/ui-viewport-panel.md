@@ -277,6 +277,11 @@ class CONJURE_API viewport_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">bool</span> right);</code></pre></div>
 
+#### `clear_picture_input` {#function-clear-picture-input}
+
+<div class="function-declaration" id="function-clear-picture-input-1"><pre><code><span class="k">void</span> clear_picture_input(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `context_click` {#function-context-click}
 
 <div class="function-declaration" id="function-context-click-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a>&gt; context_click(
@@ -359,6 +364,12 @@ class CONJURE_API viewport_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
 
+#### `draw_scene_tools` {#function-draw-scene-tools}
+
+<div class="function-declaration" id="function-draw-scene-tools-1"><pre><code><span class="k">void</span> draw_scene_tools(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;picture);</code></pre></div>
+
 #### `draw_selected_icons` {#function-draw-selected-icons}
 
 <div class="function-declaration" id="function-draw-selected-icons-1"><pre><code><span class="k">void</span> draw_selected_icons(
@@ -404,6 +415,12 @@ class CONJURE_API viewport_panel final : public editor_panel
 <div class="function-declaration" id="function-pick-target-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a>&gt; pick_target(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;uv);</code></pre></div>
+
+#### `prepare_outline` {#function-prepare-outline}
+
+<div class="function-declaration" id="function-prepare-outline-1"><pre><code><span class="k">void</span> prepare_outline(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
+    <a href="../../../../../engine/renderer/render-scene/render-view.html">renderer::render_view</a> &amp;view);</code></pre></div>
 
 #### `shows_light_handles` {#function-shows-light-handles}
 
