@@ -2469,6 +2469,96 @@ TEST_SUITE("scene/prefab_scene_text") {
         }
     }
 
+    TEST_CASE("compare_scene_copy - two wheels use their own joined values and leave the text alone") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        scene::prefab_file enclosing = car();
+        enclosing.changes.push_back(values({11, 2}, set_speed(4.0f)));
+        cook(fixture, asset(2), enclosing);
+        scene::prefab_file level = level_file();
+        level.changes.push_back(
+          values({20, 11, 2}, R"({"test.speed":{"set":{"value":9.0}},"test.speed:off":{"add":{}}})")
+        );
+        level.changes.push_back(values({50, 2}, set_speed(7.0f)));
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level);
+        const auto kept = open_level(fixture, fs);
+        const auto saved = write(fixture, *kept).text;
+        const auto prefabs = scene::published_prefabs(&fixture.assets);
+        const auto check = [&](ecs::entity root, const prefab_path &target, f64 inherited, f64 current, bool off) {
+            const auto result = scene::compare_scene_copy(fixture.active(), *kept, root, prefabs);
+            CONJURE_REQUIRE_OK(result);
+            CHECK(result.value().count == 1);
+            usize found = 0;
+            for (const auto &item : result.value().parts) {
+                if (item.edit.part == target) {
+                    ++found;
+                    REQUIRE(item.inherited.has_value());
+                    REQUIRE(item.current.has_value());
+                    CHECK(item.inherited->components.root()["test.speed"]["value"].as_f64() == inherited);
+                    CHECK(item.current->components.root()["test.speed"]["value"].as_f64() == current);
+                    CHECK(item.edit.components.root().contains("test.speed:off") == off);
+                }
+            }
+            CHECK(found == 1);
+        };
+        const auto owner = root_named(fixture, "car");
+        check(owner, at({20, 11, 2}), 4.0, 9.0, true);
+        check(only_child(fixture, owner), at({20, 11, 2}), 4.0, 9.0, true);
+        check(root_named(fixture, "spare"), at({50, 2}), 2.0, 7.0, false);
+        CHECK(write(fixture, *kept).text == saved);
+    }
+
+    TEST_CASE("compare_scene_copy - part identities survive additions, removals, moves and missing paths") {
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        cook(fixture, asset(2), car());
+        scene::prefab_file level = level_file();
+        level.entities.push_back(own(31, named("bolt"), under({20, 11, 2}, 1024)));
+        level.changes.push_back(values({20, 11, 77}, set_speed(9.0f)));
+        SUBCASE("removed") {
+            level.changes.push_back(removed({20, 11, 3}));
+        }
+        SUBCASE("moved") {
+            level.changes.push_back(moved({20, 11, 3}, under({20}, 4096)));
+        }
+        core::vfs::memory_file_system fs = {};
+        (void) put(fs, level);
+        const auto kept = open_level(fixture, fs);
+        const auto result = scene::compare_scene_copy(
+          fixture.active(), *kept, root_named(fixture, "car"), scene::published_prefabs(&fixture.assets)
+        );
+        CONJURE_REQUIRE_OK(result);
+        CHECK(result.value().count == 2);
+        usize matched = 0;
+        for (const auto &item : result.value().parts) {
+            if (item.edit.part == at({31})) {
+                REQUIRE(item.current.has_value());
+                CHECK(item.current->hierarchy == "car / front / rim / bolt");
+                CHECK_FALSE(item.inherited.has_value());
+                ++matched;
+            } else if (item.edit.part == at({20, 11, 3})) {
+                REQUIRE(item.inherited.has_value());
+                CHECK(item.inherited->parentName == "rim");
+                if (level.changes.back().removed) {
+                    CHECK_FALSE(item.current.has_value());
+                } else {
+                    REQUIRE(item.current.has_value());
+                    CHECK(item.current->parentName == "car");
+                    CHECK(item.current->position == 2);
+                }
+                ++matched;
+            } else if (item.edit.part == at({20, 11, 77})) {
+                CHECK_FALSE(item.current.has_value());
+                CHECK_FALSE(item.inherited.has_value());
+                ++matched;
+            }
+        }
+        CHECK(matched == 3);
+    }
+
     TEST_CASE("count_scene_changes - only the root of a copy has a count") {
         scene_fixture fixture = {};
         register_types(fixture);

@@ -1340,6 +1340,22 @@ core::result<u32> count_scene_changes(
     return detail::count_changes(asked.file(source, kept), asked.part, inner, source.world().registry());
 }
 
+core::result<copy_comparison> compare_scene_copy(
+  const scene &source,
+  const scene_text &kept,
+  ecs::entity root,
+  const prefab_lookup &prefabs
+) {
+    kept_versions versions = {.joinedWith = kept.joinedWith, .now = &prefabs};
+    const prefab_lookup inner = versions.lookup();
+    CONJURE_TRY_ASSIGN(const asked_scene asked, ask_scene(source, kept, root, inner));
+    copy_comparison result = {};
+    const auto file = asked.file(source, kept);
+    const auto &registry = source.world().registry();
+    CONJURE_TRY_ASSIGN(result.count, detail::count_changes(file, asked.part, inner, registry, &result));
+    return result;
+}
+
 core::result<prefab_file> plan_scene_step(
   const scene &source,
   const scene_text &kept,

@@ -3530,11 +3530,165 @@ core::result<detail::prefab_plan> detail::plan_revert(
     return plan;
 }
 
+namespace {
+    // Inspect the very join the writer compared. A source parent and a live parent may have
+    // different entry numbers (or the same name). Only their paths establish identity.
+    struct comparison_side {
+        const view &tree;
+        const own_fields &fields;
+        std::vector<u32> positions = {};
+
+        comparison_side(const view &from, const own_fields &keys) :
+            tree(from), fields(keys), positions(from.count()) {
+            const auto number = [&](const std::vector<u32> &siblings) {
+                u32 place = 0;
+                for (const u32 child : siblings) {
+                    positions[child] = ++place;
+                }
+            };
+            number(tree.roots);
+            for (const auto &children : tree.children) {
+                number(children);
+            }
+        }
+
+        [[nodiscard]] std::string label(u32 entry) const {
+            if (entry == NO_PART) {
+                return "Scene";
+            }
+            const auto text = tree.components(entry)[fields.name]["value"].as_string();
+            return text.empty() ? "Unnamed" : std::string(text);
+        }
+
+        [[nodiscard]] std::string hierarchy(u32 entry) const {
+            std::string path = label(entry);
+            if (entry != NO_PART) {
+                for (u32 at = tree.parents[entry]; at != NO_PART; at = tree.parents[at]) {
+                    path = label(at) + " / " + path;
+                }
+            }
+            return path;
+        }
+
+        [[nodiscard]] std::optional<compared_part> side(
+          u32 entry, numbers &table, const ecs::component_registry &registry
+        ) const {
+            if (entry == NO_PART) {
+                return {};
+            }
+            const u32 parentEntry = tree.parents[entry];
+            return compared_part{
+              .name = label(entry),
+              .hierarchy = hierarchy(entry),
+              .parent = tree.parent_name(parentEntry),
+              .parentName = label(parentEntry),
+              .parentHierarchy = hierarchy(parentEntry),
+              .position = positions[entry],
+              .components = part_text(tree, entry, fields, false, table, registry)
+            };
+        }
+    };
+
+    [[nodiscard]] core::status describe_comparison(
+      copy_comparison &out,
+      const comparison &work,
+      u32 copy,
+      const prefab_file &file,
+      const prefab_lookup &inner,
+      const ecs::component_registry &registry
+    ) {
+        const view &now = work.shown;
+        const view &base = work.base;
+        const own_fields fields(registry, work.ids);
+        const comparison_side before(base, fields);
+        const comparison_side after(now, fields);
+        const prefab_path &prefix = now.path(copy);
+        out.root = prefix;
+        numbers common = {};
+        const auto source = inner.find ? inner.find(inner.user, now.markers[copy]) : nullptr;
+        if (!source || !source->archive || source->table.empty() ||
+            std::any_of(source->table.begin(), source->table.end(), [](const joined_entry &part) {
+                return part.placeholder;
+            })) {
+            return core::make_error(scene_error::PREFAB_NOT_LOADED, "The prefab or a prefab inside it is missing.");
+        }
+        const auto sourceName = detail::read_component<name>(*source->archive, 0, work.ids.name);
+        out.sourceName = sourceName ? sourceName->value.to_string() : "Prefab";
+        std::map<prefab_path, u32> moved = {};
+        for (const old_name &row : file.oldIds) {
+            if (row.was.starts_with(prefix) && !row.now.starts_with(prefix)) {
+                moved.emplace(row.was, now.resolve(row.now));
+            }
+        }
+        for (u32 entry = 0; entry < now.count(); ++entry) {
+            if (!now.path(entry).starts_with(prefix) && now.is_below(entry, copy)) {
+                part_difference added = {};
+                added.edit.part = now.path(entry);
+                added.current = after.side(entry, common, registry);
+                out.parts.push_back(std::move(added));
+            }
+        }
+        for (const file_change &change : file.changes) {
+            if (!change.part.starts_with(prefix)) {
+                continue;
+            }
+            part_difference item = {};
+            item.edit = change;
+            item.inherited = before.side(base.resolve(change.part), common, registry);
+            item.current = after.side(now.resolve(change.part), common, registry);
+            if (const auto found = moved.find(change.part); change.removed && found != moved.end()) {
+                item.current = after.side(found->second, common, registry);
+                item.movedOut = item.current.has_value();
+            }
+            out.parts.push_back(std::move(item));
+        }
+
+        // The bare scene already places its direct copies. Compare just those root fields
+        // against the source itself. For an inner copy, use the enclosing prefab's values above.
+        if (prefix.size() == 1) {
+            CONJURE_TRY_ASSIGN(const view original, view::make(*source, work.ids, file.name));
+            part_difference root = {};
+            root.edit.part = prefix;
+            numbers placementNumbers = {};
+            root.inherited = comparison_side(original, fields).side(0, placementNumbers, registry);
+            root.current = after.side(copy, placementNumbers, registry);
+            const auto placement = [&](const compared_part &part) {
+                document result = document::object();
+                for (const auto *key : {&fields.name, &fields.transform}) {
+                    if (const value item = part.components.root()[*key]; item.is_valid()) {
+                        result.set(*key, item);
+                    }
+                }
+                return result;
+            };
+            const document current = placement(*root.current);
+            const document defaults = placement(*root.inherited);
+            root.inherited->components = defaults;
+            root.current->components = current;
+            CONJURE_TRY_ASSIGN(
+              root.edit.components, diff_part(current.root(), defaults.root(), document::object().root(), {}, registry)
+            );
+            if (root.edit.components.root().size() != 0) {
+                out.parts.push_back(std::move(root));
+            }
+        }
+        for (const auto &link : common.table(now)) {
+            const auto &path = link.target.part;
+            const u32 entry = now.resolve(path);
+            const bool local = !path.starts_with(prefix) && (entry == NO_PART || !now.is_below(entry, copy));
+            const auto title = entry == NO_PART ? path_text(path) : after.hierarchy(entry);
+            out.links.push_back({link.number, path, title, local});
+        }
+        return core::status::success();
+    }
+}
+
 core::result<u32> detail::count_changes(
   const shown_file &scene,
   u32 part,
   const prefab_lookup &inner,
-  const ecs::component_registry &registry
+  const ecs::component_registry &registry,
+  copy_comparison *details
 ) {
     if (scene.tree == nullptr || scene.kind != prefab_file_kind::SCENE) {
         return core::make_error(scene_error::BAD_FORMAT, "'{}': changes are counted in the open scene", scene.name);
@@ -3554,11 +3708,18 @@ core::result<u32> detail::count_changes(
         );
     }
     if (scene.tree->table[copy].placeholder) {
+        if (details != nullptr) {
+            return core::make_error(scene_error::PREFAB_NOT_LOADED, "The prefab is missing or could not be loaded.");
+        }
         // Nothing of the prefab is shown, so nothing the text keeps for it can be seen.
         return 0U;
     }
     const prefab_path prefix = shown.path(copy);
     CONJURE_TRY_ASSIGN(const prefab_file text, write_file(work, scene, registry));
+
+    if (details != nullptr) {
+        CONJURE_TRY(describe_comparison(*details, work, copy, text, inner, registry));
+    }
 
     // Every part the scene added below the copy, with what an added prefab brings along.
     u32 count = 0;

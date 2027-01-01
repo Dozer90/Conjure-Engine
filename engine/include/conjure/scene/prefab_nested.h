@@ -901,6 +901,64 @@ namespace conjure::scene {
     );
 
     /// <summary>
+    /// One end of a comparison. The parent identity distinguishes a reorder from a move between
+    /// equally named parents. Positions start at one. Component entity fields use the comparison's links.
+    /// </summary>
+    struct compared_part {
+        std::string name = {};
+        std::string hierarchy = {};
+        prefab_path parent = {};
+        std::string parentName = {};
+        std::string parentHierarchy = {};
+        u32 position = 0;
+        core::json::document components = {};
+    };
+
+    /// <summary>
+    /// One part mentioned by the copy. The edit identifies the changed fields, including explicit
+    /// choices that equal the default. An absent side distinguishes an addition from a removal.
+    /// </summary>
+    struct part_difference {
+        file_change edit = {};
+        std::optional<compared_part> inherited = {};
+        std::optional<compared_part> current = {};
+        bool movedOut = false;
+    };
+
+    /// <summary>
+    /// A reference number common to both sides of the comparison, with its stable path and display name.
+    /// </summary>
+    struct comparison_link {
+        u32 number = 0;
+        prefab_path path = {};
+        std::string hierarchy = {};
+        bool local = false;
+    };
+
+    /// <summary>
+    /// The copy against its joined defaults. The count is the banner's. Root placement and names are
+    /// shown separately and inactive changes have no live values to compare.
+    /// </summary>
+    struct copy_comparison {
+        prefab_path root = {};
+        std::string sourceName = {};
+        u32 count = 0;
+        std::vector<part_difference> parts = {};
+        std::vector<comparison_link> links = {};
+    };
+
+    /// <summary>
+    /// Inspect one connected copy, using the source versions the scene actually shows. No file is read
+    /// or changed. A missing prefab cannot supply a baseline.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<copy_comparison> compare_scene_copy(
+      const scene &source,
+      const scene_text &kept,
+      ecs::entity root,
+      const prefab_lookup &prefabs
+    );
+
+    /// <summary>
     /// What bring_scene_to_text did.
     /// </summary>
     struct brought_scene {

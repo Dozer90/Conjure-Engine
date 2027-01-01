@@ -243,7 +243,8 @@ namespace conjure::scene::detail {
       const shown_file &scene,
       u32 part,
       const prefab_lookup &inner,
-      const ecs::component_registry &registry
+      const ecs::component_registry &registry,
+      copy_comparison *details = nullptr
     );
 
     /// <summary>
