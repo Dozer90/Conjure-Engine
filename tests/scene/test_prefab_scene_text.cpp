@@ -2532,8 +2532,8 @@ TEST_SUITE("scene/prefab_scene_text") {
             level.changes.push_back(removed({20, 11, 3}));
         }
         SUBCASE("moved") {
-            // Below the wheel's root. A place outside the wheel is none that a text can give its parts.
-            level.changes.push_back(moved({20, 11, 3}, under({20, 11}, 4096)));
+            // Below the wheel's root, after the rim. A place outside the wheel is none that a text can give its parts.
+            level.changes.push_back(moved({20, 11, 3}, under({20, 11}, 4096, {20, 11, 2})));
         }
         core::vfs::memory_file_system fs = {};
         (void) put(fs, level);
