@@ -911,6 +911,24 @@ The [import settings](#import-settings) on the right are the same ones you see i
 [Properties](#properties). Press **Apply** to reimport the sound with your changes.
 Reimporting the file, closing its tab, or starting the game stops the preview.
 
+#### Model Tabs
+
+Double-click a glTF model in **Assets** to inspect it before placing it in your scene.
+The tab shows the imported model standing still. Changes you make to a prefab created
+from it stay in the prefab.
+
+- Drag to turn the view, scroll to zoom, and drag with the middle mouse button to pan.
+  Press **Fit** or **F** to see the whole model again.
+- Use the three buttons on the right to show or hide the grid, collision outlines, and
+  wireframe. To see an outline, choose **Exact** or **Simplified** under **Collision**
+  and press **Apply**. On a detailed model, a message tells you if only some edges fit
+  in the preview.
+- Read the size in metres along X, Y, and Z, the triangle count, and the number of
+  materials at the bottom left. The triangle count includes each copy of a mesh in the model.
+
+The tab shares its [import settings](#import-settings) with [Properties](#properties).
+**View Material** opens the material in Properties and leaves the model in its tab.
+
 #### Dropping files into the project
 
 Drag files or whole folders from your file manager onto the Assets panel to copy them into the open folder. A folder
@@ -979,9 +997,9 @@ editor, move the file you don't want out of the project together with its `.meta
 ### Properties
 
 Right-click a file in [Assets](#assets) and choose **Properties** to see its import settings
-and messages. Double-clicking a model or material opens **Properties** too.
-Double-clicking a picture opens a [picture tab](#picture-tabs). Double-clicking a sound
-or music file opens a [sound tab](#sound-tabs).
+and messages. Double-clicking a material opens **Properties** too.
+Double-click a picture, model, or audio file to open its [picture tab](#picture-tabs),
+[model tab](#model-tabs), or [sound tab](#sound-tabs).
 
 Click another file in Assets to show it in the open panel. To stay on one file, press the
 lock at the top, **Keep showing this file**. Choosing **Properties** on a different file
