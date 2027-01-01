@@ -3,6 +3,7 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
 #include "editor/kit/prompt_box.h"
+#include "editor/ui/panels/picture_view.h"
 #include "editor/ui/ui_forms.h"
 
 #include "conjure/assets/asset_database.h"
@@ -294,55 +295,6 @@ namespace conjure::editor::ui {
                     }, core::jobs::job_priority::LOW);
                     return true;
                 }
-        };
-
-        /// <summary>
-        /// Where the picture lies in the window, and a cell on it.
-        /// </summary>
-        struct sheet_view {
-            math::vec2 origin = {};
-            f32 scale = 1.0f;
-
-            [[nodiscard]] math::vec2 at(u32 x, u32 y) const noexcept {
-                return math::vec2(
-                  std::round(origin.x + static_cast<f32>(x) * scale),
-                  std::round(origin.y + static_cast<f32>(y) * scale)
-                );
-            }
-
-            [[nodiscard]] kit::rect cell(const renderer::sprite_grid &grid, u32 index) const noexcept {
-                const u32 left = grid.margin + index % grid.columns * (grid.width + grid.spacing);
-                const u32 top = grid.margin + index / grid.columns * (grid.height + grid.spacing);
-                return kit::rect{at(left, top), at(left + grid.width, top + grid.height)};
-            }
-
-            /// <summary>
-            /// The cell under a point of the window. None between two cells, and none on what is left over.
-            /// </summary>
-            [[nodiscard]] std::optional<u32> cell_at(
-              const renderer::sprite_grid &grid,
-              const math::vec2 &point
-            ) const noexcept {
-                const auto along = [&grid](f32 place, u32 size, u32 count) -> std::optional<u32> {
-                    const f32 inside = place - static_cast<f32>(grid.margin);
-                    const f32 step = static_cast<f32>(size + grid.spacing);
-                    if (inside < 0.0f || inside >= step * static_cast<f32>(count)) {
-                        return std::nullopt;
-                    }
-                    const f32 index = std::floor(inside / step);
-                    if (inside - index * step >= static_cast<f32>(size)) {
-                        return std::nullopt;
-                    }
-                    return static_cast<u32>(index);
-                };
-                const math::vec2 place = (point - origin) / scale;
-                const auto column = along(place.x, grid.width, grid.columns);
-                const auto row = along(place.y, grid.height, grid.rows);
-                if (!column || !row) {
-                    return std::nullopt;
-                }
-                return *row * grid.columns + *column;
-            }
         };
 
         // The squares behind the clear parts of a picture, counted from the cell's own corner.
