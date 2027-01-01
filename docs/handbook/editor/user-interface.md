@@ -307,17 +307,18 @@ each disabled where it cannot act. The Game panel's also has Show on Play.
 Undock centres the panel in the work area and requests focus on the next frame. A wide or tall panel shrinks
 to fit the usual floating size and margins.
 
-**The start screen.** Without a project, `draw()` shows the menu bar and the `start_screen` in place of the two bars,
-the dockspace, and the panels; Preferences and the Theme editor can still be opened, since both belong to the user. The
-start screen (`conjure/editor/ui/start_screen.h`) has two tabs. Recent Projects lists the recent projects of the user
-settings, most recent first, and marks one whose folder no longer holds a project file as missing. New Project creates
-one (`project.create`, then `project.open`). Open Project... beside the tabs asks the system's file window for a `.cnjr`
-file (`project.open`). `ui/project_flow` checks a path first, so a typo gets a sentence instead of a command error, and
-accepts a path pasted with quotes around it. A windowed editor whose `--project`
-could not be opened also starts here, and the first draw shows `editor_host::startup_problem()` as the Open
-problem. An open or a create that the trust question now asks about (`PROJECT_NOT_TRUSTED` while
-`editor_context::trust_prompt()` names that folder) is no failure: no problem line is shown, and Open in Safe Mode or
-Trust and Open completes the open.
+**The start screen.** Without a project, `draw()` shows the menu bar and the start screen. Preferences
+and Themes remain available. The start screen (`conjure/editor/ui/start_screen.h`) has three tabs.
+Recent Projects lists the user's recent projects, most recent first, and marks a missing project file.
+[Example Projects](applications.md#example-projects) installs games for use as templates or starter content.
+New Project creates a project (`project.create`, then `project.open`). Open Project... beside the tabs
+asks the system's file window for a `.cnjr` file (`project.open`).
+
+`ui/project_flow` accepts a path pasted with double quotes around it and checks the path before
+issuing the command. If the windowed editor cannot open its `--project`, the first draw shows
+`editor_host::startup_problem()` on the start screen. If `project.open` returns `PROJECT_NOT_TRUSTED`
+and `editor_context::trust_prompt()` names that folder, the trust question takes the place of the
+error message. Choose Open in Safe Mode or Trust and Open to continue.
 
 **The project trust question** is a kit modal dialog drawn by `editor_workspace::draw_trust_prompt` while
 `editor_context::trust_prompt()` names a project, over the start screen or the panels, once a held action's question and

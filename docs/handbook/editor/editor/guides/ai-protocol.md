@@ -1466,11 +1466,14 @@ The rules behind each command, and the generator, are in
 {"path":"Stone Yard","name":"Stone Yard","template":"empty","starter":["materials.stone"]}
 ```
 
-Choose `simple`, `empty`, `game-2d`, or `first-person` for `template`. The old `scene` argument still works. If
-both appear they must agree. Omit both to create no scene. Put item IDs in `starter`. You find them in
-`starter/catalogue.json` beside the editor's program (`editor/starter/catalogue.json` in the source). A game ID
-isn't a starter item. Stop Play before requesting a game or copying starter items. Pass the returned
-`projectFile` to `project.open` to open it.
+For `template`, choose `simple`, `empty`, `game-2d`, `first-person`, or the ID of an installed example
+such as `grid-sweeper`. Install it first in [Example Projects](../../applications.md#example-projects).
+The command never downloads a game. The older `scene` argument accepts only the four built-in choices.
+If both appear, they must agree. Omit both for no scene.
+
+Put item IDs in `starter`, including items from installed examples. The built-in IDs are in
+`starter/catalogue.json` beside the executable. A game ID is not a starter item. Stop Play before
+requesting a game or copying starter items. Pass the returned `projectFile` to `project.open` to open it.
 
 ### Deleting scenes and exporting
 

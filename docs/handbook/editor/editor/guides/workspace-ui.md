@@ -347,14 +347,16 @@ the two bars, the dockspace, and the panels.
 - A windowed editor whose `--project` nobody answered for starts on it too, with the trust question over it
   ([The startup order](headless-and-commands.md#the-startup-order)).
 
-The screen is a column of kit widgets centred in the window: Conjure's wordmark, the version, and two tabs, with Open
-Project... beside them.
+The start screen puts the wordmark and version above three tabs. Open Project... sits beside the tabs.
 
 - **Recent Projects** lists the user's recent projects (`editor_context::user_settings().recentProjects`, kept in the
   user configuration folder, not in a project), most recent first, each with its icon, its file, and when it was last
   opened. A click or Enter opens one; its context menu has Open, Show in Folder, and Remove from List. A folder that no
   longer holds a project file is marked "Missing". One with several is marked "More than one project file": pick the
   file with Open Project... instead.
+- **Example Projects** offers Download or Cancel. On an installed game, New Project... selects that template
+  in the form and switches tabs. Uninstall is on the context menu. See
+  [Example Projects](../../applications.md#example-projects) for the download and file checks.
 - **New Project** shares `new_project_form` with File > New project... and opens first if the recent
   list is empty. Reset selects Simple when available, otherwise Empty, and clears optional choices.
   The two game templates also use the installed starter catalogue. `catalogue::required_by` tells the

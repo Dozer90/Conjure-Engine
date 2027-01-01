@@ -984,13 +984,16 @@ chrome, and writes `project://.conjure/editor_layout.ini` when ImGui asks (`io.I
 blocks all five global shortcuts, including on the frames when a panel opens or closes it. Without a project the start
 screen replaces everything below the menu bar, the status bar included.
 
-On the start screen, `mRecentProblem` belongs to **Recent Projects**. Switching to **New Project** hides
-the message and leaves the form in place. Switching back shows it again. **Open Project** is available on
-both tabs, so a failure there uses the shared `mOpenProblem` and can appear on either tab.
+The start screen (`start_screen`) draws the wordmark, version, and three tabs in a `kit::screen`
+column up to 558 px wide. `kit/wordmark` keeps the flame mesh and its colours until the width changes.
+Only **Recent Projects** shows `mRecentProblem`. **Open Project...** is available on all three tabs,
+so a failure there uses the shared `mOpenProblem`.
 
-The start screen (`start_screen`) places its parts at explicit rectangles in a `kit::screen` column 558 px wide: the
-wordmark (`kit/wordmark`, drawn from the icon registry's meshes; it keeps the flame it cut and coloured until the size
-changes) with the version, two tabs, and the open tab's content.
+**Example Projects** uses WinHTTP on Windows and loads the system's `libcurl.so.4` on Linux for
+online downloads. An empty release tag selects a local archive. Both paths go through the same
+size, digest, and file checks. New Project... on an installed row calls `new_project_form::select_example`
+before switching to **New Project**.
+
 Recent Projects lights one row at a time, the one the pointer or the keyboard moved to last, and Enter opens that one:
 `kit::detail::reach_row` gives the row under the pointer the keyboard too. Each row says when its project was opened
 (`recent_project::lastOpened`, worded by `display::time_ago`). New Project and File > New Project both draw

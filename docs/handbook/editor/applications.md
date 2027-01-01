@@ -120,6 +120,21 @@ one differently:
 `conjure_editor`'s `main` exits with 3 for `BAD_ARGUMENTS` or an `INVALID_CONFIG` that a flag caused, and with 2 for
 any other failure of `initialise()`.
 
+### Example Projects
+
+The editor reads `examples/catalogue.json` beside the executable. Each pack has a SHA-256 digest.
+The folder `<user config>/examples/<digest>` belongs to that version. An update that lists a different
+digest for the same game offers Download again. Existing projects have their own copies.
+
+Download starts a worker thread. A release tag selects a GitHub release over HTTPS. Windows uses WinHTTP.
+On Linux the editor loads `libcurl.so.4` at run time. If it is missing, the row explains what to install.
+With an empty tag the editor reads the archive from its own examples folder. Both routes enforce the
+listed size and digest. Cancel asks the worker to stop.
+
+The worker writes into `<digest>.partial`, checks the files, and renames the directory into place.
+Installation, Uninstall, and `project.create` take the same per-pack lock. Creation verifies the files
+again before copying them. If another editor holds the lock, creation fails without using a partial pack.
+
 ### User settings
 
 `conjure/editor/user_settings.h` holds the per-user editor preferences, kept in `<user config>/editor_settings.json`

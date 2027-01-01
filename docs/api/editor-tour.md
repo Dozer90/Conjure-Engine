@@ -88,6 +88,10 @@ choices need. For example, choosing **Cell** also includes its **Relay** picture
 To remove the installed example, right-click its entry and choose **Uninstall**. With the button focused,
 the Menu key or **Shift+F10** opens the same menu. Your projects keep their copies.
 
+If an editor update changes the example, **Download** appears again. Download the new version to use it
+in a new project. Projects you made earlier still have their own files. On Linux, if **Download** asks
+for libcurl, install the system libcurl library.
+
 ### While your files are imported
 
 Before the editor can use a file, it imports it: it makes a version of the file that the engine reads quickly. It does

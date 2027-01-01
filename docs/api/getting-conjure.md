@@ -167,6 +167,9 @@ the details.
 
 ## Updating
 
+After an update, [Example Projects](editor-tour.md#example-projects) may offer **Download** again for
+a game whose files have changed. You can keep working on your own copy without downloading it again.
+
 Before opening an existing game in a newer editor, read
 [What Changes for Existing Projects](what-changes-for-existing-projects.md).
 
