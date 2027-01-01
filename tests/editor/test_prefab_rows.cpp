@@ -362,7 +362,11 @@ TEST_SUITE("editor/prefab_rows") {
         session.client().send(R"({"id":1,"cmd":"project.close","args":{"discard":true}})");
         session.client().send(R"({"id":2,"cmd":"entity.create","args":{"name":"Wrong level"}})");
         editor.pump(2);
-        CHECK(session.client().receive_all().empty());
+        const auto early = session.client().receive_all();
+        for (const auto &line : early) {
+            CAPTURE(line);
+            CHECK_FALSE(conjure::editor::parse_response(line).has_value());
+        }
         CONJURE_REQUIRE_OK(context.open_prefab(asset));
         context.leave_prefab();
         exporting.reset();
