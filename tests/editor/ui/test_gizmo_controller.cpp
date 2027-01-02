@@ -4,7 +4,10 @@
 
 #include "editor_test_support.h"
 
+#include "kit/text/bundled_font_support.h"
 #include "ui/draw_test_support.h"
+
+#include "editor/kit/typography.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/math.h"
@@ -25,15 +28,18 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // gizmo_controller.h (docs/design/04_editor.md 3.9): ImGuizmo over the selection, edits through component.set_many;
 // its axes in the kit's axis tokens and, in an edit, a hovered or dragged axis handle in that axis's own hover colour
-// (04b 3.16.2, 3.16.12).
+// (04b 3.16.2, 3.16.12). The rings of Rotate and Universal are the editor's own (rotate_rings.h).
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -257,6 +263,280 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         CHECK(scale.y > 1.1f);
         CHECK(scale.x == 1.0f);
         CHECK(scale.z == 1.0f);
+    }
+
+    TEST_CASE("regression - a rotation ring seen from its edge answers beside its line, and the nearest ring wins") {
+        // The maintainer's report: a ring seen from its edge lit up only on the exact pixel of its line.
+        drag_scene view = {};
+        view.gizmo.set_operation(gizmo_operation::ROTATE);
+        math::vec2 along(0.0f, -20.0f);
+        SUBCASE("perspective") {
+        }
+        SUBCASE("orthographic") {
+            (void) view.editor.ok("view.set_camera", core::json::object({
+              {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+              {"orthographic", true}, {"orthographicHeight", 10}
+            }));
+        }
+        SUBCASE("Universal, on the side without an arrow") {
+            view.gizmo.set_operation(gizmo_operation::UNIVERSAL);
+            // Outside the circle that scales every axis. Y's arrow is as long up as down here, so rounding decides
+            // where ImGuizmo draws it.
+            along.y = -26.0f;
+            view.hover(view.centre + along);
+            if (ImGuizmo::GetHoveredHandleType() != ImGuizmo::MT_NONE) {
+                along.y = -along.y;
+            }
+            view.hover(view.centre + math::vec2(200.0f, 200.0f));
+            REQUIRE_FALSE(view.gizmo.is_over());
+        }
+        // Looking down Z, X's ring is a vertical line through the centre and Y's a horizontal one.
+        for (const f32 beside : {-7.0f, -4.0f, -1.0f, 0.0f, 1.0f, 4.0f, 7.0f}) {
+            CAPTURE(beside);
+            view.hover(view.centre + along + math::vec2(beside, 0.0f));
+            CHECK(view.gizmo.is_over());
+            CHECK(view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X));
+        }
+        for (const f32 beside : {-12.0f, 12.0f}) {
+            CAPTURE(beside);
+            view.hover(view.centre + along + math::vec2(beside, 0.0f));
+            CHECK_FALSE(view.gizmo.is_over());
+        }
+        if (view.gizmo.operation() == gizmo_operation::ROTATE) {
+            view.hover(view.centre + math::vec2(-20.0f, 7.0f));
+            CHECK(view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::Y));
+            view.hover(view.centre + math::vec2(4.0f, 6.0f));
+            CHECK(view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X));
+            view.hover(view.centre + math::vec2(6.0f, 4.0f));
+            CHECK(view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::Y));
+        }
+    }
+
+    TEST_CASE("gizmo_controller - the readout beside a drag grows with the UI scale") {
+        const std::array<std::filesystem::path, 1> fonts = {editor_test::bundled_font_folder()};
+        // How high the readout's letters stand at a UI scale, told by their shadow's colour.
+        const auto letters = [&](gizmo_operation operation, f32 scale) {
+            drag_scene view = {};
+            editor_test::ui_kit uiKit;
+            const auto theme = uiKit.kit().applied_theme();
+            REQUIRE(theme.has_value());
+            CONJURE_REQUIRE_OK(uiKit.kit().type().try_rebuild(*theme, scale, fonts));
+            view.gizmo.set_operation(operation);
+            const bool turns = operation == gizmo_operation::ROTATE;
+            const math::vec2 press = view.centre + (turns ? math::vec2(3.0f, 10.0f) : math::vec2(0.0f));
+            view.hover(press);
+            view.frame(press, true);
+            REQUIRE(view.gizmo.is_dragging());
+            view.frame(press + math::vec2(12.0f, -20.0f), true);
+            view.frame(press + math::vec2(14.0f, -24.0f), true);
+            const ImU32 shadow = ImGui::ColorConvertFloat4ToU32(ImGuizmo::GetStyle().Colors[ImGuizmo::TEXT_SHADOW]);
+            const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+            f32 top = 480.0f;
+            f32 bottom = 0.0f;
+            for (const ImDrawList *list : CONJURE_REQUIRE_NOT_NULL(ImGui::GetDrawData()).CmdLists) {
+                for (const ImDrawVert &vertex : list->VtxBuffer) {
+                    // Inside the window's border, which is as dark.
+                    const bool glyph = vertex.pos.x > 10.0f && vertex.pos.x < 630.0f &&
+                      (vertex.uv.x != white.x || vertex.uv.y != white.y);
+                    if (glyph && vertex.col == shadow && std::string_view(list->_OwnerName) == "Scene") {
+                        top = std::min(top, vertex.pos.y);
+                        bottom = std::max(bottom, vertex.pos.y);
+                    }
+                }
+            }
+            REQUIRE(bottom > top);
+            return bottom - top;
+        };
+        for (const auto operation : {gizmo_operation::ROTATE, gizmo_operation::TRANSLATE, gizmo_operation::SCALE}) {
+            CAPTURE(static_cast<i32>(operation));
+            const f32 small = letters(operation, 1.0f);
+            const f32 large = letters(operation, 2.0f);
+            CHECK(small > 6.0f);
+            CHECK(small < 16.0f);
+            CHECK(large > small * 1.7f);
+            CHECK(large < small * 2.3f);
+        }
+    }
+
+    TEST_CASE("regression - a ring seen from its edge turns with the pointer's way along it, without jumps") {
+        const auto turn = [](f32 wobble, bool snap) {
+            drag_scene view = {};
+            view.gizmo.set_operation(gizmo_operation::ROTATE);
+            view.gizmo.set_snap(snap, 0.5f, 15.0f, 0.1f);
+            const usize undoBefore = view.editor.context().undo().size();
+            const math::vec2 press = view.centre + math::vec2(3.0f, 10.0f);
+            view.hover(press);
+            REQUIRE(view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X));
+            view.frame(press, true);
+            REQUIRE(view.gizmo.is_dragging());
+            CHECK(view.local(view.guid).rotation.w == doctest::Approx(1.0f));
+            std::vector<f32> angles = {};
+            for (i32 step = 1; step <= 10; ++step) {
+                const f32 across = step % 2 == 0 ? wobble : -wobble;
+                view.frame(press + math::vec2(across, -4.0f * static_cast<f32>(step)), true);
+                CHECK(view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X));
+                const math::quat turned = view.local(view.guid).rotation;
+                // About X alone. The side that faces the camera follows the pointer up, which is a turn below zero.
+                CHECK(std::abs(turned.y) < 1.0e-4f);
+                CHECK(std::abs(turned.z) < 1.0e-4f);
+                angles.push_back(-glm::degrees(2.0f * std::atan2(turned.x, turned.w)));
+            }
+            view.frame(press + math::vec2(0.0f, -40.0f), false);
+            CHECK_FALSE(view.gizmo.is_dragging());
+            CHECK(view.editor.context().undo().size() == undoBefore + 1);
+            (void) view.editor.ok("history.undo");
+            CHECK(view.local(view.guid).rotation.w == doctest::Approx(1.0f));
+            return angles;
+        };
+        const std::vector<f32> straight = turn(0.0f, false);
+        const std::vector<f32> wobbling = turn(5.0f, false);
+        const std::vector<f32> snapped = turn(5.0f, true);
+        REQUIRE(straight.size() == 10);
+        // The ring spans 38 pixels from its centre, so 40 pixels along it are about a radian.
+        CHECK(straight.back() > 50.0f);
+        CHECK(straight.back() < 75.0f);
+        for (usize index = 0; index < straight.size(); ++index) {
+            CAPTURE(index);
+            const f32 before = index == 0 ? 0.0f : straight[index - 1];
+            CHECK(straight[index] - before == doctest::Approx(straight.back() / 10.0f).epsilon(0.02));
+            CHECK(wobbling[index] == doctest::Approx(straight[index]).epsilon(0.02));
+            CHECK(snapped[index] == doctest::Approx(15.0f * std::round(straight[index] / 15.0f)).epsilon(0.001));
+        }
+    }
+
+    TEST_CASE("gizmo_controller - a ring seen at ten degrees to its edge turns with the way along it too") {
+        // On the ring's own plane a pixel across it would be six along the eye's way, and the object would jump.
+        const auto turn = [](f32 wobble) {
+            drag_scene view = {};
+            const f32 half = glm::radians(5.0f);
+            (void) view.editor.ok("entity.set_transform", core::json::object({
+              {"entity", view.guid}, {"rotation", core::json::array({0.0f, std::sin(half), 0.0f, std::cos(half)})}
+            }));
+            view.editor.pump(1);
+            view.gizmo.set_operation(gizmo_operation::ROTATE);
+            view.gizmo.set_space(gizmo_space::LOCAL);
+            const math::quat before = view.local(view.guid).rotation;
+            math::vec2 press = view.centre;
+            for (f32 offset = -12.0f; offset <= 12.0f; offset += 1.0f) {
+                press = view.centre + math::vec2(offset, 10.0f);
+                view.hover(press);
+                if (view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X)) {
+                    break;
+                }
+            }
+            REQUIRE(view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X));
+            view.frame(press, true);
+            REQUIRE(view.gizmo.is_dragging());
+            std::vector<f32> angles = {};
+            for (i32 step = 1; step <= 10; ++step) {
+                const f32 across = step % 2 == 0 ? wobble : -wobble;
+                view.frame(press + math::vec2(across, -4.0f * static_cast<f32>(step)), true);
+                const math::quat turned = glm::inverse(before) * view.local(view.guid).rotation;
+                CHECK(std::abs(turned.y) < 1.0e-3f);
+                CHECK(std::abs(turned.z) < 1.0e-3f);
+                angles.push_back(-glm::degrees(2.0f * std::atan2(turned.x, turned.w)));
+            }
+            return angles;
+        };
+        const std::vector<f32> straight = turn(0.0f);
+        const std::vector<f32> wobbling = turn(5.0f);
+        CHECK(straight.back() > 50.0f);
+        CHECK(straight.back() < 75.0f);
+        for (usize index = 0; index < straight.size(); ++index) {
+            CAPTURE(index);
+            const f32 even = straight.back() * static_cast<f32>(index + 1) / 10.0f;
+            CHECK(straight[index] == doctest::Approx(even).epsilon(0.02));
+            CHECK(std::abs(wobbling[index] - straight[index]) < 1.5f);
+        }
+    }
+
+    TEST_CASE("gizmo_controller - a ring that faces the eye follows the pointer round it") {
+        drag_scene view = {};
+        view.gizmo.set_operation(gizmo_operation::ROTATE);
+        // The outer ring, which turns about the view. Looking down Z that is a turn about Z.
+        f32 radius = 0.0f;
+        for (f32 offset = 24.0f; offset < 80.0f && radius == 0.0f; offset += 1.0f) {
+            view.hover(view.centre + offset * math::vec2(0.7071f, -0.7071f));
+            if (view.gizmo.is_over()) {
+                radius = offset + 7.0f;
+            }
+        }
+        REQUIRE(radius > 0.0f);
+        // The pointer stands on whole pixels, so what it turned is asked of the pixel it reached.
+        const auto at = [&](f32 degrees) {
+            const f32 angle = glm::radians(degrees);
+            return view.centre + glm::round(radius * math::vec2(std::cos(angle), -std::sin(angle)));
+        };
+        const auto angle_of = [&](const math::vec2 &pointer) {
+            const math::vec2 way = pointer - view.centre;
+            return std::atan2(-way.y, way.x);
+        };
+        view.hover(at(45.0f));
+        REQUIRE(view.gizmo.is_over());
+        CHECK_FALSE(view.gizmo.lit_axis().has_value());
+        view.frame(at(45.0f), true);
+        REQUIRE(view.gizmo.is_dragging());
+        f32 snap = 0.0f;
+        SUBCASE("freely") {}
+        // Steps that do not divide a whole turn, so an angle that starts again at the half turn lands elsewhere.
+        SUBCASE("in steps of 50 degrees") {
+            snap = 50.0f;
+            view.gizmo.set_snap(true, 0.5f, snap, 0.1f);
+        }
+        // Three quarters round, past the half turn where an angle changes its sign.
+        for (f32 turned = 30.0f; turned <= 270.0f; turned += 30.0f) {
+            CAPTURE(turned);
+            view.frame(at(45.0f + turned), true);
+            const f32 reached = angle_of(at(45.0f + turned)) - angle_of(at(45.0f));
+            REQUIRE(std::abs(std::remainder(reached - glm::radians(turned), glm::two_pi<f32>())) < 0.03f);
+            const f32 expected = snap > 0.0f ? glm::radians(snap * std::round(turned / snap)) : reached;
+            const math::vec3 side = view.local(view.guid).rotation * math::vec3(1.0f, 0.0f, 0.0f);
+            CHECK(side.x == doctest::Approx(std::cos(expected)).epsilon(0.002));
+            CHECK(side.y == doctest::Approx(std::sin(expected)).epsilon(0.002));
+            CHECK(std::abs(side.z) < 1.0e-3f);
+        }
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        view.frame(at(0.0f), true);
+        CHECK_FALSE(view.gizmo.is_dragging());
+        view.frame(at(0.0f), false);
+        CHECK_FALSE(view.editor.context().undo().has_transaction(0));
+        // Nothing is held any more: the pointer moves on without turning the object.
+        const math::quat left = view.local(view.guid).rotation;
+        const usize steps = view.editor.context().undo().size();
+        view.hover(at(80.0f));
+        view.hover(at(120.0f));
+        CHECK_FALSE(view.gizmo.is_dragging());
+        CHECK(view.local(view.guid).rotation == left);
+        CHECK(view.editor.context().undo().size() == steps);
+    }
+
+    TEST_CASE("gizmo_controller - a ring of a turned object turns about the object's own axis in Local") {
+        drag_scene view = {};
+        // Turned 60 degrees about Y: its X ring, seen from its edge in Global, now faces the eye by 60 degrees.
+        (void) view.editor.ok("entity.set_transform", core::json::object({
+          {"entity", view.guid}, {"rotation", core::json::array({0.0f, 0.5f, 0.0f, 0.8660254f})}
+        }));
+        view.editor.pump(1);
+        view.gizmo.set_operation(gizmo_operation::ROTATE);
+        view.gizmo.set_space(gizmo_space::LOCAL);
+        const math::quat before = view.local(view.guid).rotation;
+        const math::vec3 axis = before * math::vec3(1.0f, 0.0f, 0.0f);
+        math::vec2 press = view.centre;
+        for (f32 offset = -36.0f; offset <= 36.0f; offset += 1.0f) {
+            press = view.centre + math::vec2(offset, -8.0f);
+            view.hover(press);
+            if (view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X)) {
+                break;
+            }
+        }
+        REQUIRE(view.gizmo.lit_axis() == std::optional<gizmo_axis>(gizmo_axis::X));
+        view.frame(press, true);
+        view.frame(press + math::vec2(0.0f, -6.0f), true);
+        view.frame(press + math::vec2(2.0f, -14.0f), true);
+        view.frame(press + math::vec2(2.0f, -14.0f), false);
+        const math::quat after = view.local(view.guid).rotation;
+        CHECK(std::abs(glm::dot(before, after)) < 0.999f);
+        CHECK(glm::length(after * math::vec3(1.0f, 0.0f, 0.0f) - axis) < 1.0e-3f);
     }
 
     TEST_CASE("gizmo_controller - a scale handle seen straight on answers where it is drawn and nowhere else") {

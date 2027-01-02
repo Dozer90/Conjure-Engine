@@ -19,7 +19,21 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`ui::asset_properties_panel`](asset-properties-panel/ui-asset-properties-panel.md) | The project&#x27;s Properties panel and each picture&#x27;s sidebar. An explicit open overrides the panel&#x27;s lock for this session. Settings and cooked facts come from the source&#x27;s importer. |
+| [`ui::asset_properties_panel`](asset-properties-panel/ui-asset-properties-panel.md) | The project&#x27;s Properties panel and each open file&#x27;s sidebar. An explicit open overrides the panel&#x27;s lock for this session. Settings and cooked facts come from the source&#x27;s importer. |
+
+## Enumerations
+
+### `ui::asset_properties_panel::preview_kind` {#symbol-ui-asset-properties-panel-preview-kind}
+
+```cpp
+enum class preview_kind : u8 {
+    PICTURE,
+    SOUND,
+    MODEL
+};
+```
+
+The view beside a file&#x27;s shared Properties settings.
 
 ## Forward Declarations
 

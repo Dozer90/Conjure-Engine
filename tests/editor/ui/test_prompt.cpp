@@ -1801,7 +1801,9 @@ TEST_SUITE("editor/ui/prompt") {
                 CAPTURE(asked.widgets().record().key_of(item));
                 CAPTURE(asked.widgets().record().text_of(item));
                 CHECK(item.bounds.min.x >= left - 0.01f);
-                CHECK(item.bounds.max.x <= right + 0.01f);
+                // The cross itself ends there, the square around it that takes the click a little further.
+                const f32 around = asked.widgets().record().key_of(item) == "prompt_close" ? asked.px(6.0f) : 0.0f;
+                CHECK(item.bounds.max.x <= right + around + 0.01f);
             }
             for (const auto colour : TEXT_COLOURS) {
                 const auto letters = asked.letters(colour, window.inset(-10000.0f));

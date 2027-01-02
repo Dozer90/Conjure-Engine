@@ -3,6 +3,7 @@
 #include "scene/archive_tools.h"
 #include "scene/prefab_join.h"
 
+#include "conjure/scene/entity_label.h"
 #include "conjure/scene/log_category.h"
 #include "conjure/scene/prefab_nested.h"
 
@@ -90,7 +91,7 @@ namespace {
     /// </summary>
     [[nodiscard]] detail::component_image remapped_image(
       const ecs::component_info &info,
-      const std::vector<std::byte> &bytes,
+      std::span<const std::byte> bytes,
       const ecs::entity_remap &remap
     ) {
         detail::component_image image(info, bytes.empty() ? nullptr : bytes.data());
@@ -143,7 +144,7 @@ namespace {
         }
         if (baseDepth + height >= MAX_HIERARCHY_DEPTH) {
             return core::make_error(scene_error::HIERARCHY_TOO_DEEP, "prefab {} would reach depth {} under entity {}",
-              asset.id, baseDepth + height, parentEntity);
+              asset.id, baseDepth + height, label_of(target.world(), parentEntity));
         }
         return detail::check_layers(*asset.archive, ids);
     }
@@ -1007,10 +1008,9 @@ core::result<prefab_document> prefab_builder::build(std::string_view name) const
         }
         for (const node_component &component : source.components) {
             const ecs::component_info &info = mRegistry->info(component.id);
-            detail::component_image image(info, component.bytes.data());
             ecs::archive_component copy = {};
             copy.id = component.id;
-            copy.bytes = image.release();
+            copy.bytes = ecs::component_payload::copy_of(info, component.bytes.data());
             entry.components.push_back(std::move(copy));
             entry.mask.set(component.id);
         }

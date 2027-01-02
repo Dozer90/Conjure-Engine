@@ -58,7 +58,6 @@ class CONJURE_API undo_stack
 <tr><td>private</td><td><code class="signature">mDiskBytes</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEdited</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEntries</code></td><td><code class="signature">std::<wbr>deque&lt;<wbr>std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="undo-entry.html">undo_<wbr>entry</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mFloor</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrozen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInterrupted</code></td><td><code class="signature">std::vector&lt;<a href="../../../engine/core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Limit<wbr>Lowered</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -68,6 +67,8 @@ class CONJURE_API undo_stack
 <tr><td>private</td><td><code class="signature">m<wbr>Retry<wbr>Revision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRetryUndo</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSaved</code></td><td><code class="signature">std::<wbr>weak_<wbr>ptr&lt;<wbr><a href="undo-entry.html">undo_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Saved<wbr>At<wbr>Start</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSizeLimit</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature">DEFAULT_<wbr>SIZE_<wbr>LIMIT</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSourceOf</code></td><td><code class="signature">std::<wbr>function&lt;<wbr><a href="../undo-stack.html#symbol-undo-source">undo_<wbr>source</a>(u32)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Transactions</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>pair&lt;<wbr>u32,<wbr> <a href="undo-entry.html">undo_<wbr>entry</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -77,6 +78,12 @@ class CONJURE_API undo_stack
 ## Functions
 
 ### Public
+
+#### `at_save_point` {#function-at-save-point}
+
+<div class="function-declaration" id="function-at-save-point-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> at_save_point() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True at the saved step, never at the same depth on a different branch.</p>
 
 #### `begin_replay` {#function-begin-replay}
 
@@ -180,6 +187,12 @@ class CONJURE_API undo_stack
 
 <p>Whether an otherwise empty history could hold an entry of this size.</p>
 
+#### `forget_save_point` {#function-forget-save-point}
+
+<div class="function-declaration" id="function-forget-save-point-1"><pre><code><span class="k">void</span> forget_save_point() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>An edit outside this history can no longer be undone back to the saved document.</p>
+
 #### `frozen` {#function-frozen}
 
 <div class="function-declaration" id="function-frozen-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> frozen() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -203,6 +216,12 @@ class CONJURE_API undo_stack
     <span class="k">bool</span> afterUndo);</code></pre></div>
 
 <p>Immediately after a popped step failed without changing anything, put the cursor back and return <code>true</code>. A second consecutive failure in the same direction discards the step and returns <code>false</code> so history can continue. Any intervening change to the entries or cursor resets the retry.</p>
+
+#### `mark_saved` {#function-mark-saved}
+
+<div class="function-declaration" id="function-mark-saved-1"><pre><code><span class="k">void</span> mark_saved() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Remember the current clean document, separating the next drag from the last saved edit.</p>
 
 #### `max_depth` {#function-max-depth}
 

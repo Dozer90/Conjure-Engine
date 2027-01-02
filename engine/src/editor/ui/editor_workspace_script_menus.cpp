@@ -10,6 +10,7 @@
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/ui_common.h"
+#include "editor/ui/script_attachment.h"
 #include "editor/ui/ui_forms.h"
 
 #include "conjure/editor/command_dispatcher.h"
@@ -243,7 +244,7 @@ namespace conjure::editor::ui {
         /// The classes Attach script offers: the sorted, de-duplicated union of the scripts among script.list's
         /// scripts[].classes (read from the project's sources) and its loadedClasses (the running runtime's).
         /// </summary>
-        [[nodiscard]] std::vector<std::string> listed_classes(const core::json::value &listed) {
+        [[nodiscard, maybe_unused]] std::vector<std::string> listed_classes(const core::json::value &listed) {
             std::vector<std::string> classes = {};
             const core::json::value scripts = listed["scripts"];
             for (usize index = 0; index < scripts.size(); ++index) {
@@ -333,32 +334,18 @@ namespace conjure::editor::ui {
             mDialogField = prefab_file_name(mDialogEntityName);
             return;
         }
-        mAttachScene = context.scene_generation();
-        mAttachEditing = context.play().is_editing();
-        mAttachTargets.clear();
-        for (const auto guid : context.selection().guids()) {
-            const auto target = context.scene().resolve_guid(guid);
-            if (!target.has_value()) {
-                mDialogProblem = ENTITY_GONE;
-                mScriptClasses.clear();
-                return;
-            }
-            mAttachTargets.push_back({guid, target->to_u64(), std::string(context.scene().name_of(*target).view())});
-        }
-        // Read on open and confirm, never while the person is choosing.
-        mScriptClasses.clear();
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         mScriptChoice = 0;
-        auto listed = support::run_command(
-          context,
-          "script.list",
-          core::json::document::object()
-        );
-        if (!listed.has_value()) {
-            mDialogProblem = listed.get_error().message();
-            return;
+        mAttachment = std::exchange(context.script_request(), {});
+        if (!mAttachment) {
+            mAttachment = std::make_shared<script_attachment>();
+            mAttachment->prepare(context);
+        } else if (!mAttachment->targets.empty()) {
+            mDialogEntity = mAttachment->targets.front().guid.to_string();
+            mDialogEntityName = mAttachment->targets.front().name;
         }
-        mAttachListing = std::move(listed).value();
-        mScriptClasses = listed_classes(mAttachListing.root());
+        mDialogProblem = mAttachment->problem;
+#endif
     }
 
     /*-----------------------------------------------------------------------*/
@@ -646,6 +633,19 @@ namespace conjure::editor::ui {
             const prefab_target target(context, front ? front->address() : prefab_address{});
             auto *inspector = front ? (target && mPrefabScreen ? mPrefabScreen->inspector(front->token) : nullptr) :
               dynamic_cast<inspector_panel *>(find_panel("inspector"));
+            if (auto &request = context.script_request()) {
+                if (request->failure) {
+                    take_compile_answer(context, *request->failure);
+                } else if (!request->problem.empty()) {
+                    show_message(request->problem);
+                } else if (!request->current(context)) {
+                    show_message("The selection or document changed. Choose the script again.");
+                } else {
+                    open_dialog(context, dialog_kind::ATTACH_SCRIPT);
+                }
+                request.reset();
+                return;
+            }
             const u64 hash = inspector ? inspector->take_locate_request() : 0;
             if (hash != 0 && context.has_scene() && context.play().is_editing()) {
                 start_locate(context, hash);
@@ -1004,34 +1004,292 @@ namespace conjure::editor::ui {
     }
 #endif
 
+    void remember_script_drag(editor_context &context, core::uuid file) {
+        const auto original = context.dragged_asset_path(file);
+        if (context.script_drag() || !core::str::iends_with(original, ".cs")) {
+            return;
+        }
+        auto &drag = context.script_drag();
+        drag = std::make_shared<script_attachment>();
+        drag->file = file;
+        drag->path = original;
+        drag->moment = context.moment();
+        const auto *front = context.viewed_prefab();
+        if (front) {
+            drag->document = front->address();
+        }
+        const auto selected = front ? front->selection.guids() : context.selection().guids();
+        drag->selection.assign(selected.begin(), selected.end());
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        if (context.scripts() && context.play().is_editing()) {
+            drag->inputs = context.scripts()->attachment_inputs();
+        }
+#endif
+    }
+
+    bool dragging_script(editor_context &context, core::uuid file) {
+        const auto original = context.dragged_asset_path(file);
+        if (!original.empty()) {
+            return core::str::iends_with(original, ".cs");
+        }
+        const auto *database = context.asset_database();
+        return database && core::str::iends_with(database->asset_path_of(file).value_or(""), ".cs");
+    }
+
+    void drop_script(editor_context &context, core::uuid file, core::uuid hit) {
+        if (hit.is_null() || !context.has_scene() || !context.play().is_editing() || context.script_request()) {
+            return;
+        }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        auto request = std::make_shared<script_attachment>();
+        request->shortcut = true;
+        request->file = file;
+        const auto *database = context.asset_database();
+        const auto path = database ? database->asset_path_of(file) : std::nullopt;
+        const auto &drag = context.script_drag();
+        if (!path || !core::str::iends_with(*path, ".cs") || (drag && (drag->file != file || drag->path != *path))) {
+            request->problem = "The script file moved or disappeared. Drag it again.";
+        } else {
+            request->path = *path;
+            request->prepare(context, hit);
+            if (!request->failure && request->problem.empty()) {
+                if (drag && (drag->moment != request->moment || drag->document != request->document ||
+                  drag->selection != request->selection || drag->inputs != request->inputs)) {
+                    request->problem = "The selection, document, or scripts changed. Drag the file again.";
+                } else if (request->classes.size() == 1 && request->attach(context, request->classes.front(), false)) {
+                    return;
+                }
+            }
+        }
+        context.script_request() = std::move(request);
+#else
+        CONJURE_LOG_WARN(LOG_EDITOR, "Cannot attach '{}'. This editor lacks scripting.",
+          context.dragged_asset_path(file));
+#endif
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+}
+
+namespace conjure::editor {
+    void script_attachment::prepare(editor_context &context, core::uuid hit) {
+        moment = context.moment();
+        editing = context.play().is_editing();
+        if (const auto *draft = context.editing_prefab()) {
+            document = draft->address();
+        }
+        if (shortcut && (!editing || !context.can_run_scripts() || !context.has_project())) {
+            problem = editing ? "Scripts cannot run in this project." : "Stop Play before attaching a script.";
+            return;
+        }
+        const auto selected = context.selection().guids();
+        selection.assign(selected.begin(), selected.end());
+        const auto wanted = hit.is_null() || context.selection().contains(hit) ? selected : std::span(&hit, 1);
+        for (const auto guid : wanted) {
+            const auto target = context.scene().resolve_guid(guid);
+            if (!target.has_value()) {
+                problem = ui::ENTITY_GONE;
+                return;
+            }
+            targets.push_back({guid, target->to_u64(), std::string(context.scene().name_of(*target).view())});
+        }
+        if (shortcut && context.scripts()) {
+            auto &scripts = *context.scripts();
+            inputs = scripts.attachment_inputs();
+            if (const auto *failed = scripts.attachment_failure()) {
+                failure = *failed;
+                if (!file.is_null()) {
+                    return;
+                }
+            }
+        }
+        // Read on open and confirm, never while the person is choosing.
+        auto listed = ui::support::run_command(context, "script.list", core::json::document::object());
+        if (!listed) {
+            problem = listed.get_error().message();
+            return;
+        }
+        listing = std::move(listed).value();
+        if (!shortcut) {
+            classes = ui::listed_classes(listing.root());
+            return;
+        }
+        // A class left in the running assembly after a rename is not a source declaration.
+        const bool compiled = context.scripts() && context.scripts()->is_loaded();
+        for (const auto source : listing.root()["scripts"]) {
+            if (!file.is_null() && source["path"].as_string() != path) {
+                continue;
+            }
+            if (source.contains("error") || source.contains("notCompiled")) {
+                if (!file.is_null()) {
+                    const auto why = source.contains("error") ? source["error"] : source["notCompiled"];
+                    problem = std::format("{}: {}", path, why.as_string());
+                }
+                continue;
+            }
+            for (const auto type : source["classes"]) {
+                const auto name = type["className"].as_string();
+                if (type["script"].as_bool() && (!compiled || context.scripting()->classes().find(name))) {
+                    classes.emplace_back(name);
+                }
+            }
+        }
+        std::ranges::sort(classes);
+        classes.erase(std::unique(classes.begin(), classes.end()), classes.end());
+        if (!file.is_null() && classes.empty() && problem.empty()) {
+            problem = std::format("'{}' has no attachable scripts.", path);
+        }
+    }
+
+    bool script_attachment::current(editor_context &context) const {
+        if (!context.has_scene() || !context.can_run_scripts() || context.scene_generation() != moment.generation ||
+          context.play().is_editing() != editing || targets.empty()) {
+            return false;
+        }
+        if (!shortcut) {
+            return true;
+        }
+        const auto *draft = context.editing_prefab();
+        return editing && context.moment() == moment && context.viewed_prefab() == draft &&
+          (draft ? draft->writable && !draft->fromModel && draft->address() == document : document.token == 0) &&
+          std::ranges::equal(selection, context.selection().guids());
+    }
+
+    std::string script_attachment::duplicate(editor_context &context, std::string_view name) const {
+        const u64 hash = scripting::script_name_hash(name);
+        if (current(context) && std::ranges::all_of(targets, [&](const auto &target) {
+            return access::has_script(context, ecs::entity::from_u64(target.entity), hash);
+        })) {
+            return access::duplicate_script_message(
+              context.scene(), ecs::entity::from_u64(targets.front().entity), name
+            );
+        }
+        return {};
+    }
+
+    bool script_attachment::attach(editor_context &context, const std::string &name, bool recheck) {
+        if (!current(context)) {
+            problem = shortcut ? "The selection or document changed. Choose the script again." :
+              "The scene or Play mode changed. Select the objects again.";
+            return false;
+        }
+        if (shortcut) {
+            auto *scripts = context.scripts();
+            const auto *database = context.asset_database();
+            if (context.script_compile_pending()) {
+                problem = "The scripts are being compiled. Try again when the build finishes.";
+                return false;
+            }
+            if (recheck && scripts) {
+                const auto latest = scripts->attachment_inputs();
+                if (const auto *failed = scripts->attachment_failure()) {
+                    failure = *failed;
+                    return false;
+                }
+                failure.reset();
+                if (inputs != latest) {
+                    problem = "The scripts changed. Choose the script again.";
+                    return false;
+                }
+            }
+            if (!file.is_null() && (!database || database->asset_path_of(file) != path)) {
+                problem = "The script file moved or disappeared. Drag it again.";
+                return false;
+            }
+        }
+        if (recheck) {
+            const auto listed = ui::support::run_command(context, "script.list", core::json::document::object());
+            if (!listed.has_value()) {
+                problem = listed.get_error().message();
+                return false;
+            }
+            const auto now = listed->root();
+            const auto prior = listing.root();
+            if (now["project"] != prior["project"] || !std::ranges::binary_search(ui::listed_classes(now), name) ||
+              ui::declarations(now, name) != ui::declarations(prior, name)) {
+                problem = "The script changed. Choose it again.";
+                return false;
+            }
+        }
+        const u64 hash = scripting::script_name_hash(name);
+        std::vector<command_request> steps = {};
+        for (const auto &target : targets) {
+            const auto entity = context.scene().resolve_guid(target.guid);
+            if (!entity.has_value() || entity->to_u64() != target.entity) {
+                problem = ui::ENTITY_GONE;
+                return false;
+            }
+            if (context.scene().name_of(*entity).view() != target.name) {
+                problem = "An object was renamed. Select the objects again.";
+                return false;
+            }
+            if (!access::has_script(context, *entity, hash)) {
+                steps.push_back({"script.attach", core::json::object({
+                  {"entity", target.guid.to_string()}, {"className", name},
+                })});
+            }
+        }
+        if (steps.empty()) {
+            problem = access::duplicate_script_message(
+              context.scene(), ecs::entity::from_u64(targets.front().entity), name
+            );
+            return false;
+        }
+        auto *scripts = context.scripts();
+        if (!shortcut && scripts) {
+            (void) scripts->attachment_inputs();
+        }
+        const bool loaded = context.scripting()->classes().find(name) != nullptr;
+        const bool compiled = scripts && scripts->is_loaded();
+        // Only a class inferred from an old assembly needs another build. A declaration in the
+        // sources stands on its own, even when the same name is still in the loaded assembly.
+        if (loaded && !compiled && !support::declares_script(context, name)) {
+            problem = "Compile the changed scripts before attaching this class.";
+            return false;
+        }
+        if (shortcut && compiled && !loaded) {
+            problem = "The current build does not contain this script.";
+            return false;
+        }
+        if (targets.size() == 1) {
+            return ui::support::succeeded(
+              ui::support::run_status(context, "script.attach", std::move(steps.front().args)), problem
+            );
+        }
+        if (!ui::entity_menu::edit_selection(context, std::format("Attach {}", name), steps)) {
+            problem = "The script could not be attached. See the Console for details.";
+            return false;
+        }
+        if (steps.size() != targets.size()) {
+            CONJURE_LOG_INFO(
+              LOG_EDITOR, "Attached {} to {}. {} already had it.",
+              name, steps.size(), targets.size() - steps.size()
+            );
+        }
+        return true;
+    }
+}
+
+namespace conjure::editor::ui {
+#endif
+
     bool editor_workspace::draw_attach_script_dialog(editor_context &context, kit::modal_dialog &dialog) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-        const auto *runtime = context.scripting();
-        const auto current = [&]() {
-            return runtime != nullptr && context.can_run_scripts() && context.has_scene() &&
-              context.scene_generation() == mAttachScene && context.play().is_editing() == mAttachEditing;
-        };
+        auto &choice = *mAttachment;
+        if (choice.shortcut && !choice.current(context)) {
+            show_message("The selection or document changed. Choose the script again.");
+            mAttachment.reset();
+            return true;
+        }
         prompt question("Attach Script");
-        const bool hasClasses = !mScriptClasses.empty();
+        const bool hasClasses = !choice.classes.empty();
         std::string unavailable = {};
         if (hasClasses) {
-            mScriptChoice = std::min(mScriptChoice, mScriptClasses.size() - 1);
+            mScriptChoice = std::min(mScriptChoice, choice.classes.size() - 1);
             std::vector<prompt_option> scripts = {};
-            const bool valid = current();
-            for (const std::string_view label : display::prompt_choices(mScriptClasses, '.')) {
-                const auto &name = mScriptClasses[scripts.size()];
-                const u64 hash = scripting::script_name_hash(name);
-                const bool held = valid && !mAttachTargets.empty() &&
-                  std::ranges::all_of(mAttachTargets, [&](const auto &target) {
-                      return access::has_script(context, ecs::entity::from_u64(target.entity), hash);
-                  });
-                std::string detail = {};
-                if (held) {
-                    detail = access::duplicate_script_message(
-                      context.scene(), ecs::entity::from_u64(mAttachTargets.front().entity), name
-                    );
-                }
-                scripts.push_back({.text = std::string(label), .enabled = !held, .detail = std::move(detail)});
+            for (const std::string_view label : display::prompt_choices(choice.classes, '.')) {
+                auto detail = choice.duplicate(context, choice.classes[scripts.size()]);
+                scripts.push_back({.text = std::string(label), .enabled = detail.empty(), .detail = std::move(detail)});
             }
             if (dialog.appearing() && !scripts[mScriptChoice].enabled) {
                 const auto first = std::ranges::find(scripts, true, &prompt_option::enabled);
@@ -1040,8 +1298,8 @@ namespace conjure::editor::ui {
                 }
             }
             unavailable = scripts[mScriptChoice].detail;
-            if (mAttachTargets.size() > 1) {
-                question.add_label_line("Objects", std::to_string(mAttachTargets.size()));
+            if (choice.targets.size() > 1) {
+                question.add_label_line("Objects", std::to_string(choice.targets.size()));
             } else {
                 question.add_label_line("Entity", mDialogEntityName.empty() ? display::short_guid(mDialogEntity) :
                   mDialogEntityName);
@@ -1060,69 +1318,24 @@ namespace conjure::editor::ui {
         }
         question.add_problem(unavailable.empty() ? mDialogProblem : unavailable);
         question.add_button("Attach", button_look::PRIMARY, [&] {
-            if (!current() || mAttachTargets.empty()) {
-                mDialogProblem = "The scene or Play mode changed. Select the objects again.";
-                return false;
+            if (choice.attach(context, choice.classes[mScriptChoice], true)) {
+                return true;
             }
-            const auto &name = mScriptClasses[mScriptChoice];
-            const auto listed = support::run_command(context, "script.list", core::json::document::object());
-            if (!listed.has_value()) {
-                mDialogProblem = listed.get_error().message();
-                return false;
+            if (choice.failure) {
+                take_compile_answer(context, *choice.failure);
+                return true;
             }
-            const auto now = listed->root();
-            const auto prior = mAttachListing.root();
-            if (now["project"] != prior["project"] || !std::ranges::binary_search(listed_classes(now), name) ||
-              declarations(now, name) != declarations(prior, name)) {
-                mDialogProblem = "The script changed. Choose it again.";
-                return false;
+            if (choice.shortcut) {
+                show_message(choice.problem);
+                return true;
             }
-            const u64 hash = scripting::script_name_hash(name);
-            std::vector<command_request> steps = {};
-            for (const auto &target : mAttachTargets) {
-                const auto entity = context.scene().resolve_guid(target.guid);
-                if (!entity.has_value() || entity->to_u64() != target.entity) {
-                    mDialogProblem = ENTITY_GONE;
-                    return false;
-                }
-                if (context.scene().name_of(*entity).view() != target.name) {
-                    mDialogProblem = "An object was renamed. Select the objects again.";
-                    return false;
-                }
-                if (!access::has_script(context, *entity, hash)) {
-                    steps.push_back({"script.attach", core::json::object({
-                      {"entity", target.guid.to_string()}, {"className", name},
-                    })});
-                }
-            }
-            if (steps.empty()) {
-                mDialogProblem = access::duplicate_script_message(
-                  context.scene(), ecs::entity::from_u64(mAttachTargets.front().entity), name
-                );
-                return false;
-            }
-            if (mAttachTargets.size() == 1) {
-                return support::succeeded(
-                  support::run_status(context, "script.attach", std::move(steps.front().args)), mDialogProblem
-                );
-            }
-            if (!entity_menu::edit_selection(context, std::format("Attach {}", name), steps)) {
-                mDialogProblem = "The script could not be attached. See the Console for details.";
-                return false;
-            }
-            if (steps.size() != mAttachTargets.size()) {
-                CONJURE_LOG_INFO(
-                  LOG_EDITOR, "Attached {} to {}. {} already had it.",
-                  name, steps.size(), mAttachTargets.size() - steps.size()
-                );
-            }
-            return true;
+            mDialogProblem = choice.problem;
+            return false;
         }, hasClasses && unavailable.empty());
         question.add_button("Cancel");
         const bool closed = question.draw(dialog);
         if (closed) {
-            mAttachListing = {};
-            mAttachTargets.clear();
+            mAttachment.reset();
         }
         return closed;
 #else

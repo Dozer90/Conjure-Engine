@@ -563,7 +563,8 @@ a 60 Hz frame (`tests/benchmarks/README.md`).
 
 ### UI waves U0-U7 - the game UI module (`docs/design/19_ui_system.md`)
 
-The game UI module comes before the demo games (owner, 2026-12-01 and 2026-12-10). Its waves, their contents, the
+The demo games no longer wait for the whole game UI module (owner, 2026-12-26 and 2027-01-02): each game brings in the
+parts it needs, in the order of `17_demo_games.md` 3. The waves, their contents, the
 demo-shaped fixture that closes each one and their estimates are in `19_ui_system.md` 28; its prerequisites outside
 the module are in 27. Before U0 starts, the known findings U0 stands on are fixed (21 findings and four tickets) and
 the UI's foundation is swept; each later UI wave is swept as it lands, and the rest of the engine after U5.
@@ -583,9 +584,9 @@ the UI's foundation is swept; each later UI wave is swept as it lands, and the r
 
 ### Wave 6 - demo games (`docs/design/17_demo_games.md`)
 
-Wave 6 starts after UI wave U5, and each demo's UI is built with the UI module as the worked example of its row of
-`19_ui_system.md` 28's coverage matrix (D47). Corridor Stealth builds its gameplay beside U6, and only its world-UI
-stage waits for U6 (D79, amended 2026-12-10).
+The games decide the order of the engine's work since 2027-01-02; `17_demo_games.md` 3 gives their order. Each demo's UI
+is built with the UI module as the worked example of its row of `19_ui_system.md` 28's coverage matrix (D47). Only
+Corridor Stealth's world-UI stage waits for U6 (D79).
 
 | Deliverable | Inputs | Definition of done |
 |---|---|---|

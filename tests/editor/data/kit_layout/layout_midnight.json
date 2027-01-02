@@ -772,9 +772,9 @@
                 "key": "prefab_revert"
             },
             "rect": {
-                "x": 1270,
+                "x": 1378.6667,
                 "y": 173,
-                "w": 157,
+                "w": 102.666626,
                 "h": 24
             },
             "note": "disabled while the instance holds no override"
@@ -786,9 +786,9 @@
                 "key": "prefab_apply"
             },
             "rect": {
-                "x": 1433,
+                "x": 1487.3334,
                 "y": 173,
-                "w": 157,
+                "w": 102.666626,
                 "h": 24
             },
             "tokens": {

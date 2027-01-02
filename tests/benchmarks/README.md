@@ -18,6 +18,7 @@ hand.
 | `src/bench_main.cpp` | the executable's entry point: command line, main thread, WARN console, seed, run, JSON output |
 | `bench_support.{h,cpp}` | build-time paths (shader index, managed SDK, test scripts), the .NET probe, `scratch_directory`, `random_transform`, `spawn_hierarchy` |
 | `bench_core.cpp`, `bench_ecs.cpp`, `bench_scene.cpp`, `bench_assets.cpp`, `bench_physics.cpp`, `bench_render_null_frame.cpp`, `bench_render_extract.cpp`, `bench_render_lists.cpp`, `bench_bindings_spawn.cpp`, `bench_scripts_update_phase.cpp`, `bench_ui_dispatch.cpp`, `bench_ui_property_set.cpp`, `bench_full_frame_10k.cpp`, `bench_editor.cpp` | the scenarios, one file per module or measurement (`bench_render_null_frame.cpp` holds five `renderer.*` rows, `bench_render_lists.cpp` the other two, `bench_render_extract.cpp` `engine.render_extract_8_views` and the six `engine.post_volumes_*` rows, and `bench_bindings_spawn.cpp` the four `bindings.entity_spawn_1k*` rows and the three `bindings.entity_create_named_10k*` rows; the two UI files, which share the HUD fixture loader of `bench_ui_support.h`, are built with the bindings; the editor file, the widget kit's frame budgets, is built with the editor only) |
+| `bench_prefab.cpp` | [Prefab Apply and Follow](#prefab-apply-and-follow) at 1,000 and 10,000 copies. |
 | `bench_headless_engine.cpp` | `engine.headless_engine_construct` times one checked fixture construction per sample. Both classes require the fastest sample to take at most 250 ms. |
 | `thresholds.json` | `{"version": 1, "scenarios": {"<module>.<scenario>": {"desktop": {"min_ms", "p50_ms", "p95_ms", "p99_ms"}, "ci": {...}, "allocs": n}}}`; a missing `allocs` means "not checked", a time of 0 means "not checked"; a class that sets no limit (no time above 0, absent or all 0, and the entry has no `allocs`) leaves the scenario `UNTHRESHOLDED` for that class; any other member (a misspelled `p50ms` or `dekstop`) is rejected when the file loads |
 | `tests/` | `conjure_benchmarks_tests` (label `unit;benchmarks`): `test_benchmark.cpp`, `test_bench_runner.cpp`, the self-tests of 08 section 11 |
@@ -88,6 +89,13 @@ path or a quoted error message keeps the line parseable. `--out` writes the same
 (`version`, `class`, `enforce`, `iterations`, `warmup`, `results[]` with `name`, `status`, `iterations`,
 `threads`, `items`, the five statistics, `allocs`, `threshold` when one applies, `reason` when one exists,
 `phases[]`).
+
+## Prefab Apply and Follow
+
+Use `--filter "scene.prefab_*"` to run the four in-memory scenarios. Each 10k run fails
+if its median exceeds 15 times its own 1k baseline. See
+[Measure Prefab Changes Across Many Copies](../../docs/handbook/development/testing-and-benchmarks.md#measure-prefab-changes-across-many-copies)
+for the timed work and the checks outside the timer.
 
 ## Scenarios and the measured numbers of the reference machine
 

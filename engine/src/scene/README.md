@@ -16,6 +16,7 @@ of `docs/design/09_cross_area_resolutions.md`. Public dependencies `conjure::cor
 | `scene_error.h` | `scene_error` (17 codes), `scene_error_name`, category `"scene"` |
 | `components.h` | `parent`, `children`, `local_transform`, `world_transform`, `render_world_transform`, `interpolated_transform`, `transform_state` + `transform_state_flags`, `transform_dirty`, `depth_tag<1..31>`, `name`, `tag`, `layer`, `guid`, `disabled`, `inactive`, `local_bounds`, `prefab_instance`, `prefab_link`, `scene_component_ids`, `MAX_HIERARCHY_DEPTH`, `APPEND_CHILD`, `SCENE_FORMAT_VERSION` |
 | `hierarchy.h` | `hierarchy`: `parent_of`, `children_of`, `sibling_index`, `depth_of`, `is_ancestor_of`, `root_of`, `subtree_height`, `for_each_in_subtree`, `collect_subtree`, `subtree_size` (iterative, never recursive) |
+| `entity_label.h` | `label_of`: how a message names an entity, `2:1 (Sphere)` |
 | `guid_index.h` | `guid_index`: `find`, `contains`, `insert` (first wins), `erase`, `rebind`, `reserve`, `clear` |
 | `scene.h` | `scene_id`, `SCENE_ID_AUTHORED`, `root_entry`, `guid_policy`, `instantiate_options`, `instantiate_report`, `scene` |
 | `transform_system.h` | `propagation_stats`, `transform_system` (`run`, `describe`, `set_interpolation_enabled`, `last_stats`), `compute_world_transform` |
@@ -199,6 +200,11 @@ changed yet), one `.cpp` per public header.
   the result of replaying previous changes with the current part. Entity fields compare by resolved target.
   The serializer's `keyedList` hook supplies entry keys and class defaults without a dependency on scripting.
   The functions operate on JSON in memory. They do not change the scene or prefab file format.
+- **One copy change.** Pass a freshly resolved `copy_change` to `plan_scene_apply` or the Revert
+  form of `plan_scene_step`. The plan splits the retained edit by part and field, follows reference
+  numbers into the new source and verifies the join before publication. Unrelated placement stays local.
+  An added or removed part is one change with every part below it that came or went with it: the comparison
+  names them in `part_difference::below`, and `copy_change::below` takes them along.
 - **Editing a Prefab.** `read_prefab_draft` keeps the source bytes and the nested versions shown in a private
   scene. Instantiate its archive once with `guid_policy::KEEP`. `write_prefab_draft` captures against those
   versions and checks the joined result against the live parts before the editor publishes it. The root stays

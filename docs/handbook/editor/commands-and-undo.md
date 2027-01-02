@@ -52,6 +52,18 @@ first: with `dryRun` the command answers what it would change, and changes nothi
 ([Moving, renaming, and duplicating](editor/guides/ai-protocol.md#moving-and-duplicating)).
 
 See [Editor Architecture](editor.md) for dispatch, failure handling, transactions, coalescing, and play-mode undo.
+
+### Saved Steps
+
+Use `undo_stack::at_save_point()` to check whether a completed Undo or Redo reached the
+saved step. The stack remembers the entry at the cursor by weak reference or marks the
+start of history. This keeps no extra file contents alive. A new branch at the same
+depth does not restore a discarded save point.
+
+The scene and each open prefab track their own saved step. File-only steps can move the
+cursor without editing the scene. When the document is clean, the dispatcher remembers
+the new position before recording the next scene edit.
+
 ### Editing a Prefab
 
 The dispatcher checks the [document number](editor/guides/ai-protocol.md#addressing-an-open-prefab)
@@ -63,6 +75,11 @@ Saving runs outside that scope. The editor checks the source bytes and the depen
 against disk before writing. It records the before and after files in project history. Replay
 uses those files even after the draft closes. A save that would lose its Undo step is refused.
 Open copies and other open drafts follow published changes without recording another edit.
+
+When [changing an inner copy](editor/guides/ai-protocol.md#compare-and-change-one-copy),
+Revert uses the draft's history. Apply records the inner source in project history and
+rejoins the draft against the published prefab. It invalidates the draft's saved step.
+Closing without saving discards the draft edits but keeps the project step.
 <!-- doc-content:breakdown:end -->
 
 <!-- doc-content:threading:start -->

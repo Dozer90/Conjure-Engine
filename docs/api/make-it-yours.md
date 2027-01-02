@@ -617,7 +617,7 @@ Renaming, moving, and duplicating files wait until you stop the game.
 | Up, Down, Home, End, Page Up, Page Down | move through a list or tree; with Shift, extend the selection where several rows can be selected |
 | Left, Right | in a tree, fold or unfold a row, or move to its parent or first child; among tiles, move to the one before or after |
 | Enter on a row | act on it as a double click does; in the **Hierarchy**, frame the entity in the **Scene** view |
-| Tab | move the keyboard focus to the next control |
+| Tab, Shift + Tab | go to the next or previous control; in a field for text or a number, you can type at once. In a slot for an asset or object, press Enter first |
 | Shift while you drag a number | change it ten times as fast |
 | Enter in a field | keep what you typed |
 | Escape in a field or the colour picker | put back the value it had before you started |

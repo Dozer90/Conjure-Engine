@@ -5,6 +5,7 @@
 #include "scene/scene_json.h"
 #include "scene/scene_loader.h"
 
+#include "conjure/scene/entity_label.h"
 #include "conjure/scene/log_category.h"
 #include "conjure/scene/prefab.h"
 
@@ -386,7 +387,7 @@ core::result<instantiate_report> scene_serializer::load_scene(
         const ecs::entity entity = report.entities[rootEntries[slot]];
         if (target.root_owner(entity).has_value()) {
             CONJURE_LOG_WARN(LOG_SCENE, "scene '{}': root entity {} is missing from the header and is appended",
-              document.name, entity);
+              document.name, label_of(target.world(), entity));
             ordered.push_back(entity);
         }
     }

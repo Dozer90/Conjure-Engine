@@ -1,0 +1,24 @@
+{
+  "setup": [
+    {
+      "cmd": "entity.create",
+      "args": {"name": "Car", "guid": "09474d6c-1194-5bfd-8b59-6973cf69e781"}
+    },
+    {
+      "cmd": "prefab.create",
+      "args": {"entity": "09474d6c-1194-5bfd-8b59-6973cf69e781", "path": "prefabs/Car"}
+    },
+    {
+      "cmd": "entity.create",
+      "args": {"name": "Horn", "parent": "09474d6c-1194-5bfd-8b59-6973cf69e781"}
+    }
+  ],
+  "request": {
+    "cmd": "prefab.changes",
+    "args": {"entity": "09474d6c-1194-5bfd-8b59-6973cf69e781"}
+  },
+  "expect": {
+    "ok": true,
+    "result": {"guid": "09474d6c-1194-5bfd-8b59-6973cf69e781", "overrides": 1}
+  }
+}

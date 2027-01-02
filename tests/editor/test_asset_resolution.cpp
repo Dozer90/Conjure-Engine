@@ -745,10 +745,12 @@ TEST_SUITE("editor/asset_resolution") {
         // A version of the earlier file that somebody saved is not the deletion's to change.
         const auto &restored = changesLater ? cleared : before;
         for (int pass = 0; pass < 3; ++pass) {
+            // The second pass saves the scene with the deletion undone: from then on, this is the saved step. Until
+            // then it's the last one before Save As.
             (void) editor.ok("history.undo");
             CHECK(test.current() == test.sky);
             CHECK(std::filesystem::exists(test.assets / "box/sky.png"));
-            CHECK(editor.context().scene_dirty());
+            CHECK(editor.context().scene_dirty() == (pass != 2));
             if (!before.empty()) {
                 CHECK(editor_test::read_text_file(earlier) == restored);
             }
@@ -759,7 +761,7 @@ TEST_SUITE("editor/asset_resolution") {
             (void) editor.ok("history.redo");
             CHECK(test.current().empty());
             CHECK_FALSE(std::filesystem::exists(test.assets / "box/sky.png"));
-            CHECK(editor.context().scene_dirty());
+            CHECK(editor.context().scene_dirty() == (pass != 0 || changesLater));
             if (!before.empty()) {
                 CHECK(editor_test::read_text_file(earlier) == cleared);
             }

@@ -131,16 +131,15 @@ ecs::archive_entry conjure::scene::detail::clone_entry(
 ) {
     ecs::archive_entry copy = {};
     copy.mask = source.mask;
-    copy.components.reserve(source.components.size());
+    copy.components.reserve(source.components.size() + 2);      // whoever clones one often adds a tie or a place
     for (const ecs::archive_component &component : source.components) {
         ecs::archive_component cloned = {};
         cloned.id = component.id;
         cloned.layout = component.layout;
         if (component.layout != nullptr) {
-            cloned.bytes = component.bytes;     // plain data, perhaps of an earlier layout
+            cloned.bytes = component.bytes.plain_copy();        // perhaps of an earlier layout
         } else if (!component.bytes.empty()) {
-            component_image image(registry.info(component.id), component.bytes.data());
-            cloned.bytes = image.release();
+            cloned.bytes = ecs::component_payload::copy_of(registry.info(component.id), component.bytes.data());
         }
         copy.components.push_back(std::move(cloned));
     }
@@ -155,6 +154,7 @@ ecs::entity_archive conjure::scene::detail::clone_archive(
     // A copy of what a file held is still what a file held: an entity number in it is never a live entity.
     ecs::entity_archive copy(registry, source.source());
     const std::span<const ecs::archive_entry> entries = source.entries();
+    copy.reserve(entries.size());
     for (u32 index = 0; index < entries.size(); ++index) {
         ecs::archive_entry entry = clone_entry(registry, entries[index]);
         if (edit) {

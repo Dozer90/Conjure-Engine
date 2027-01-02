@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/core/json/value.h"
+#include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 
@@ -513,6 +514,22 @@ namespace conjure::editor::ui::display {
 
     /*-----------------------------------------------------------------------*/
     // Values
+
+    /// <summary>
+    /// The caption of a known file in the asset picker. A compound extension names one kind.
+    /// </summary>
+    [[nodiscard]] inline std::string_view asset_stem(std::string_view name) noexcept {
+        constexpr std::array<std::string_view, 6> DOUBLE_ENDINGS = {
+            ".scene.json", ".prefab.json", ".ui.json", ".uiregistry.json", ".contracts.json", ".font.json",
+        };
+        for (const std::string_view ending : DOUBLE_ENDINGS) {
+            if (name.size() > ending.size() && core::str::ends_with(name, ending)) {
+                return name.substr(0, name.size() - ending.size());
+            }
+        }
+        const usize dot = name.rfind('.');
+        return dot == std::string_view::npos || dot == 0 ? name : name.substr(0, dot);
+    }
 
     /// <summary>
     /// What a value holds as far as its text goes (from its field's description where there is one).

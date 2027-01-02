@@ -32,11 +32,10 @@
 //   Paste Component Values as New and Advanced, a check
 //   item off at every launch (panel state, never saved or on the protocol); for a prefab instance's root the prefab
 //   banner (the prefab's path, kept outside Advanced as it names what Revert and Apply act on, and the overrides
-//   prefab.revert would drop, counted once per scene revision) with Revert (prefab.revert, disabled without an
-//   override) and Apply (prefab.apply), below them why Apply was refused, until the next press, a change of the scene,
-//   another scene, the start or stop of play, or another selection; a note when the entity was created in play. The
-//   mockup's Open is left out: the editor cannot open a prefab for editing (no prefab edit mode exists). The guid is
-//   not shown here.
+//   prefab.revert would drop, counted once per scene revision) with Changes..., Revert (prefab.revert, disabled
+//   without an override) and Apply (prefab.apply), below them why Apply was refused, until the next press, another
+//   scene or selection, a scene edit or the start or stop of Play. A note identifies entities created in Play.
+//   Changes... shows one copy at a time, without changing the selection or modifying the prefab.
 // - The Entity section (open by default, styled as a component's): the Layer row, an enum field of the project's layer
 //   names (13_scene.md S15: a grouping index, set through component.set or component.add, so undo puts back the
 //   entity's layer component as it was), and in Advanced the read-only Guid row and the entity's parent link, prefab
@@ -48,7 +47,7 @@
 //   context menu for component values, Copy as JSON and Remove. Asset references show their name outside Advanced and
 //   their guid in it. The entity's own components (name, guid, parent, disabled, layer, prefab markers) are never
 //   drawn here: the entity block and the Entity section show them.
-// - Add Component groups the types the entity lacks by registration and lists matches as you type.
+// - Add Component searches missing components and project scripts. Attached classes stay visible but disabled.
 //
 // While playing or paused (D16, 3.13) it also offers play-mode persist through the kit's row marks: the entity pin, a
 // pin on each component's header beside a "changed in play" dot, and on each field's row a leading status column (the
@@ -75,6 +74,7 @@ namespace conjure::editor::ui {
     class asset_part_cache;
     class clip_kinds;
     class inspector_selection;
+    class copy_changes_window;
     struct listener_watch;
     struct script_key;
 
@@ -98,6 +98,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view ENTITY_PIN_MENU_KEY = "entity_pin_menu";
             static constexpr std::string_view SETTINGS_KEY = "settings";
             static constexpr std::string_view SETTINGS_MENU_KEY = "settings_menu";
+            static constexpr std::string_view CHANGES_PREFAB_KEY = "prefab_changes";
             static constexpr std::string_view APPLY_PREFAB_KEY = "prefab_apply";
             static constexpr std::string_view REVERT_PREFAB_KEY = "prefab_revert";
             static constexpr std::string_view ENTITY_SECTION_KEY = "#entity_section";
@@ -144,10 +145,12 @@ namespace conjure::editor::ui {
             const property_drawer_registry *mDrawers = nullptr;
             std::unique_ptr<inspector_selection> mSelection{};      // braces for GCC, as for mApply below
             u64 mSelectionScope = 0;
+            std::unique_ptr<copy_changes_window> mChanges{};
             kit::property_reveal mReveal = {};
             std::string mPriorityList = {};  // workspace request, by component name
             std::string mSpriteNeedsChoice = {};    // scope of a clip the sheet no longer offers
             std::string mAddComponentFilter = "";
+            std::shared_ptr<script_attachment> mAddScripts = {};
             std::vector<std::string> mOpenComponentGroups = {};
             struct scene_edit {
                 scene_moment moment = {};

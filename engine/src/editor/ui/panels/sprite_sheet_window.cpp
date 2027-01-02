@@ -642,7 +642,7 @@ namespace conjure::editor::ui {
             }
         }
 
-        // The file and its size, at the right end of the title's line.
+        // The file and its size, at the right end of the title's line, before the button that closes the window.
         void draw_subject(f32 width) const {
             constexpr f32 TITLE_SCALE = 1.25f;          // of a prompt's title over HEADING
             const kit::layout_guard below;
@@ -651,7 +651,7 @@ namespace conjure::editor::ui {
             const f32 gap = sheet_px(14.0f);
             const math::vec2 corner = kit::layout_cursor() - math::vec2(0.0f, sheet_px(SHEET_GAP) + height);
             const f32 left = corner.x + metrics.measure(kit::type_role::HEADING, TITLE).x * TITLE_SCALE + gap;
-            f32 right = corner.x + width;
+            f32 right = corner.x + width - kit::prompt_close_room(kit::require_kit().tokens());
             if (const auto pixels = preview.pixels()) {
                 const std::string size = std::format("{} × {} px", pixels->x, pixels->y);
                 const f32 room = std::ceil(metrics.measure(kit::type_role::BODY, size).x);

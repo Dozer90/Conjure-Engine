@@ -90,6 +90,7 @@
 namespace conjure::editor::ui {
     struct layout_menu_state;
     struct layout_snapshot;
+    struct model_turns;
     class new_project_form;
     class prefab_screen;
 
@@ -255,7 +256,8 @@ namespace conjure::editor::ui {
             std::unique_ptr<layout_menu_state> mLayouts{};
             std::unique_ptr<asset_picker> mAssetPicker{};
             std::vector<panel_instance> mInstances = {};
-            std::vector<std::unique_ptr<editor_panel>> mRetiringPictures = {};   // release with the renderer at update
+            std::unique_ptr<model_turns> mModels{};
+            std::vector<std::unique_ptr<editor_panel>> mRetiringFiles = {};   // release file views at update
             std::shared_ptr<editor_context::pending_import_query> mPendingImportQuery = {};
             std::shared_ptr<editor_context::pending_list_query> mPendingListQuery = {};
             bool mListsFocused = false;
@@ -303,18 +305,10 @@ namespace conjure::editor::ui {
                 std::string folder = "";
             };
             script_location mLocate = {};
-            struct attach_target {
-                core::uuid guid = {};
-                u64 entity = 0;
-                std::string name = {};
-            };
-            std::vector<attach_target> mAttachTargets = {};
-            core::json::document mAttachListing = {};
+            std::shared_ptr<script_attachment> mAttachment = {};
             u64 mScriptDocument = 0;
             u64 mScriptDocumentRevision = 0;
-            u64 mAttachScene = 0;
-            bool mAttachEditing = true;
-            std::vector<std::string> mScriptClasses = {};   // Attach script's list, read from script.list as it opens
+            std::vector<std::string> mScriptClasses = {};   // Locate choices
             std::string mDialogEntity = "";             // Attach script's and Create prefab's entity: its guid
             std::string mDialogEntityName = "";         // and its name as the dialog opened ("" for an unnamed one)
             std::string mLayoutFile = "";

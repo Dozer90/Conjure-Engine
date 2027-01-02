@@ -184,6 +184,7 @@ namespace conjure::editor::support {
             release_unreferenced_assets(context);
             const bool renamed = path != context.scene_path();
             context.set_scene_path(path);
+            context.undo().mark_saved();
             if (written.has_value()) {
                 // The file is the person's from here on: History never writes a step's record of it over it.
                 context.note_scene_saved(path, written->first, written->second);

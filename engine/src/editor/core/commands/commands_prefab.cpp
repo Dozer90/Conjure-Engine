@@ -5,6 +5,7 @@
 #include "editor/core/commands/prefab_files.h"
 #include "editor/core/component_access.h"
 #include "editor/core/object_commands.h"
+#include "editor/core/prefab_changes.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
 #include "editor/core/undo_payload_store.h"
@@ -20,6 +21,7 @@
 #include "conjure/assets/asset_meta.h"
 #include "conjure/assets/asset_slot.h"
 #include "conjure/assets/assets_error.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/string_utils.h"
@@ -50,6 +52,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -1087,7 +1090,8 @@ namespace conjure::editor::support {
         core::result<command_outcome> step_by_text(
           editor_context &context,
           ecs::entity root,
-          scene::scene_step step
+          scene::scene_step step,
+          const scene::copy_change *only = nullptr
         );
 
         /// <summary>
@@ -1828,6 +1832,38 @@ namespace conjure::editor::support {
             return out;
         }
 
+        // Entries have distinct keys in map order. Repeated document::set would search the growing
+        // reference or migration object from its start for every insertion.
+        template <typename Entry>
+        [[nodiscard]] core::result<core::json::document> prefab_section(
+          bool list,
+          const std::map<std::string, Entry> &entries
+        ) {
+            if (list) {
+                core::json::document made = core::json::document::array();
+                for (const auto &[key, entry] : entries) {
+                    made.push_back(entry);
+                }
+                return made;
+            }
+            core::json::writer writer = {};
+            writer.begin_object();
+            for (const auto &[key, entry] : entries) {
+                writer.key(key);
+                if constexpr (std::is_same_v<Entry, core::json::value>) {
+                    writer.write_raw_json(core::json::document::from_value(entry).to_string());
+                } else {
+                    writer.write_raw_json(entry.to_string());
+                }
+            }
+            writer.end_object();
+            auto made = core::json::document::parse(writer.finish());
+            if (!made.has_value()) {
+                return internal("the scene's text could not be read again");
+            }
+            return made;
+        }
+
         /// <summary>
         /// The scene's text of now with the rows of a step put into it: each entry that is as the step left it
         /// ("was") becomes what the row says ("now"). Everything the rows do not name stays as it is, so what was
@@ -1953,14 +1989,7 @@ namespace conjure::editor::support {
                     }
                 }
                 entries.merge(added);
-                core::json::document made = list ? core::json::document::array() : core::json::document::object();
-                for (const auto &[key, entry] : entries) {
-                    if (list) {
-                        made.push_back(entry);
-                    } else {
-                        made.set(key, entry);
-                    }
-                }
+                CONJURE_TRY_ASSIGN(auto made, prefab_section(list, entries));
                 rebuilt.emplace(section, std::move(made));
             }
             core::json::document out = core::json::document::object();
@@ -2307,6 +2336,7 @@ namespace conjure::editor::support {
             };
             // Whether the prefab that is published now has a part under 'name', which is the name the Apply gave it
             // in the copy. Another program may have written the prefab's file since the Apply.
+            std::map<std::shared_ptr<const scene::joined_tree>, std::set<scene::prefab_path>> publishedNames = {};
             const auto published_has = [&](const core::json::value &name) {
                 const std::optional<scene::prefab_path> path = path_of(name);
                 if (!path.has_value() || path->ids.size() < 2) {
@@ -2321,10 +2351,18 @@ namespace conjure::editor::support {
                 }
                 const std::shared_ptr<const scene::joined_tree> tree =
                   context.prefab_following().published(instance->prefab.id());
-                return tree != nullptr && std::ranges::any_of(tree->table, [&](const scene::joined_entry &entry) {
-                    return entry.path.ids.size() + 1 == path->ids.size() &&
-                      std::equal(entry.path.ids.begin(), entry.path.ids.end(), path->ids.begin() + 1);
-                });
+                if (tree == nullptr) {
+                    return false;
+                }
+                const auto [parts, first] = publishedNames.try_emplace(tree);
+                if (first) {
+                    for (const scene::joined_entry &entry : tree->table) {
+                        parts->second.insert(entry.path);
+                    }
+                }
+                scene::prefab_path inside = {};
+                inside.ids.assign(path->ids.begin() + 1, path->ids.end());
+                return parts->second.contains(inside);
             };
 
             // An own part goes to the prefab when it hung inside that copy before Play, and when the prefab still
@@ -2333,7 +2371,7 @@ namespace conjure::editor::support {
             // would be in no file at all: it stays the scene's.
             handed_parts handed = {};
             std::set<std::string> stays = {};
-            std::vector<std::vector<std::string>> stayNames = {};
+            std::set<std::vector<std::string>> stayNames = {};
             for (const std::string section : {"entities", "instances"}) {
                 for (const auto &[key, row] : keyed[section]) {
                     const bool took = row["was"].is_valid() && !row["now"].is_valid();
@@ -2351,7 +2389,7 @@ namespace conjure::editor::support {
                     const bool inside = copy.empty() || hung_inside(copy, key);
                     if (!inside || !published_has(name->second)) {
                         stays.insert(key);
-                        stayNames.push_back(ids_of(name->second));
+                        stayNames.insert(ids_of(name->second));
                         if (inside) {
                             ++found.lost;
                         }
@@ -2372,10 +2410,14 @@ namespace conjure::editor::support {
             };
             // What the Apply said under the name such a part would have had in the copy.
             const auto named_as_staying = [&](const core::json::value &path) {
-                const std::vector<std::string> ids = ids_of(path);
-                return std::ranges::any_of(stayNames, [&](const std::vector<std::string> &name) {
-                    return starts_with(ids, name);
-                });
+                auto ids = ids_of(path);
+                while (!stayNames.contains(ids)) {
+                    if (ids.empty()) {
+                        return false;
+                    }
+                    ids.pop_back();
+                }
+                return true;
             };
             // Whether the first entity a path names is in this scene. A copy the game made is not.
             const auto in_scene = [&](const core::json::value &path) {
@@ -2585,27 +2627,13 @@ namespace conjure::editor::support {
               {"changes", &changesOut},
               {"references", &referencesOut},
             };
-            const auto section_of = [](
-              const std::string &name,
-              const std::map<std::string, core::json::document> &rowsOf
-            ) {
-                core::json::document made =
-                  name == "references" ? core::json::document::object() : core::json::document::array();
-                for (const auto &[key, entry] : rowsOf) {
-                    if (name == "references") {
-                        made.set(key, entry);
-                    } else {
-                        made.push_back(entry);
-                    }
-                }
-                return made;
-            };
             core::json::document out = core::json::document::object();
             for (const auto &[section, member] : text->root().members()) {
                 const std::string name(section);
                 const auto made = rebuilt.find(name);
                 if (made != rebuilt.end()) {
-                    out.set(section, section_of(name, *made->second));
+                    CONJURE_TRY_ASSIGN(auto contents, prefab_section(name != "references", *made->second));
+                    out.set(section, contents);
                     rebuilt.erase(made);
                     continue;
                 }
@@ -2621,7 +2649,8 @@ namespace conjure::editor::support {
             }
             for (const auto &[name, rowsOf] : rebuilt) {
                 if (!rowsOf->empty()) {
-                    out.set(name, section_of(name, *rowsOf));
+                    CONJURE_TRY_ASSIGN(auto contents, prefab_section(name != "references", *rowsOf));
+                    out.set(name, contents);
                 }
             }
             core::result<scene::prefab_file> file = scene::read_prefab_file(out.root(), context.scene().name());
@@ -2671,7 +2700,8 @@ namespace conjure::editor::support {
         core::result<command_outcome> step_by_text(
           editor_context &context,
           ecs::entity root,
-          scene::scene_step step
+          scene::scene_step step,
+          const scene::copy_change *only
         ) {
             scene::scene &scene = context.scene();
             CONJURE_TRY_ASSIGN(assets::asset_database *database, commands_prefab_require_database(context));
@@ -2712,7 +2742,8 @@ namespace conjure::editor::support {
               step,
               texts.lookup(),
               prefabs,
-              &stoppedBy
+              &stoppedBy,
+              only
             );
             if (!planned.has_value()) {
                 // The sentence names the prefab that stopped the step, which need not be the first one whose
@@ -2742,6 +2773,16 @@ namespace conjure::editor::support {
                 return wrap(written.get_error());
             }
             after = std::move(written).value();
+            if (only && revert) {
+                // The command reports dropped overrides, not rows. Several fields can still
+                // share a component override, and reverting placement drops none.
+                const auto remaining = prefab_override_count(context, root);
+                if (!remaining.has_value()) {
+                    give_up();
+                    return wrap(remaining.get_error());
+                }
+                overrides -= std::min(overrides, remaining.value());
+            }
 
             // History holds what the step changed in the scene's text, and nothing of the rest of the scene: an
             // Undo takes this step back, and leaves alone what a command without a step of its own did since.
@@ -2902,15 +2943,14 @@ namespace conjure::editor::support {
                     shown.push_back({.id = copy->prefab.id(), .placed = placed_by_game(member)});
                 }
             });
+            std::map<assets::asset_id, const scene::joined_version *> versions = {};
+            for (const auto &row : kept->joinedWith) {
+                versions.try_emplace(row.prefab, &row);
+            }
             for (auto entry = shown.rbegin(); entry != shown.rend(); ++entry) {
                 const assets::asset_id *prefab = &entry->id;
-                const auto version = std::find_if(
-                  kept->joinedWith.begin(),
-                  kept->joinedWith.end(),
-                  [&](const scene::joined_version &joined) {
-                      return joined.prefab == *prefab;
-                  }
-                );
+                const auto found = versions.find(*prefab);
+                const scene::joined_version *version = found == versions.end() ? nullptr : found->second;
                 std::shared_ptr<const scene::joined_tree> now = context.prefab_following().published(*prefab);
                 if (now == nullptr && context.assets() != nullptr) {
                     // A file that was written a moment ago and is not in memory publishes nothing: it is read.
@@ -2918,7 +2958,7 @@ namespace conjure::editor::support {
                     now = context.prefab_following().published(*prefab);
                 }
                 bool same = true;
-                const bool unknown = version == kept->joinedWith.end();
+                const bool unknown = version == nullptr;
                 if (unknown) {
                     // The scene's text names no version of this prefab: it held no copy of it when the game
                     // began, and the game placed this one. Whether it is older than the file is asked where that
@@ -2964,7 +3004,7 @@ namespace conjure::editor::support {
             if (context.play().is_editing() || kept == nullptr) {
                 return rows;
             }
-            std::vector<assets::asset_id> older = {};
+            std::set<assets::asset_id> older = {};
             for (const scene::joined_version &version : kept->joinedWith) {
                 const std::shared_ptr<const scene::joined_tree> now =
                   context.prefab_following().published(version.prefab);
@@ -2975,7 +3015,7 @@ namespace conjure::editor::support {
                 const bool same = !version.bare && version.tree != nullptr && now->madeFrom != 0 &&
                   now->madeFrom == version.tree->madeFrom;
                 if (!same) {
-                    older.push_back(version.prefab);
+                    older.insert(version.prefab);
                 }
             }
             if (older.empty()) {
@@ -2994,7 +3034,7 @@ namespace conjure::editor::support {
                     if (copy == nullptr) {
                         return false;
                     }
-                    if (std::ranges::find(older, copy->prefab.id()) != older.end()) {
+                    if (older.contains(copy->prefab.id())) {
                         return true;
                     }
                     entity = scene.tree().parent_of(root);
@@ -3036,7 +3076,8 @@ namespace conjure::editor::support {
           command_invocation &invocation,
           std::shared_ptr<filing::history> saved,
           older_files converted,
-          source_change change
+          source_change change,
+          const filing::draft_rejoin &rejoin = {}
         ) {
             saved->files = std::move(converted.files);
             filing::file applied = {};
@@ -3060,10 +3101,111 @@ namespace conjure::editor::support {
             }
             outcome.result.set("converted", list);
             CONJURE_TRY_ASSIGN(
-              command_outcome done, filing::execute(invocation, std::move(outcome), std::move(saved))
+              command_outcome done, filing::execute(invocation, std::move(outcome), std::move(saved), rejoin)
             );
             say_older_files(change.done, converted);
             return done;
+        }
+
+        using chosen_change = std::optional<scene::copy_change>;
+
+        // A command key names a path, component and field. Resolve its list occurrence in
+        // today's comparison, never in an older display or in an array supplied by a client.
+        [[nodiscard]] core::result<chosen_change> chosen_row(
+          command_invocation &invocation, ecs::entity root, const assets::asset_id &id, bool apply
+        ) {
+            auto &context = invocation.context;
+            const auto *draft = context.editing_prefab();
+            const bool single = invocation.args.contains("change");
+            if (!single && !draft) {
+                return chosen_change{};
+            }
+            if (!steps_go_by_text(context)) {
+                return not_available("Stop Play and open a connected copy first.");
+            }
+            CONJURE_TRY_ASSIGN(const auto *database, commands_prefab_require_database(context));
+            if (draft) {
+                CONJURE_TRY_ASSIGN(const auto parent, read_source(*database, draft->id));
+                if (parent.path != draft->sourcePath || draft->conflict || draft->separate ||
+                    draft->draft.bytes != parent.bytes || draft->history.has_transaction(0) || context.is_dragging()) {
+                    return stale("prefab", "the open prefab changed or an edit is still in progress");
+                }
+            }
+            CONJURE_TRY(changes::check_source(context, id));
+            CONJURE_TRY_ASSIGN(const auto list, changes::inspect(context, root));
+            invocation.allowUnrecorded = false;
+            if (!single) {
+                if (apply ? !list.may_apply_all() : list.count == 0) {
+                    return invalid_args("There are no changes for this action on this copy.");
+                }
+                return chosen_change{};
+            }
+            CONJURE_TRY_ASSIGN(const auto key, require_string(invocation.args, "change"));
+            const auto found = std::ranges::find(list.rows, key, &changes::line::key);
+            if (found == list.rows.end() || found->unavailable) {
+                return stale("prefab", "the requested change is no longer available on this copy");
+            }
+            if (apply && !list.may_apply(*found)) {
+                return invalid_args(std::format("{}: {}", found->part, found->hint));
+            }
+            return chosen_change{found->target};
+        }
+
+        // The source transaction belongs to the project even while a private document is
+        // foreground. Rejoin is part of the first publication only. History keeps file sides,
+        // never rows for a document that may be closed by the time Undo is pressed.
+        [[nodiscard]] core::result<command_outcome> apply_child(
+          command_invocation &invocation,
+          std::shared_ptr<filing::history> saved,
+          older_files converted,
+          source_change change,
+          const scene::prefab_file &after
+        ) {
+            auto &context = invocation.context;
+            auto &view = *context.editing_prefab();
+            const auto address = view.address();
+            const bool agent = view.agent;
+            const auto id = change.id;
+            const filing::draft_rejoin rejoin = [&]() -> core::status {
+                const prefab_target target(context, address, agent);
+                if (!target) {
+                    return stale("prefab.apply", "the open prefab changed");
+                }
+                auto *manager = context.assets();
+                if (!manager) {
+                    return not_available("The prefab could not be loaded.");
+                }
+                const auto loaded = manager->load_blocking(id, assets::blocking_load_warning::EXPECTED);
+                if (!loaded.has_value()) {
+                    return wrap(loaded.get_error());
+                }
+                filing::wait_for_prefabs(context);
+                CONJURE_TRY(bring_open_scene(context, after, nullptr, text_versions::TODAY));
+                view.watch = context.prefab_following().watch_draft(view.draft);
+                view.history.forget_save_point();
+                view.dirty = true;
+                view.humanEdits = view.humanEdits || !agent;
+                return core::status::success();
+            };
+            const prefab_target::project_scope project(context);
+            if (!context.undo().prepare_local_change()) {
+                return not_available("Finish the current edit before applying this change.");
+            }
+            CONJURE_TRY_ASSIGN(command_outcome outcome, write_source(
+              invocation, std::move(saved), std::move(converted), std::move(change), rejoin
+            ));
+            if (outcome.replay && outcome.inverse) {
+                outcome.replay->fileEdit = outcome.inverse->fileEdit;
+                outcome.replay->links = outcome.inverse->links;
+                context.undo().record(
+                  std::move(*outcome.replay), std::move(*outcome.inverse), outcome.label, invocation.clientId, 0
+                );
+                context.bump_revision();
+                outcome.replay.reset();
+                outcome.inverse.reset();
+            }
+            outcome.skipRecording = true;
+            return outcome;
         }
 
         /// <summary>
@@ -3095,18 +3237,25 @@ namespace conjure::editor::support {
                 return core::make_error(protocol_error_code::ASSET_NOT_FOUND, "the prefab asset has no source file");
             }
             // The copy is compared with the files of today, so the scene shows them first.
+            const bool draft = context.editing_prefab() != nullptr;
             filing::wait_for_prefabs(context);
-            CONJURE_TRY(context.prefab_following().follow(context));
+            if (!draft) {
+                CONJURE_TRY(context.prefab_following().follow(context));
+            }
             if (!scene.contains(root)) {
                 return stale("prefab.apply", "the entity was destroyed");
             }
             // Nothing follows in a running game. A copy that shows an older prefab there would be written over the
             // newer file, and take back what that one got.
             CONJURE_TRY(shows_prefabs_of_today(context, *database, root));
+            CONJURE_TRY_ASSIGN(const auto selected, chosen_row(invocation, root, id, true));
             CONJURE_TRY_ASSIGN(const std::string guid, guid_string(scene, root));
             const std::string name = scene.name_of(root).to_string();
             const std::string prefab = prefab_name(*database, id);
-            CONJURE_TRY_ASSIGN(const std::string before, context.write_scene());
+            std::string before = {};
+            if (!draft) {
+                CONJURE_TRY_ASSIGN(before, context.write_scene());
+            }
             project_texts texts(context, *database);
             older_file_search older(context, *database, texts);
             // The copy shows what the prefabs around it say. One of them that stays an older file would say after
@@ -3146,12 +3295,22 @@ namespace conjure::editor::support {
             if (!previous.has_value()) {
                 return read_failure(*filePath, previous.get_error());
             }
+            if (selected || draft) {
+                const auto record = database->find(id);
+                const auto hash = core::hash::fnv1a64(std::span<const std::byte>(previous.value()));
+                if (!record || record->sourceHash != (hash == 0 ? 1 : hash) ||
+                    assetPath != database->asset_path_of(id)) {
+                    return stale("prefab.apply", "the source changed during Apply");
+                }
+            }
             core::result<scene::planned_prefab> planned = scene::plan_scene_apply(
               scene,
               *context.kept_scene_text(),
               root,
               texts.lookup(),
-              scene::published_prefabs(context.assets())
+              scene::published_prefabs(context.assets()),
+              selected ? &*selected : nullptr,
+              draft
             );
             if (!planned.has_value()) {
                 if (planned.get_error().is(scene::scene_error::PREFAB_NOT_LOADED)) {
@@ -3163,23 +3322,23 @@ namespace conjure::editor::support {
             if (!file.has_value()) {
                 return wrap(file.get_error());
             }
-            const core::result<std::string> after = scene::write_prefab_file(planned.value().scene);
-            if (!after.has_value()) {
-                return wrap(after.get_error());
-            }
-            std::shared_ptr<filing::history> saved = std::make_shared<filing::history>();
-            CONJURE_TRY_ASSIGN(core::json::document rows, text_changes(before, after.value()));
-            saved->rows = without_older_copies(context, std::move(rows));
+            auto saved = std::make_shared<filing::history>();
             saved->label = std::format("Apply prefab '{}'", name);
-            // A part the game made was never in the saved scene: it comes from the prefab's file alone, and
-            // nothing is there twice without a Save.
-            const scene::scene_snapshot *played = context.play().snapshot();
-            for (const ecs::entity part : planned.value().handed) {
-                const core::uuid partGuid = scene.guid_of(part).value_or(core::uuid{});
-                if (played != nullptr && !played->contains(partGuid)) {
-                    continue;
+            if (!draft) {
+                const auto after = scene::write_prefab_file(planned.value().scene);
+                if (!after.has_value()) {
+                    return wrap(after.get_error());
                 }
-                saved->handed.push_back({.part = scene.name_of(part).to_string(), .prefab = prefab, .guid = partGuid});
+                CONJURE_TRY_ASSIGN(core::json::document rows, text_changes(before, after.value()));
+                saved->rows = without_older_copies(context, std::move(rows));
+                // A part the game made was never in the saved scene. It comes from the prefab alone.
+                const auto *played = context.play().snapshot();
+                for (const auto part : planned.value().handed) {
+                    const auto partGuid = scene.guid_of(part).value_or(core::uuid{});
+                    if (!played || played->contains(partGuid)) {
+                        saved->handed.push_back({scene.name_of(part).to_string(), prefab, partGuid});
+                    }
+                }
             }
             source_change change = {};
             change.id = id;
@@ -3188,6 +3347,9 @@ namespace conjure::editor::support {
             change.after = file.value();
             change.done = std::format("Applied '{}'.", prefab);
             change.guid = guid;
+            if (draft) {
+                return apply_child(invocation, std::move(saved), older.around(id), std::move(change), planned->scene);
+            }
             return write_source(invocation, std::move(saved), older.around(id), std::move(change));
         }
 
@@ -3563,8 +3725,19 @@ namespace conjure::editor::support {
             return run_completion(invocation, std::move(completion));
         }
 
+        core::result<command_outcome> inspect_prefab_copy(command_invocation &invocation) {
+            CONJURE_TRY_ASSIGN(const ecs::entity root, resolve_entity(invocation, invocation.args["entity"]));
+            CONJURE_TRY_ASSIGN(const auto list, changes::inspect(invocation.context, root));
+            command_outcome outcome = {};
+            outcome.result = list.describe();
+            return outcome;
+        }
+
         core::result<command_outcome> prefab_apply(command_invocation &invocation) {
             editor_context &context = invocation.context;
+            if ((invocation.args.contains("change") || context.editing_prefab()) && !steps_go_by_text(context)) {
+                return not_available("Stop Play and open a connected copy first.");
+            }
             scene::scene &scene = context.scene();
             CONJURE_TRY_ASSIGN(const assets::asset_database *database, commands_prefab_require_database(context));
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
@@ -3615,6 +3788,9 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> prefab_revert(command_invocation &invocation) {
             editor_context &context = invocation.context;
+            if ((invocation.args.contains("change") || context.editing_prefab()) && !steps_go_by_text(context)) {
+                return not_available("Stop Play and open a connected copy first.");
+            }
             scene::scene &scene = context.scene();
             CONJURE_TRY(commands_prefab_require_database(context));
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
@@ -3628,9 +3804,11 @@ namespace conjure::editor::support {
             if (steps_go_by_text(context)) {
                 // By the scene's text a Revert goes back to the prefab the copy shows, so no file has to be loaded
                 // first. A copy that shows nothing of its prefab is refused there, with the prefab's name.
+                CONJURE_TRY_ASSIGN(const auto selected, chosen_row(invocation, root, id, false));
                 const scene_note before = context.dispatcher().note_scene();
                 CONJURE_TRY_ASSIGN(
-                  command_outcome outcome, step_by_text(context, root, scene::scene_step::REVERT)
+                  command_outcome outcome,
+                  step_by_text(context, root, scene::scene_step::REVERT, selected ? &*selected : nullptr)
                 );
                 outcome.before = before;
                 invocation.reply.succeed_mutation(std::move(outcome));
@@ -4230,6 +4408,23 @@ namespace conjure::editor::support {
         add_command(
           registry,
           make_command(
+            "prefab.changes",
+            "List Prefab Changes",
+            "Compares one connected copy root with the prefab values it inherits, including enclosing overrides. "
+            "Returns the source file, banner count and Changes rows. Placement and unavailable rows are separate "
+            "from the count. Each row includes display text and raw prefabValue and copyValue. Local links point "
+            "outside the copy. Supply document when looking inside a prefab.",
+            std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
+            R"({"type":"object","properties":{"guid":{"type":"string"},"source":{"type":"string"},)"
+            R"("path":{"type":"string"},"nested":{"type":"boolean"},"overrides":{"type":"integer"},)"
+            R"("changes":{"type":"array","items":{"type":"object"}}}})",
+            command_flags::READ_ONLY | command_flags::REQUIRES_SCENE,
+            &inspect_prefab_copy
+          )
+        );
+        add_command(
+          registry,
+          make_command(
             "prefab.apply",
             "Apply Prefab Changes",
             "Writes an instance's current state back into its prefab asset. While playing the file change is kept: "
@@ -4238,8 +4433,13 @@ namespace conjure::editor::support {
             "a prefab that changed since play.start. Asynchronous: it answers once the "
             "prefab is loaded (at once when it is resident or inside editor.batch) and applies the instance as it is "
             "then, with STALE_STATE when the scene or the play state changed or the entity left the instance. An "
-            "instance of a prefab in the engine's or a module's read-only content is READ_ONLY_MOUNT.",
-            std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
+            "instance of a prefab in the engine's or a module's read-only content is READ_ONLY_MOUNT. "
+            "Pass change from prefab.changes for a single row in Edit. "
+            "Writes the inner source in project history from a writable draft.",
+            std::format(
+              R"({{"type":"object","properties":{{"entity":{},"change":{{"type":"string"}}}},"required":["entity"]}})",
+              entityRef
+            ),
             R"({"type":"object","properties":{"uuid":{"type":"string"},"path":{"type":"string"},)"
             R"("guid":{"type":"string"},"revision":{"type":"integer"}}})",
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::REQUIRES_SCENE |
@@ -4258,8 +4458,13 @@ namespace conjure::editor::support {
             "dropped and every other entity gets a fresh guid. Undo puts the instance back as it was. Asynchronous: it "
             "answers once the prefab is loaded (at once when it is resident or inside editor.batch) and reverts the "
             "instance as it is then, with STALE_STATE when the scene or the play state changed or the entity left the "
-            "instance.",
-            std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
+            "instance. "
+            "Pass change from prefab.changes for a single row in Edit. "
+            "Reverts inside a writable draft in its own history.",
+            std::format(
+              R"({{"type":"object","properties":{{"entity":{},"change":{{"type":"string"}}}},"required":["entity"]}})",
+              entityRef
+            ),
             R"({"type":"object","properties":{"guid":{"type":"string","description":"the instance root"},)"
             R"("entities":{"type":"integer","description":"the reverted instance's entities"},)"
             R"("overrides":{"type":"integer","description":"the overrides the revert dropped"},)"

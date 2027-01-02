@@ -7,6 +7,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/log.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/entity_label.h"
 
 #include <Jolt/Geometry/AABox.h>
 #include <Jolt/Math/Quat.h>
@@ -91,9 +92,10 @@ namespace {
     /// </summary>
     [[nodiscard]] JPH::EAllowedDOFs allowed_dofs(
       rigid_body_flags flags,
+      const ecs::world &world,
       ecs::entity entity,
       bool queryOnly
-    ) noexcept {
+    ) {
         using JPH::EAllowedDOFs;
         JPH::uint8 bits = static_cast<JPH::uint8>(EAllowedDOFs::All);
         const auto clear = [&bits](EAllowedDOFs dof) {
@@ -119,7 +121,11 @@ namespace {
         }
         if (bits == static_cast<JPH::uint8>(EAllowedDOFs::None)) {
             if (!queryOnly) {
-                CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: every degree of freedom locked; locks ignored", entity);
+                CONJURE_LOG_WARN(
+                  LOG_PHYSICS,
+                  "entity {}: every degree of freedom locked; locks ignored",
+                  scene::label_of(world, entity)
+                );
             }
             return EAllowedDOFs::All;
         }
@@ -277,7 +283,7 @@ void physics_world::state::on_component_added(ecs::entity target, ecs::component
             CONJURE_LOG_WARN(
               LOG_PHYSICS,
               "entity {}: rigid_body added to a character (CONFLICTING_BODY_COMPONENTS); the character wins",
-              target
+              scene::label_of(*world, target)
             );
         }
         mark_rebuild(target, record_dirty_flags::SHAPE | record_dirty_flags::PROPERTIES | record_dirty_flags::MOTION);
@@ -760,6 +766,7 @@ shape_build_input physics_world::state::gather_colliders(
 ) const {
     shape_build_input input = {};
     input.queryOnly = queryOnly;
+    input.world = world;
     input.entity = target;
     input.motion = motion;
     input.scale = scale;
@@ -779,7 +786,7 @@ u8 physics_world::state::resolve_layer(ecs::entity target, u8 requested) const {
         CONJURE_LOG_WARN(
           LOG_PHYSICS,
           "entity {}: layer {} does not exist (UNKNOWN_LAYER); using layer 0",
-          target,
+          scene::label_of(*world, target),
           requested
         );
     }
@@ -820,7 +827,9 @@ std::optional<math::transform> physics_world::state::compose_world_pose(ecs::ent
     const auto pose = collider_pose(*world, target);
     if (!pose) {
         if (!queryOnly && invalidPlacements.insert(target.to_u64()).second) {
-            CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: placement ignored (INVALID_ROTATION)", target);
+            CONJURE_LOG_WARN(
+              LOG_PHYSICS, "entity {}: placement ignored (INVALID_ROTATION)", scene::label_of(*world, target)
+            );
         }
     } else if (!invalidPlacements.empty()) {
         invalidPlacements.erase(target.to_u64());
@@ -867,7 +876,7 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
               LOG_PHYSICS,
               "entity {}: rigid_body and character_controller together (CONFLICTING_BODY_COMPONENTS); "
               "the character wins",
-              target
+              scene::label_of(*world, target)
             );
         }
         return create_character(target, *controller, pose, deferred);
@@ -935,7 +944,7 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
     creation.mIsSensor = built.isTrigger;
     creation.mFriction = surface.friction;
     creation.mRestitution = surface.restitution;
-    creation.mAllowedDOFs = allowed_dofs(authored.flags, target, queryOnly);
+    creation.mAllowedDOFs = allowed_dofs(authored.flags, *world, target, queryOnly);
     creation.mApplyGyroscopicForce = has_flag(authored.flags, rigid_body_flags::USE_GYROSCOPIC_FORCE);
     // A STATIC body has no velocity, whatever its component still carries (#358). Jolt would keep one for
     // the day the body is made to move, and it would move a static trigger, a kinematic body, by it at once.
@@ -1002,7 +1011,7 @@ bool physics_world::state::create_body(ecs::entity target, ecs::command_buffer &
               LOG_PHYSICS,
               "body limit reached (BODY_LIMIT_REACHED, maxBodies = {}); entity {} stays pending",
               settings.maxBodies,
-              target
+              scene::label_of(*world, target)
             );
         }
         remove_interpolated(target, deferred);
@@ -1481,7 +1490,7 @@ void physics_world::state::apply_body_properties(body_record &row, const rigid_b
         massProperties.ScaleToMass(body.mass);
     }
     if (massProperties.mMass > 0.0f) {
-        motion->SetMassProperties(allowed_dofs(body.flags, row.entity, queryOnly), massProperties);
+        motion->SetMassProperties(allowed_dofs(body.flags, *world, row.entity, queryOnly), massProperties);
     }
 }
 
@@ -1506,7 +1515,7 @@ void physics_world::state::apply_mass_properties(body_record &row, const rigid_b
         massProperties.ScaleToMass(body.mass);
     }
     if (massProperties.mMass > 0.0f) {
-        motion->SetMassProperties(allowed_dofs(body.flags, row.entity, queryOnly), massProperties);
+        motion->SetMassProperties(allowed_dofs(body.flags, *world, row.entity, queryOnly), massProperties);
     }
 }
 

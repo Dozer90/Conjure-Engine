@@ -692,6 +692,9 @@ namespace conjure::editor {
                 // history and open transactions can refer to these ids once repair is done.
                 mUndo->trim_links();
             }
+            if (!canRestore && !mUndo->frozen()) {
+                mUndo->forget_save_point();
+            }
             outDetails.set("batchUnchanged", canRestore);
             // A file command such as prefab.apply may also change the scene's links.
             const bool restoreMark = canRestore && mContext->scene_dirty() != wasDirty;
@@ -1136,17 +1139,21 @@ namespace conjure::editor {
           request.command == "script.open")) {
             return make_error_response(id, protocol_error_code::BUSY, "Use a prefab edit or an atomic editor.batch.");
         }
+        // Inner Apply owns a project file step and must never be folded into a draft batch.
+        // Both operations require the explicit document token, even from a local panel.
+        const bool copyAction = target && request.document != 0 && !mBatch && !mSuppressRecording &&
+          (request.command == "prefab.apply" || request.command == "prefab.revert");
         const bool documentFile = target && ((mSuppressRecording > 0 && files.edit) ||
           (mBatch && !mBatch->documentFileStep.empty() && mBatch->documentFileStep == request.command));
         if (&mContext->dispatcher() != this ||
             (target && (target != front || (request.clientId != 0 && !target->agent && mSuppressRecording == 0) ||
-              !(support::draft_command(request.command) || documentFile)))) {
+              !(support::draft_command(request.command) || documentFile || copyAction)))) {
             return make_error_response(id, protocol_error_code::BUSY, "This action cannot edit the open prefab.");
         }
         if (target && !has_flag(descriptor->flags, command_flags::READ_ONLY) &&
           (request.command.starts_with("entity.") || request.command.starts_with("component.") ||
           request.command.starts_with("script.") || request.command.starts_with("history.") || documentFile ||
-          request.command == "prefab.instantiate" || request.command == "scene.restore_text") &&
+          copyAction || request.command == "prefab.instantiate" || request.command == "scene.restore_text") &&
           !target->can_edit(*mContext)) {
             return make_error_response(id, protocol_error_code::BUSY, "This prefab is read-only.");
         }
@@ -1493,6 +1500,12 @@ namespace conjure::editor {
             mContext->start_new_history(request.command, outcome.label, outcome.unrecordedReason);
             outcome.result.set("unrecorded", true);
         }
+        // A file step since Save may have moved the cursor without editing this scene. Remember
+        // the clean position before recording, including the first edit of a batch or drag.
+        if (recorded && !mUndo->frozen() && !has_flag(flags, command_flags::ON_DISK) &&
+            !outcome.unrecorded && !mContext->scene_dirty()) {
+            mUndo->mark_saved();
+        }
         record_outcome(flags, request, outcome);
         // Only a scene edit makes the scene differ from its file. An ON_DISK command changes the project's files,
         // not the scene (code sweep F473); a NO_UNDO one (editor.batch) leaves the flag to the commands it runs. An
@@ -1688,6 +1701,9 @@ namespace conjure::editor {
         if (!outcome.inverse.has_value()) {
             // A programmer error in the handler, never a reason to abort the editor: the mutation stands and is
             // simply not undoable.
+            if (!mUndo->frozen() && !has_flag(flags, command_flags::ON_DISK)) {
+                mUndo->forget_save_point();
+            }
             CONJURE_LOG_ERROR(
               LOG_EDITOR,
               "{}: mutating command '{}' returned no inverse; the edit is not recorded for undo",
