@@ -53,6 +53,7 @@ class CONJURE_API list_view final
 <tr><td>private</td><td><code class="signature">mColumns</code></td><td><code class="signature"><a href="kit-log-line-columns.html">log_line_columns</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFinished</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrame</code></td><td><code class="signature"><a href="../views.html">detail::view_frame</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Line<wbr>Activated</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mProps</code></td><td><code class="signature"><a href="kit-list-view-props.html">list_view_props</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStepped</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
@@ -101,6 +102,12 @@ class CONJURE_API list_view final
     <span class="k">const</span> <a href="kit-log-line.html">log_line</a> &amp;line);</code></pre></div>
 
 <p>Draws log line <code>index</code> of the current run (a passive <code>LOG_ROW</code> item keyed &quot;row&quot; under its index, recording the whole message). A pressable one takes the pointer: <code>true</code> in the frame it is clicked, once for a double click (never while disabled); <code>false</code> for every other line. Asserts on a <code>HISTORY</code> list.</p>
+
+#### `line_activated` {#function-line-activated}
+
+<div class="function-declaration" id="function-line-activated-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> line_activated() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the line drawn last was double clicked in this frame: <code><a href="#function-line-1">line</a>()</code> told of the first click only.</p>
 
 #### `reveal` {#function-reveal}
 

@@ -212,9 +212,10 @@ namespace conjure::scripting {
             }
 
             /// <summary>
-            /// Appends an entry. An unknown or full set or a class already in the set returns an invalid id.
+            /// Appends an entry. An unknown or full set or a class already in the set returns an invalid id. With the
+            /// owner's world, the message about a full set names the owner.
             /// </summary>
-            [[nodiscard]] script_entry_id add_entry(u32 handle, script_entry entry);
+            [[nodiscard]] script_entry_id add_entry(u32 handle, script_entry entry, const ecs::world *world = nullptr);
 
             /// <summary>
             /// Removes an entry (later entries shift down; the reverse map follows). False when unknown.

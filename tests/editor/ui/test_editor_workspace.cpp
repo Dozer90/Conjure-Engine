@@ -46,6 +46,7 @@
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_camera.h"
 #include "conjure/editor/editor_command.h"
+#include "conjure/editor/console_buffer.h"
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_ui_host.h"
 #include "conjure/editor/event_broadcaster.h"
@@ -122,6 +123,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cfloat>
 #include <cmath>
 #include <filesystem>
@@ -2792,6 +2794,65 @@ TEST_SUITE("editor/ui/editor_workspace") {
         auto &browser = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_browser_panel *>(workspace.find_panel("assets")));
         CHECK(browser.selected_path() == "assets://textures/crate.png");
         CHECK(editor.context().selection().primary().to_string() == owner);
+        CHECK(editor.context().undo().size() == before);
+    }
+
+    TEST_CASE("editor_workspace - #554 a double click in the Console goes to the message's object or file") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "textures" / "crate.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "textures/crate.png"}}));
+        const auto far = editor.create_entity("Far");
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", far}, {"position", core::json::array({37, 0, 0})},
+        }));
+        select_only(editor, editor.create_entity("Near"));
+        const auto before = editor.context().undo().size();
+        imgui_frame_scope scope(math::vec2(1920.0f, 1000.0f));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frames = [&](int count) {
+            for (int frame = 0; frame < count; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+        };
+        frames(3);
+        REQUIRE(workspace.show_panel("console"));
+        REQUIRE(workspace.show_panel("game"));
+        console_buffer &console = editor.context().console();
+        const std::chrono::system_clock::time_point loggedAt(std::chrono::milliseconds(1'700'000'000'118));
+        console.clear();
+        console.push(
+          core::log_level::WARN, "physics", "no shape", loggedAt,
+          {core::uuid::parse(far).value()}
+        );
+        console.push(core::log_level::WARN, "assets", "'assets/textures/crate.png' is too large");
+        frames(4);
+        const auto double_click = [&](std::string_view text) {
+            const auto &record = uiKit.kit().record();
+            const auto items = record.items();
+            const auto row = std::ranges::find_if(items, [&](const kit::record_item &item) {
+                return item.kind == kit::widget_kind::LOG_ROW &&
+                  record.text_of(item).find(text) != std::string_view::npos;
+            });
+            REQUIRE(row != items.end());
+            const auto at = row->bounds.centre();
+            for (const bool down : {false, false, true, false, true, false}) {
+                scope.set_mouse(at, down);
+                frames(1);
+            }
+            frames(6);
+        };
+        double_click("no shape");
+        CHECK(editor.context().selection().primary().to_string() == far);
+        CHECK(glm::length(editor.context().camera().target() - math::vec3(37.0f, 0.0f, 0.0f)) < 1.0e-4f);
+        CHECK(shown_in_node("viewport"));
+        frames(40);
+        double_click("is too large");
+        auto &browser = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_browser_panel *>(workspace.find_panel("assets")));
+        CHECK(browser.selected_path() == "assets://textures/crate.png");
+        CHECK(shown_in_node("assets"));
+        CHECK(editor.context().selection().primary().to_string() == far);
         CHECK(editor.context().undo().size() == before);
     }
 
