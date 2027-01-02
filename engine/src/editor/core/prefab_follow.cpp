@@ -102,7 +102,7 @@ namespace conjure::editor {
                 for (const ecs::archive_entry &entry : tree.archive->entries()) {
                     bytes += sizeof(ecs::archive_entry);
                     for (const ecs::archive_component &component : entry.components) {
-                        bytes += sizeof(ecs::archive_component) + component.bytes.capacity();
+                        bytes += sizeof(ecs::archive_component) + component.bytes.outside_size();
                     }
                 }
             }

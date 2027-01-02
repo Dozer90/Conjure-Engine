@@ -620,6 +620,9 @@ namespace {
             components.erase(fields.name);
             components.erase(fields.transform);
         }
+        if (!detail::holds_part_numbers(components.root(), registry)) {
+            return components;
+        }
         const detail::number_map byPath = [&](u32 target, std::string_view) -> std::optional<u32> {
             const usize bound = from.sceneTargets.empty() ? from.count() : from.sceneTargets.size();
             if (target >= bound || from.target(target).empty()) {

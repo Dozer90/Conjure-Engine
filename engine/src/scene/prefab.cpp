@@ -91,7 +91,7 @@ namespace {
     /// </summary>
     [[nodiscard]] detail::component_image remapped_image(
       const ecs::component_info &info,
-      const std::vector<std::byte> &bytes,
+      std::span<const std::byte> bytes,
       const ecs::entity_remap &remap
     ) {
         detail::component_image image(info, bytes.empty() ? nullptr : bytes.data());
@@ -1008,10 +1008,9 @@ core::result<prefab_document> prefab_builder::build(std::string_view name) const
         }
         for (const node_component &component : source.components) {
             const ecs::component_info &info = mRegistry->info(component.id);
-            detail::component_image image(info, component.bytes.data());
             ecs::archive_component copy = {};
             copy.id = component.id;
-            copy.bytes = image.release();
+            copy.bytes = ecs::component_payload::copy_of(info, component.bytes.data());
             entry.components.push_back(std::move(copy));
             entry.mask.set(component.id);
         }

@@ -395,12 +395,20 @@ namespace conjure::editor::support {
             const auto &archive = *next.archive;
             const auto ids = scene::scene_component_ids::resolve(archive.registry());
             auto result = std::make_shared<ecs::entity_archive>(archive.registry());
+            result->reserve(archive.entity_count());
             for (u32 index = 0; index < archive.entity_count(); ++index) {
                 const auto &entry = archive.entries()[index];
+                ecs::archive_entry copy = {};
+                copy.mask = entry.mask;
+                copy.components.reserve(entry.components.size());
                 for (const auto &component : entry.components) {
                     if (!archive.registry().info(component.id).is_trivial()) {
                         return invalid_args("The generated model has a component that cannot be copied by value");
                     }
+                    ecs::archive_component &same = copy.components.emplace_back();
+                    same.id = component.id;
+                    same.bytes = component.bytes.plain_copy();
+                    same.layout = component.layout;
                 }
                 core::uuid id = retained[index];
                 if (id.is_null()) {
@@ -410,7 +418,7 @@ namespace conjure::editor::support {
                         id = core::uuid::generate();
                     }
                 }
-                result->push_entry(entry);
+                result->push_entry(std::move(copy));
                 const scene::guid guid{id};
                 const scene::prefab_link link{id};
                 std::memcpy(result->mutable_component_bytes(index, ids.guid).data(), &guid, sizeof(guid));

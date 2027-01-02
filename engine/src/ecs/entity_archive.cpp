@@ -4,11 +4,11 @@
 #include "conjure/ecs/world.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/containers/flat_hash_map.h"
 
 #include <algorithm>
 #include <cstring>
 #include <format>
-#include <unordered_map>
 #include <utility>
 
 using namespace conjure;
@@ -17,6 +17,24 @@ using namespace conjure::ecs;
 /*===========================================================================*/
 /*===========================================================================*/
 // Constructors and destructors
+
+component_payload::component_payload() noexcept = default;
+
+component_payload::~component_payload() = default;
+
+component_payload::component_payload(component_payload &&other) noexcept :
+    mPlace(other.mPlace),
+    mOutside(std::move(other.mOutside)),
+    mSize(std::exchange(other.mSize, 0u)) {}
+
+component_payload &component_payload::operator=(component_payload &&other) noexcept {
+    if (this != &other) {
+        mPlace = other.mPlace;
+        mOutside = std::move(other.mOutside);
+        mSize = std::exchange(other.mSize, 0u);
+    }
+    return *this;
+}
 
 core::result<std::span<const std::byte>> conjure::ecs::current_bytes(
   const component_info &info,
@@ -69,6 +87,53 @@ entity_archive &entity_archive::operator=(entity_archive &&other) noexcept {
 /*===========================================================================*/
 // Public methods
 
+component_payload component_payload::zeroed(const component_info &info) {
+    return storage(info.size, info.alignment, info.is_trivial());
+}
+
+component_payload component_payload::copy_of(const component_info &info, const void *object) {
+    component_payload bytes = zeroed(info);
+    if (bytes.empty()) {
+        return bytes;
+    }
+    if (info.ops.copy != nullptr) {
+        info.ops.copy(bytes.data(), object, 1);
+    } else {
+        std::memcpy(bytes.data(), object, info.size);
+    }
+    return bytes;
+}
+
+component_payload component_payload::plain(std::span<const std::byte> value, usize alignment) {
+    component_payload bytes = storage(value.size(), alignment, true);
+    if (!value.empty()) {
+        std::memcpy(bytes.data(), value.data(), value.size());
+    }
+    return bytes;
+}
+
+component_payload component_payload::plain_copy() const {
+    component_payload bytes = {};
+    bytes.mSize = mSize;
+    if (mOutside != nullptr) {
+        bytes.resize(mSize);
+        std::memcpy(bytes.data(), data(), mSize);
+    } else {
+        bytes.mPlace = mPlace;
+    }
+    return bytes;
+}
+
+void component_payload::resize(usize size) {
+    mOutside = size != 0 ? std::make_unique<std::byte[]>(size) : nullptr;
+    mSize = static_cast<u32>(size);
+}
+
+void component_payload::clear() noexcept {
+    mOutside.reset();
+    mSize = 0;
+}
+
 core::result<entity_archive> entity_archive::capture(
   const world &source,
   std::span<const entity> entities,
@@ -80,19 +145,25 @@ core::result<entity_archive> entity_archive::capture(
     const component_registry &registry = source.registry();
     entity_archive archive(registry);
 
-    std::unordered_map<entity, u32> localIndex = {};
+    core::flat_hash_map<entity, u32> localIndex = {};
     localIndex.reserve(entities.size());
     for (usize index = 0; index < entities.size(); ++index) {
         if (!source.is_alive(entities[index])) {
             return core::make_error(ecs_error::ENTITY_NOT_ALIVE, "entity {} is not alive", entities[index]);
         }
-        localIndex.emplace(entities[index], static_cast<u32>(index));
+        localIndex.try_emplace(entities[index], static_cast<u32>(index));
     }
 
+    archive.mEntries.reserve(entities.size());
     for (const entity target : entities) {
         archive_entry entry = {};
         const component_mask mask = source.mask_of(target);
+        const u32 held = mask.count();
+        entry.components.reserve(options.only != nullptr ? std::min(held, options.only->count()) : held);
         mask.for_each_set([&](component_id id) {
+            if (options.only != nullptr && !options.only->test(id)) {
+                return;
+            }
             const component_info &info = registry.info(id);
             if (info.is_transient()) {
                 return;
@@ -101,13 +172,7 @@ core::result<entity_archive> entity_archive::capture(
             component.id = id;
             component.layout = has_flag(info.flags, component_flags::DYNAMIC) ? info.reflection : nullptr;
             if (!info.is_tag()) {
-                component.bytes.assign(info.size, std::byte{0});
-                const void *data = source.get_raw(target, id);
-                if (info.ops.copy != nullptr) {
-                    info.ops.copy(component.bytes.data(), data, 1);
-                } else {
-                    std::memcpy(component.bytes.data(), data, info.size);
-                }
+                component.bytes = component_payload::copy_of(info, source.get_raw(target, id));
             }
             entry.mask.set(id);
             entry.components.push_back(std::move(component));
@@ -120,16 +185,19 @@ core::result<entity_archive> entity_archive::capture(
     // same table world::instantiate applies on the way back. Indexed, so each hook lookup is a binary
     // search instead of a scan over every captured entity.
     const bool keep = options.keepExternalReferences || options.keepSerializerReferences;
-    entity_remap table(
-      std::vector<entity>(entities.begin(), entities.end()),
-      keep ? entity_remap::policy::PRESERVE : entity_remap::policy::SAVE_LOCAL
-    );
-    table.index_targets();
+    std::optional<entity_remap> table = {};         // most scenes hold no such type
     for (archive_entry &entry : archive.mEntries) {
         for (archive_component &component : entry.components) {
             const component_info &info = registry.info(component.id);
             if (info.reflection == nullptr && info.serializer.remapEntities != nullptr && !info.is_tag()) {
-                info.serializer.remapEntities(component.bytes.data(), table);
+                if (!table.has_value()) {
+                    table.emplace(
+                      std::vector<entity>(entities.begin(), entities.end()),
+                      keep ? entity_remap::policy::PRESERVE : entity_remap::policy::SAVE_LOCAL
+                    );
+                    table->index_targets();
+                }
+                info.serializer.remapEntities(component.bytes.data(), *table);
             }
             for (const u32 offset : info.entityFieldOffsets) {
                 entity reference = {};
@@ -215,6 +283,10 @@ void entity_archive::push_entry(archive_entry entry) {
     mEntries.push_back(std::move(entry));
 }
 
+void entity_archive::reserve(usize count) {
+    mEntries.reserve(count);
+}
+
 std::span<std::byte> entity_archive::mutable_component_bytes(u32 entryIndex, component_id id) noexcept {
     if (entryIndex >= mEntries.size() || !mRegistry->is_registered(id) || !mRegistry->info(id).is_trivial()) {
         return {};
@@ -277,12 +349,8 @@ std::optional<entity_archive> entity_archive::without_components(std::span<const
                 // Guarded as destroy_payloads is: an id the registry does not know has no ops to run.
                 const component_info *info =
                   mRegistry->is_registered(component.id) ? &mRegistry->info(component.id) : nullptr;
-                value.bytes.assign(component.bytes.size(), std::byte{0});
-                if (info != nullptr && info->ops.copy != nullptr) {
-                    info->ops.copy(value.bytes.data(), component.bytes.data(), 1);
-                } else {
-                    std::memcpy(value.bytes.data(), component.bytes.data(), component.bytes.size());
-                }
+                value.bytes = info != nullptr && info->ops.copy != nullptr
+                  ? component_payload::copy_of(*info, component.bytes.data()) : component.bytes.plain_copy();
             }
             kept.components.push_back(std::move(value));
         }
@@ -295,6 +363,16 @@ std::optional<entity_archive> entity_archive::without_components(std::span<const
 /*===========================================================================*/
 /*===========================================================================*/
 // Private methods
+
+component_payload component_payload::storage(usize size, usize alignment, bool isPlain) {
+    component_payload bytes = {};
+    if (isPlain && size <= PLACE_SIZE && alignment <= PLACE_ALIGNMENT) {
+        bytes.mSize = static_cast<u32>(size);
+    } else {
+        bytes.resize(size);
+    }
+    return bytes;
+}
 
 void entity_archive::destroy_payloads() noexcept {
     for (archive_entry &entry : mEntries) {

@@ -135,6 +135,14 @@ namespace {
     };
 
     /// <summary>
+    /// What a caller that only asks who stands where can spare show_scene.
+    /// </summary>
+    struct show_options {
+        bool tiesOnly = false;                             // the archive holds guids, parents, links and markers alone
+        const joined_tree *joined = nullptr;               // the kept text joined with the same prefabs, when at hand
+    };
+
+    /// <summary>
     /// The scene as a tree a writer can read: one entry per entity in the order of the hierarchy, and for each the
     /// name its text has for it. What ties an entity now decides what it is: the root of a copy by its marker, a
     /// part of a copy by its link. An entity the scene's text already names, found by its guid (which an entity
@@ -151,13 +159,23 @@ namespace {
       const scene &source,
       const scene_text &kept,
       const prefab_lookup &inner,
-      std::vector<u32> *left = nullptr
+      std::vector<u32> *left = nullptr,
+      const show_options &options = {}
     ) {
         const ecs::component_registry &registry = source.world().registry();
         const scene_component_ids &ids = source.ids();
         std::vector<ecs::entity> entities = {};
         scene_serializer::collect_hierarchy_order(source, entities);
-        CONJURE_TRY_ASSIGN(ecs::entity_archive captured, ecs::entity_archive::capture(source.world(), entities));
+        ecs::component_mask ties = {};
+        for (const ecs::component_id id : {ids.guid, ids.parent, ids.prefabLink, ids.prefabInstance}) {
+            ties.set(id);
+        }
+        ecs::archive_options what = {};
+        what.only = options.tiesOnly ? &ties : nullptr;
+        CONJURE_TRY_ASSIGN(
+          ecs::entity_archive captured,
+          ecs::entity_archive::capture(source.world(), entities, what)
+        );
         const u32 count = captured.entity_count();
 
         shown_scene shown = {};
@@ -178,22 +196,26 @@ namespace {
         }
 
         // What the text said when it was opened or last written, joined with what the copies show.
-        join_result before = {};
+        joined_tree joinedHere = {};
+        const joined_tree &before = options.joined != nullptr ? *options.joined : joinedHere;
         std::vector<u32> beforeParents = {};
         core::flat_hash_map<core::uuid, u32> named = {};
         if (kept.file.version == NESTED_FORMAT_VERSION) {
-            CONJURE_TRY_ASSIGN(before, join(kept.file, inner, registry));
-            beforeParents = detail::archive_parents(*before.tree.archive, ids);
-            named.reserve(before.tree.table.size());
-            for (u32 entry = 0; entry < before.tree.table.size(); ++entry) {
-                const std::optional<core::uuid> id = detail::entry_guid(*before.tree.archive, entry, ids);
+            if (options.joined == nullptr) {
+                CONJURE_TRY_ASSIGN(join_result joined, join(kept.file, inner, registry));
+                joinedHere = std::move(joined.tree);
+            }
+            beforeParents = detail::archive_parents(*before.archive, ids);
+            named.reserve(before.table.size());
+            for (u32 entry = 0; entry < before.table.size(); ++entry) {
+                const std::optional<core::uuid> id = detail::entry_guid(*before.archive, entry, ids);
                 if (id.has_value()) {
                     named.try_emplace(*id, entry);
                 }
             }
         }
         const auto before_guid = [&](u32 entry) {
-            return detail::entry_guid(*before.tree.archive, entry, ids).value_or(core::uuid{});
+            return detail::entry_guid(*before.archive, entry, ids).value_or(core::uuid{});
         };
 
         joined_tree &tree = shown.tree;
@@ -218,10 +240,11 @@ namespace {
             return inner.find != nullptr ? inner.find(inner.user, prefab) : nullptr;
         };
         // The names the text's entities have, for the ones that still live.
-        std::map<prefab_path, u32> beforeLive = {};
+        detail::path_entries beforeLive = {};
+        beforeLive.reserve(named.size());
         for (const auto &[id, entry] : named) {
             if (live.contains(id)) {
-                beforeLive.emplace(before.tree.table[entry].path, entry);
+                beforeLive.try_emplace(before.table[entry].path, entry);
             }
         }
         // The trees of the prefabs that hold a missing one, with the parent of each of their parts.
@@ -342,7 +365,7 @@ namespace {
             const std::optional<prefab_instance> &marker = markers[entry];
             const u32 owner = shown.linkOwners[entry];
             const auto known = named.find(guids[entry]);
-            const joined_entry *was = known != named.end() ? &before.tree.table[known->second] : nullptr;
+            const joined_entry *was = known != named.end() ? &before.table[known->second] : nullptr;
             const bool wasRoot = was != nullptr && was->owner == known->second;
             const bool wasInside = was != nullptr && was->path.size() > 1;
             // The row the text has, led to the entities of now.
@@ -351,7 +374,7 @@ namespace {
                 row.owner = NO_ENTRY;
                 if (wasRoot) {
                     row.owner = entry;
-                } else if (was->owner < before.tree.table.size()) {
+                } else if (was->owner < before.table.size()) {
                     const auto there = live.find(before_guid(was->owner));
                     row.owner = there != live.end() ? there->second : NO_ENTRY;
                 }
@@ -371,7 +394,7 @@ namespace {
             const auto hangs_inside = [&]() {
                 prefab_path above = was->path;
                 above.ids.pop_back();
-                const u32 root = live.find(before_guid(beforeLive.at(above)))->second;
+                const u32 root = live.find(before_guid(beforeLive.find(above)->second))->second;
                 for (u32 at = shown.parents[entry], steps = 0; at != NO_ENTRY && steps <= count; ++steps) {
                     if (at == root) {
                         return true;
@@ -464,8 +487,8 @@ namespace {
             const u32 parent = shown.parents[entry];
             return above.is_null() ? parent == NO_ENTRY : parent != NO_ENTRY && guids[parent] == above;
         };
-        for (const waiting_part &waits : before.tree.waiting) {
-            if (waits.entry >= before.tree.table.size()) {
+        for (const waiting_part &waits : before.waiting) {
+            if (waits.entry >= before.table.size()) {
                 continue;
             }
             const auto found = live.find(before_guid(waits.entry));
@@ -561,17 +584,22 @@ namespace {
     /// kept: such a part is the scene's own from then on, under the guid it has, and its copy shows it as removed.
     /// The scene's text is not written for every move, so this is done when the scene is read: for a write, for a
     /// step, and for a count. A name that is shown again (a part that was put back into its copy) ends the row
-    /// that led it elsewhere.
+    /// that led it elsewhere. A take-out compares every value, so 'options' count only while nothing left a copy.
     /// </summary>
     [[nodiscard]] core::result<settled_scene> settle_scene(
       const scene &source,
       const scene_text &kept,
-      const prefab_lookup &inner
+      const prefab_lookup &inner,
+      const show_options &options = {}
     ) {
         const ecs::component_registry &registry = source.world().registry();
         settled_scene settled = {};
         std::vector<u32> left = {};
-        CONJURE_TRY_ASSIGN(settled.shown, show_scene(source, kept, inner, &left));
+        CONJURE_TRY_ASSIGN(settled.shown, show_scene(source, kept, inner, &left, options));
+        if (options.tiesOnly && !left.empty()) {
+            left.clear();
+            CONJURE_TRY_ASSIGN(settled.shown, show_scene(source, kept, inner, &left));
+        }
         // All parts that were moved go into one plan, since each plan compares the whole scene. A second round
         // finds nothing as a rule: it is there for a part that only counts as moved once another has left.
         for (usize round = 0; round <= settled.shown.entities.size() && !left.empty(); ++round) {
@@ -748,8 +776,11 @@ core::result<detail::opened_scene> detail::join_scene_file(
     opened.kept.pendingNames = file.oldIds;
     sort_versions(versions.asked);
     opened.kept.joinedWith = std::move(versions.asked);
-    opened.kept.file = file;
-    opened.document = joined_scene(std::move(file), joined, registry);
+    prefab_file head = {};
+    head.name = file.name;
+    head.settings = file.settings;
+    opened.document = joined_scene(std::move(head), joined, registry);
+    opened.kept.file = std::move(file);
     return opened;
 }
 
@@ -1514,23 +1545,29 @@ core::result<brought_scene> bring_scene_to_text(
     // Both sides are read before anything changes: the scene as its text names it, and the text joined. An entity
     // the game created since the text was written has no name in it yet.
     CONJURE_TRY(name_entities(target));
-    kept_versions versions = {.joinedWith = kept.joinedWith, .now = &prefabs};
-    CONJURE_TRY_ASSIGN(const settled_scene settled, settle_scene(target, kept, versions.lookup()));
-    const shown_scene &shown = settled.shown;
     CONJURE_TRY_ASSIGN(
       detail::opened_scene opened,
       detail::join_scene_file(prefab_file(text), prefabs, registry, kept.joinedWith)
     );
     const joined_tree &wanted = *opened.tree;
+    // Only who stands where is asked of the scene: its values are compared one by one below. Where it is brought to
+    // the very text it keeps, that text is joined already.
+    show_options asked = {};
+    asked.tiesOnly = true;
+    asked.joined = &text == &kept.file ? &wanted : nullptr;
+    kept_versions versions = {.joinedWith = kept.joinedWith, .now = &prefabs};
+    CONJURE_TRY_ASSIGN(const settled_scene settled, settle_scene(target, kept, versions.lookup(), asked));
+    const shown_scene &shown = settled.shown;
     const ecs::entity_archive &archive = *opened.document.archive;
     const std::span<const ecs::archive_entry> entries = archive.entries();
     const u32 count = archive.entity_count();
     const u32 liveCount = static_cast<u32>(shown.entities.size());
     CONJURE_TRY_ASSIGN(const detail::archive_shape shape, detail::compute_archive_shape(archive, ids));
 
-    std::map<prefab_path, u32> byPath = {};
+    detail::path_entries byPath = {};
+    byPath.reserve(liveCount);
     for (u32 entry = 0; entry < liveCount; ++entry) {
-        byPath.emplace(shown.tree.table[entry].path, entry);
+        byPath.try_emplace(shown.tree.table[entry].path, entry);
     }
     brought_scene brought = {};
     std::vector<ecs::entity> &made = brought.entities;

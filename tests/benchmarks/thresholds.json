@@ -98,7 +98,8 @@
         },
         "scene.prefab_follow_10k": {
             "desktop": { "p50_ms": 1200.0 },
-            "ci": { "p50_ms": 3600.0 }
+            "ci": { "p50_ms": 3600.0 },
+            "allocs": 3000000
         },
         "assets.first_scan_100": {
             "desktop": { "p50_ms": 1000.0 },

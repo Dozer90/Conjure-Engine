@@ -1044,6 +1044,40 @@ TEST_SUITE("scene/prefab_scene_text") {
         CHECK(write(fixture, back.kept).text == text_of(level));
     }
 
+    TEST_CASE("bring - parts that left their copies since the text was kept go back into them (#543)") {
+        scene::prefab_file level = level_file();
+        level.changes.push_back(values({20, 11, 2}, set_speed(9.0f)));
+        scene_fixture fixture = {};
+        register_types(fixture);
+        cook(fixture, asset(1), wheel());
+        cook(fixture, asset(2), car());
+        core::vfs::memory_file_system fs = {};
+        const std::string opened = put(fs, level);
+        const std::shared_ptr<const scene::scene_text> kept = open_level(fixture, fs);
+        const ecs::entity box = root_named(fixture, "box");
+        const ecs::entity front = only_child(fixture, root_named(fixture, "car"));
+        const ecs::entity rim = child_named(fixture, front, "rim");
+
+        // To the very text the scene keeps: the rim and its nut are taken out first, as their values are compared.
+        drag(fixture, rim, box);
+        const scene::brought_scene same = bring(fixture, *kept, kept->file);
+        CHECK(same.created.empty());
+        CHECK(same.destroyed.empty());
+        REQUIRE(fixture.world.is_alive(rim));
+        CHECK(fixture.active().tree().parent_of(rim) == front);
+        CHECK(write(fixture, same.kept).text == opened);
+
+        // To another text, which gives the rim the speed its prefab has.
+        drag(fixture, rim, box);
+        const scene::prefab_file plain = level_file();
+        const scene::brought_scene other = bring(fixture, same.kept, plain);
+        CHECK(other.created.empty());
+        CHECK(other.destroyed.empty());
+        REQUIRE(fixture.world.is_alive(rim));
+        CHECK(fixture.active().tree().parent_of(rim) == front);
+        CHECK(write(fixture, other.kept).text == text_of(plain));
+    }
+
     TEST_CASE("bring - the parts below one parent stand in the text's order") {
         scene_fixture fixture = {};
         register_types(fixture);
