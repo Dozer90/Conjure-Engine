@@ -2496,6 +2496,47 @@ TEST_SUITE("editor/kit/popups") {
         }
     }
 
+    TEST_CASE("modal_dialog - a title wraps before the cross rather than run under it") {
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        const f32 line = 420.0f - 2.0f * 16.0f;
+        // The title is drawn a quarter larger than its role. Word by word, until it reaches into the cross's room.
+        const auto width = [&](std::string_view text) { return metrics.measure(type_role::HEADING, text).x * 1.25f; };
+        std::string title = "I";
+        while (width(title) <= line - prompt_close_room(frame.kit().tokens())) {
+            title += " I";
+        }
+        REQUIRE(width(title) <= line);
+        const std::string shorter = title.substr(0, title.size() - 2);
+        const std::string *shown = &shorter;
+        const std::function<void()> body = [&] {
+            if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
+                open_popup("question");
+            }
+            modal_dialog dialog("question");
+            if (dialog.open()) {
+                dialog.title(*shown, {}, colour_token::STRONG);
+                (void) dialog.buttons({.confirm = "Keep", .cancel = "Cancel"});
+            }
+        };
+        open_dialog(frame, body);
+        const auto height = [&] {
+            const auto &record = frame.kit().record();
+            const auto items = record.items();
+            const auto item = std::ranges::find_if(items, [&](const record_item &one) {
+                return one.kind == widget_kind::DIALOG && record.text_of(one) == *shown;
+            });
+            REQUIRE(item != items.end());
+            return item->bounds.height();
+        };
+        CHECK(height() == PROMPT_TITLE_HEIGHT);
+        shown = &title;
+        frames(frame, body, 3);
+        CHECK(height() == 2.0f * PROMPT_TITLE_HEIGHT);
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("modal_dialog - a fourth button stands second, and one alone at the left leaves no hole in the row") {
         for (const bool left : {false, true}) {
             CAPTURE(left);
@@ -3113,14 +3154,16 @@ TEST_SUITE("editor/kit/popups") {
             f32 width = 0.0f;
             std::string_view text = {};
             bool shown = false;
+            f32 inView = 300.0f;        // how much of the widget its panel shows
         };
         const auto text = [](const rect &area) { label({.text = NAME}, area); };
         const auto pressed = [](const rect &area) { (void) button("widget", {.label = NAME}, area); };
         const auto icon = [](const rect &area) {
             (void) icon_button("widget", {.icon = "window.close", .label = NAME}, area);
         };
-        const std::array<wanted, 7> cases = {{
+        const std::array<wanted, 8> cases = {{
             {"a whole label", text, 300.0f, NAME, false},
+            {"a whole label half out of view", text, 300.0f, NAME, true, 60.0f},
             {"a cut label", text, 60.0f, NAME, true},
             {"a label with something to add", text, 300.0f, "assets/prefabs/Car.pfab", true},
             {"a whole button", pressed, 300.0f, NAME, false},
@@ -3135,11 +3178,14 @@ TEST_SUITE("editor/kit/popups") {
             frame.kit().set_metrics(&metrics);
             bool shown = false;
             const rect area = rect::at(math::vec2(20.0f, 20.0f), math::vec2(item.width, 26.0f));
+            const rect view = rect::at(area.min, math::vec2(std::min(item.width, item.inView), 26.0f));
             const std::function<void()> body = [&] {
+                ImGui::PushClipRect(ImVec2(view.min.x, view.min.y), ImVec2(view.max.x, view.max.y), true);
                 item.draw(area);
                 shown = tooltip(item.text);
+                ImGui::PopClipRect();
             };
-            frame.set_mouse(area.centre(), false);
+            frame.set_mouse(view.centre(), false);
             frames(frame, body, 60);
             CHECK(shown == item.shown);
             CHECK((tooltip_window() != nullptr) == item.shown);
