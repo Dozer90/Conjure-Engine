@@ -32,6 +32,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -720,6 +721,102 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         CHECK(scale.x == doctest::Approx(1.5f));
         CHECK(scale.y == 1.0f);
         CHECK(scale.z == 1.0f);
+    }
+
+    TEST_CASE("gizmo_controller - Ctrl turns snapping round for as long as it is held, in every tool (#547)") {
+        drag_scene view = {};
+        // What the drag changed since it began, and the step it has with snapping.
+        std::function<f32()> changed = {};
+        f32 step = 0.0f;
+        math::vec2 press = view.centre;
+        math::vec2 way = math::vec2(1.0f, 0.0f);
+        const auto find_handle = [&](const math::vec2 &direction, bool (*wanted)(const gizmo_controller &)) {
+            for (f32 offset = 18.0f; offset < 120.0f; offset += 1.0f) {
+                press = glm::round(view.centre + offset * direction);
+                view.hover(press);
+                if (view.gizmo.is_over() && wanted(view.gizmo)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const auto on_x = [](const gizmo_controller &gizmo) { return gizmo.lit_axis() == gizmo_axis::X; };
+        view.gizmo.set_snap(false, 0.5f, 20.0f, 0.25f);
+        SUBCASE("Move, from a place between two steps") {
+            (void) view.editor.ok("entity.set_transform", core::json::object({
+              {"entity", view.guid}, {"position", core::json::array({0.2, 0.0, 0.0})}
+            }));
+            view.editor.pump(1);
+            view.gizmo.set_operation(gizmo_operation::TRANSLATE);
+            REQUIRE(find_handle(way, on_x));
+            step = 0.5f;
+            changed = [&] { return view.local(view.guid).position.x - 0.2f; };
+        }
+        SUBCASE("Scale") {
+            view.gizmo.set_operation(gizmo_operation::SCALE);
+            REQUIRE(find_handle(way, on_x));
+            step = 0.25f;
+            changed = [&] { return view.local(view.guid).scale.x - 1.0f; };
+        }
+        SUBCASE("Rotate") {
+            view.gizmo.set_operation(gizmo_operation::ROTATE);
+            way = math::vec2(-0.7071f, -0.7071f);
+            REQUIRE(find_handle(math::vec2(0.7071f, -0.7071f), [](const gizmo_controller &) { return true; }));
+            step = glm::radians(20.0f);
+            changed = [&] {
+                const math::vec3 side = view.local(view.guid).rotation * math::vec3(1.0f, 0.0f, 0.0f);
+                return std::atan2(side.y, side.x);
+            };
+        }
+        const auto hold_ctrl = [](bool held) { ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, held); };
+        const auto in_steps = [&] {
+            const f32 steps = changed() / step;
+            return steps > 0.5f && std::abs(steps - std::round(steps)) < 2.0e-3f;
+        };
+        for (const bool setting : {false, true}) {
+            CAPTURE(setting);
+            view.gizmo.set_snap(setting, 0.5f, 20.0f, 0.25f);
+            // Ctrl goes down before the press, and the press still takes the handle.
+            view.hover(press);
+            hold_ctrl(true);
+            view.frame(press, false);
+            view.frame(press, true);
+            REQUIRE(view.gizmo.is_dragging());
+            // A way that ends between two steps.
+            math::vec2 end = press;
+            hold_ctrl(setting);
+            for (f32 pixels = 30.0f; pixels < 60.0f; pixels += 1.0f) {
+                end = glm::round(press + pixels * way);
+                view.frame(end, true);
+                const f32 steps = changed() / step;
+                if (steps > 0.5f && std::abs(steps - std::round(steps)) > 0.2f) {
+                    break;
+                }
+            }
+            const f32 freely = changed();
+            REQUIRE_FALSE(in_steps());
+            // From here on the pointer rests: only Ctrl changes what the drag does, there and back.
+            hold_ctrl(!setting);
+            view.frame(end, true);
+            CHECK(in_steps());
+            CHECK(changed() == doctest::Approx(step * std::round(freely / step)).epsilon(1.0e-3));
+            hold_ctrl(setting);
+            view.frame(end, true);
+            CHECK(changed() == doctest::Approx(freely).epsilon(1.0e-3));
+            hold_ctrl(!setting);
+            view.frame(end, true);
+            CHECK(in_steps());
+            view.frame(end, false);
+            CHECK_FALSE(view.gizmo.is_dragging());
+            CHECK(in_steps());
+            // The setting is as it was, and one Undo takes the whole drag back.
+            CHECK(view.gizmo.snap_enabled() == setting);
+            hold_ctrl(false);
+            view.frame(end, false);
+            (void) view.editor.ok("history.undo", core::json::document::object());
+            view.editor.pump(1);
+            CHECK(changed() == doctest::Approx(0.0f));
+        }
     }
 
     TEST_CASE("gizmo_controller - Undo and Redo include later members and small final movements") {

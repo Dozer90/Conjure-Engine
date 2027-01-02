@@ -594,6 +594,7 @@ In **Project Settings** and **Properties**, Ctrl+Z first takes back the changes 
 | drag with the **Select** tool | **Scene** | [draw a box](editor-tour.md#selecting-with-a-box) and select what it takes |
 | Shift or Ctrl as you let go of the box | **Scene** | Shift adds what the box takes to the selection; Ctrl switches each entity in or out |
 | Escape while you draw the box | **Scene** | give the box up |
+| Ctrl while you drag a handle of a tool | **Scene** | switch [snapping](editor-tour.md#snapping) on or off for that long |
 | Ctrl while you drag a light's handle | **Scene** | change the light in the toolbar's [snap steps](editor-tour.md#snapping); Escape puts it back |
 | F2 | **Scene**, **Hierarchy** | rename the selected entity in the **Hierarchy**; Enter keeps the new name, Escape cancels |
 | Del | **Scene**, **Hierarchy** | delete the selected entities |

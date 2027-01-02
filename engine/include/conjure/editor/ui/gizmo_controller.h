@@ -196,7 +196,8 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Snapping and its steps: world units for translate (and universal's arrows and scale handles), degrees
             /// for rotate (and universal's rings), a factor for scale. The defaults are 0.5, 15 and 0.1 with snapping
-            /// off; the workspace toolbar's Snap toggle and step field drive it.
+            /// off; the workspace toolbar's Snap toggle and step field drive it. Ctrl, held during a drag, turns it
+            /// round for that long.
             /// </summary>
             void set_snap(bool enabled, f32 translate, f32 rotateDegrees, f32 scale) noexcept;
 

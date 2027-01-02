@@ -130,7 +130,10 @@ namespace conjure::editor::ui {
             if (kit::toggle(toolbar_panel::SNAP_KEY, toggle)) {
                 enabled = !snap;
             }
-            (void) kit::tooltip(preview ? PREFAB_READ_ONLY : snap ? "Snap on" : "Snap off");
+            (void) kit::tooltip(
+              preview ? PREFAB_READ_ONLY : snap ? "Snap is on (hold Ctrl during a drag to switch it off)"
+                    : "Snap is off (hold Ctrl during a drag to switch it on)"
+            );
             const f32 before = step;
             {
                 const kit::disabled_scope off(!snap);

@@ -1558,6 +1558,10 @@ step of the current tool: drag it or click it to type. Each tool keeps its own s
 
 The step field is greyed while snapping is off. Snapping is off each time the editor starts.
 
+Hold **Ctrl** while you drag a handle to switch snapping for a moment: off while the magnet is lit, on while it isn't.
+You can press and let go of it in the middle of a drag. The steps count from where the drag began, and the magnet
+stays as you set it.
+
 ### The view options strip
 
 <!-- screenshot: editor-tour/view-options-left: close-up of the left end of the Scene panel's strip: the view button saying 3D, Orthographic off, the Shading button showing Lit; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->

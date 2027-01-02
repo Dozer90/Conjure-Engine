@@ -1770,7 +1770,9 @@ date below, and since then the approved editor, not the mockup, is the reference
     tooltip naming the mode. It is never lit, since neither space is an "on" state; a click switches to the other;
   - Snap is a toggle (accent look while on) joined to a field that edits the current tool's step (the mockup draws
     the step as muted text inside the button); the field is disabled while snapping is off. Since 2026-12-09 (owner)
-    its face is the owner's magnet icon (`snap.magnet`, 16 px) without the word, its tooltip "Snap on" or "Snap off";
+    its face is the owner's magnet icon (`snap.magnet`, 16 px) without the word. Ctrl held during a
+    drag turns snapping round for that long (#547), and the tooltip says so beside the state: "Snap is on (hold Ctrl
+    during a drag to switch it off)";
   - Snap draws the edge it shares with its step, in the colour of the enabled half, never a disabled overdraw
     (decided): `controlLine` while snapping is off, its accent while on, and `DISABLED_LINE` only when both halves are
     disabled (no Scene panel); the step's own three other sides dim while it is disabled (`joinedLeft`, 3.16.4 as

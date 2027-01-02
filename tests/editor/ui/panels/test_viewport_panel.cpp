@@ -4140,6 +4140,35 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(editor.context().selection().primary().to_string() == guid);
     }
 
+    TEST_CASE("viewport_panel - Ctrl with a press on a handle drags it and keeps the selection (#547)") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(centre, false);
+            draw_pinned(editor, panel, scope);
+        }
+        REQUIRE(panel.gizmo().is_over());
+        for (const math::vec2 &along : {math::vec2(0.0f), math::vec2(30.0f, 0.0f)}) {
+            scope.set_mouse(centre + along, true);
+            draw_pinned(editor, panel, scope);
+        }
+        CHECK(panel.gizmo().is_dragging());
+        scope.set_mouse(centre + math::vec2(30.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.pick_count() == 0);
+        REQUIRE(editor.context().selection().size() == 1);
+        CHECK(editor.context().selection().primary().to_string() == guid);
+    }
+
     TEST_CASE("regression - #437 Scene menu picks like the left button and preserves a selection holding the hit") {
         editor_test::headless_editor editor = {};
         const auto back = add_centred_sprite(editor);

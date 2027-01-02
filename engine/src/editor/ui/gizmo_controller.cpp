@@ -460,6 +460,9 @@ namespace conjure::editor::ui {
         math::mat4 delta = math::mat4(1.0f);
         // The open drag's operation, whatever was chosen since: only the handler of that operation ends the drag.
         const gizmo_operation operation = active_operation();
+        // Ctrl turns snapping round for as long as it is held, also within a drag: every handle counts its steps from
+        // the press, so the object goes to where the drag would have it without or with them.
+        const bool snapping = mUseSnap != has_flag(kit::modifiers_held(), platform::key_modifier_flags::CONTROL);
         std::array<f32, 3> snap = {mSnapTranslate, mSnapTranslate, mSnapTranslate};
         if (operation == gizmo_operation::SCALE) {
             snap = {mSnapScale, mSnapScale, mSnapScale};
@@ -512,7 +515,7 @@ namespace conjure::editor::ui {
                 ImGui::SetNextFrameWantCaptureMouse(true);
             }
             if (mRings->held().has_value()) {
-                const f32 step = mUseSnap ? glm::radians(mSnapRotateDegrees) : 0.0f;
+                const f32 step = snapping ? glm::radians(mSnapRotateDegrees) : 0.0f;
                 const f32 angle = mRings->turn(math::vec2(pointer.x, pointer.y), step);
                 if (angle != 0.0f) {
                     const math::vec3 centre(mPivot[3]);
@@ -562,7 +565,7 @@ namespace conjure::editor::ui {
           mSpace == gizmo_space::LOCAL ? ImGuizmo::LOCAL : ImGuizmo::WORLD,
           &pivot[0][0],
           &delta[0][0],
-          mUseSnap ? snap.data() : nullptr
+          snapping ? snap.data() : nullptr
         );
         if (atOrigin) {
             pivot[3] = math::vec4(place, 1.0f);
