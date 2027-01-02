@@ -22,6 +22,7 @@
 #include "conjure/editor/protocol/protocol_server.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
+#include "conjure/editor/ui/panels/console_panel.h"
 #include "conjure/editor/ui/panels/asset_properties_panel.h"
 #include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/preferences_panel.h"
@@ -943,6 +944,27 @@ namespace conjure::editor::ui {
     /*===========================================================================*/
     /*===========================================================================*/
     // Shortcuts and Save scene as
+
+    void editor_workspace::take_console_goal(editor_context &context) {
+        auto *console = dynamic_cast<console_panel *>(find_panel("console"));
+        const std::optional<console_goal> goal = console != nullptr ? console->take_goal() : std::nullopt;
+        if (!goal.has_value()) {
+            return;
+        }
+        if (!goal->object.is_null()) {
+            // The Console keeps the focus: the next message is one double click away.
+            context.selection().set(std::array{goal->object});
+            context.selection().rebuild(context.scene());
+            (void) bring_forward("viewport");
+            fire_menu_item(context, FOCUS_ITEM);
+            return;
+        }
+        constexpr auto name = asset_browser_panel::REGISTRY_NAME;
+        auto *browser = bring_forward(name) ? dynamic_cast<asset_browser_panel *>(find_panel(name)) : nullptr;
+        if (browser != nullptr) {
+            browser->reveal_path(context, goal->path);
+        }
+    }
 
     void editor_workspace::handle_global_shortcuts(editor_context &context, bool modalAtStart) {
         const play_state state = context.play().state();

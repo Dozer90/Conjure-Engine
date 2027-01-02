@@ -170,7 +170,8 @@ void particle_simulation::emit(
   u32 owner,
   std::span<const particle_request> calls,
   core::string_id name,
-  bool repeatingPreview
+  bool repeatingPreview,
+  const core::uuid &object
 ) {
     // Same cutoff as audio's Doppler sample, including builds without audio. A respawn
     // breaks the trail, including any calls queued since the previous fixed pose.
@@ -193,7 +194,10 @@ void particle_simulation::emit(
             CONJURE_LOG_WARN(
               LOG_RENDERER,
               "Particle emitter on {} reached the {} limit of {}. New particles are dropped until space opens.",
-              name.view().empty() ? std::format("entity {}", owner) : name.to_string(),
+              core::log_label{
+                .text = name.view().empty() ? std::format("entity {}", owner) : name.to_string(),
+                .subject = {object},
+              },
               available < room ? "world" : "emitter",
               available < room ? MAX_WORLD_PARTICLES : mSettings.maxParticles
             );
