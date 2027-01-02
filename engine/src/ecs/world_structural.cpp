@@ -891,7 +891,8 @@ flush_report world::flush_internal(command_buffer &commands) {
         } else if (finalMask != currentMask) {
             core::result<archetype *> target = archetype_for(finalMask);
             if (!target.has_value()) {
-                CONJURE_LOG_WARN(LOG_ECS, "flush could not move entity {}: {}", entry.id, target.get_error().message());
+                CONJURE_LOG_WARN(LOG_ECS, "flush could not move entity {}: {}", message_label(*this, entry.id),
+                  target.get_error().message());
                 skip_entry(entry);
                 continue;
             }
@@ -902,7 +903,7 @@ flush_report world::flush_internal(command_buffer &commands) {
                     CONJURE_LOG_WARN(
                       LOG_ECS,
                       "flush could not move entity {}: {}",
-                      entry.id,
+                      message_label(*this, entry.id),
                       moved.get_error().message()
                     );
                     skip_entry(entry);

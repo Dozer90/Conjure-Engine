@@ -192,6 +192,7 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/asset_move_files.cpp
     core/asset_move_files.h
     core/path_text.h
+    core/message_target.cpp
     core/scene_autosave.cpp
     core/scene_autosave.h
     core/undo_payload_store.cpp

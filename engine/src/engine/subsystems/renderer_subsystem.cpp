@@ -51,6 +51,7 @@
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/texture_format.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/entity_label.h"
 #include "conjure/text/glyph_pool.h"
 
 #include <algorithm>
@@ -703,15 +704,13 @@ core::result<void> renderer_subsystem::register_systems(ecs::scheduler &schedule
           }
           for (const auto &[key, issue] : *issues) {
               const auto &[pictureId, selected, usingClip, problem] = key;
-              const auto *name = sync.world().get<const scene::name>(issue.example);
               const auto *sprite = sync.world().get<const renderer::sprite_component>(issue.example);
               const auto *texture = sprite != nullptr ? sprite->texture.get() : nullptr;
               const auto path = mServices->assetDatabase != nullptr && !pictureId.is_null() ?
                 mServices->assetDatabase->asset_path_of(pictureId) : std::optional<std::string>{};
               const auto picture = path ? *path : texture != nullptr && !texture->name().empty() ?
                 std::string(texture->name()) : pictureId.is_null() ? "no picture" : pictureId.to_string();
-              const auto object = name != nullptr && !name->value.is_null() ?
-                name->value.to_string() : std::format("entity {}", issue.example.index);
+              const auto object = scene::name_label_of(sync.world(), issue.example);
               const auto choice = selected == 0 ? "Frame 1" : core::string_id::from_hash(selected).to_string();
               CONJURE_LOG_WARN(
                 LOG_ENGINE, "Sprite Animation on {} ({} {}), {} '{}' in '{}': {}",
@@ -1189,10 +1188,9 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
     if (extraSun != warnedSun) {
         warnedSun = extraSun;
         if (!extraSun.is_null()) {
-            const auto *name = world.get<const scene::name>(extraSun);
             CONJURE_LOG_WARN(
               LOG_ENGINE, "Skylight and '{}' both light this scene. Disable the extra light for a single sun.",
-              name && !name->value.is_null() ? name->value.to_string() : std::format("entity {}", extraSun.index)
+              scene::name_label_of(world, extraSun)
             );
         }
     }
@@ -1353,8 +1351,11 @@ void renderer_subsystem::extract_skylight(ecs::system_context &context, renderer
     } else if (mSkies != mWarnedSkies) {
         const auto label = [&world](ecs::entity entity) {
             const auto *name = world.get<const scene::name>(entity);
-            return name && !name->value.is_null() ? std::format("{} ({})", name->value.to_string(), entity.index) :
-              std::format("entity {}", entity.index);
+            core::log_label text = scene::name_label_of(world, entity);
+            if (name && !name->value.is_null()) {
+                text.text += std::format(" ({})", entity.index);
+            }
+            return text;
         };
         for (usize i = 1; i < mSkies.size(); ++i) {
             CONJURE_LOG_WARN(
@@ -1474,7 +1475,10 @@ void renderer_subsystem::warn_ambiguous_groups(const renderer::scene_settings_ch
               mSettingsCandidates[winner].component->priority,
               renderer::to_string(static_cast<renderer::render_settings_group>(group)),
               tied_candidates(mSettingsCandidates, group, winner),
-              candidate_name(mSettingsCandidates[winner])
+              core::log_label{
+                .text = candidate_name(mSettingsCandidates[winner]),
+                .subject = {mSettingsCandidates[winner].guid},
+              }
             );
         }
         mAmbiguousLatch[group] = ambiguous;

@@ -671,6 +671,7 @@ namespace conjure::editor::ui {
         // A Persist row that selected its entity brings the Inspector forward and sends it to the pin (editor UX round
         // 2, item 16); a new pin brings the Persist panel forward without the focus.
         take_persist_go_to();
+        take_console_goal(context);
         front_persist_on_pin(context);
         // The Window menu's hides once the panels drew: a panel hidden before its window began would leave ImGui a
         // tab in its node's bar this frame with nothing to decorate it (a blank tab over an empty node).
