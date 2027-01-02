@@ -62,6 +62,20 @@ enum class gizmo_space : u8 {
 };
 ```
 
+### `ui::ring_handle` {#symbol-ui-ring-handle}
+
+```cpp
+enum class ring_handle : u8;
+```
+
+## Forward Declarations
+
+### `ui::rotate_rings` {#symbol-ui-rotate-rings}
+
+```cpp
+class rotate_rings;
+```
+
 ## Constants
 
 | Name | Type | Value | Description |

@@ -12,6 +12,7 @@ conjure_add_test_module(scene
         prefab_test_kit.h
         scene_test_fixture.h
         test_components.cpp
+        test_entity_label.cpp
         test_guid_index.cpp
         test_hierarchy.cpp
         test_log_category.cpp

@@ -68,6 +68,13 @@ namespace conjure::editor::support {
                 dropNote += (dropNote.empty() ? "" : ". ") + sentence;
             };
             while (remaining != 0) {
+                // File-only steps can move the cursor without changing the document (F473).
+                if (!context.scene_dirty()) {
+                    stack.mark_saved();
+                } else if (stack.at_save_point()) {
+                    // A change made outside History at this position is still present.
+                    stack.forget_save_point();
+                }
                 const auto entry = stack.begin_replay(undo);
                 if (!entry) {
                     break;
@@ -189,8 +196,10 @@ namespace conjure::editor::support {
                     CONJURE_LOG_INFO(LOG_EDITOR, "{}: {}.", verb, gone);
                     note(gone);
                 }
-                // The dirty flag follows what the step changed: each inverse or replay marks the scene through the
-                // dispatcher unless it changes only the project's files (ON_DISK, code sweep F473).
+                // The inverses and replays marked their edits. Only a completed step can return to Save.
+                if (stack.at_save_point()) {
+                    context.set_scene_dirty(false);
+                }
                 const u64 revision = context.bump_revision();
                 context.events().emit(
                   editor_event::SCENE_CHANGED,
@@ -265,6 +274,9 @@ namespace conjure::editor::support {
             CONJURE_TRY(require_no_transaction(invocation, "history.clear"));
             const usize cleared = stack.size();
             stack.start_new();
+            if (invocation.context.has_scene()) {
+                invocation.context.set_scene_dirty(true);
+            }
             command_outcome outcome = {};
             outcome.result = core::json::object({{"cleared", cleared}});
             return outcome;

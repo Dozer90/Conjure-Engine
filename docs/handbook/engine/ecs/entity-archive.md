@@ -25,6 +25,7 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`component_payload`](entity-archive/component-payload.md) | The bytes of one archived component. A small plain value lies in the payload itself, so an archive of many entities has no allocation of its own for each of their components. Any other object has storage at an address that never changes, also when its payload is moved: it may hold pointers into itself. The payload never runs the object&#x27;s destructor; whoever owns it does (<code><a href="entity-archive/entity-archive.html">entity_archive</a></code>). |
 | [`entity_archive`](entity-archive/entity-archive.md) | A typed copy of a set of entities, bound to the registry whose ids it uses. Move-only; the destructor destroys non-trivial component payloads. |
 
 ## Forward Declarations

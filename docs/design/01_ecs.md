@@ -267,9 +267,13 @@ and destructed on apply or `clear()`. Opcodes: `CREATE`, `DESTROY`, `ADD`, `SET`
 
 ### 2.6 Entity archive
 
-`archive_component {component_id id; std::vector<std::byte> bytes;}` (bytes produced by `ops.copy`, destructed
+`archive_component {component_id id; component_payload bytes;}` (bytes produced by `ops.copy`, destructed
 by the archive), `archive_entry {component_mask mask; std::vector<archive_component> components;}`,
-`archive_options {bool keepExternalReferences = false;}` (true for editor copy/paste inside one world).
+`archive_options {bool keepExternalReferences = false; const component_mask *only = nullptr;}` (the first true for
+editor copy/paste inside one world, the second naming the types a capture takes, null for all).
+A `component_payload` holds a `TRIVIAL` value of up to 40 bytes in place, so an archive of 40,000 entities does not
+allocate once per component. Any other object gets storage at an address that never changes, since it may hold
+pointers into itself. (amended 2027-01-02, issue #543)
 Entity-typed fields that point inside the captured set hold `{localIndex, ARCHIVE_LOCAL_GENERATION}`;
 references outside the set become `NULL_ENTITY` unless `keepExternalReferences` is set. Entry 0 is the root.
 

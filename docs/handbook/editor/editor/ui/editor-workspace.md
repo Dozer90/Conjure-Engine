@@ -17,7 +17,6 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`ui::editor_workspace::attach_target`](editor-workspace/ui-editor-workspace-attach-target.md) |  |
 | [`ui::editor_workspace::panel_instance`](editor-workspace/ui-editor-workspace-panel-instance.md) |  |
 | [`ui::editor_workspace::pending_action`](editor-workspace/ui-editor-workspace-pending-action.md) |  |
 | [`ui::editor_workspace::play_front`](editor-workspace/ui-editor-workspace-play-front.md) |  |
@@ -120,6 +119,12 @@ struct layout_menu_state;
 
 ```cpp
 struct layout_snapshot;
+```
+
+### `ui::model_turns` {#symbol-ui-model-turns}
+
+```cpp
+struct model_turns;
 ```
 
 ### `ui::new_project_form` {#symbol-ui-new-project-form}

@@ -1711,6 +1711,92 @@ TEST_SUITE("editor/command_dispatcher") {
         CHECK_FALSE(std::filesystem::exists(survivor));
     }
 
+    TEST_CASE("history - the scene is clean only on returning to its saved edit") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto guid = editor.create_entity("Original");
+        const auto rename = [&](std::string_view name) {
+            auto request = request_of("entity.rename", rename_args(guid, name), editor.client_id());
+            request.coalesceKey = 17;
+            const auto response = context.dispatcher().dispatch(request);
+            REQUIRE(response.has_value());
+            REQUIRE(response->ok);
+        };
+        rename("Saved");
+        (void) editor.ok("scene.save");
+        const usize saved = context.undo().cursor();
+        REQUIRE_FALSE(context.scene_dirty());
+        SUBCASE("paste and undo clear the close prompt") {
+            const auto copy = editor.ok("entity.copy", core::json::object({{"entities", core::json::array({guid})}}));
+            (void) editor.ok("entity.paste", core::json::object({{"document", copy}}));
+            REQUIRE(context.scene_dirty());
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(context.scene_dirty());
+            (void) editor.ok("scene.close");
+        }
+        SUBCASE("the same drag key cannot overwrite Save and both directions cross it") {
+            rename("Later");
+            REQUIRE(context.undo().cursor() == saved + 1);
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(context.scene_dirty());
+            (void) editor.ok("history.undo");
+            CHECK(context.scene_dirty());
+            (void) editor.ok("history.redo");
+            CHECK_FALSE(context.scene_dirty());
+            (void) editor.ok("history.redo");
+            CHECK(context.scene_dirty());
+        }
+        SUBCASE("the saved row is lost on a different branch at the same depth") {
+            (void) editor.ok("history.undo");
+            rename("Other");
+            REQUIRE(context.undo().cursor() == saved);
+            (void) editor.ok("history.undo");
+            (void) editor.ok("history.redo");
+            CHECK(context.scene_dirty());
+        }
+        SUBCASE("a file step and temporary Play edits keep the document clean") {
+            (void) editor.ok("asset.create_folder", core::json::object({{"path", "textures"}}));
+            (void) editor.ok("play.start");
+            (void) editor.create_entity("Temporary");
+            (void) editor.ok("play.stop");
+            CHECK_FALSE(context.scene_dirty());
+            rename("Later");
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(context.scene_dirty());
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(context.scene_dirty());
+        }
+        SUBCASE("the start of an opened file ceases to match after an eviction") {
+            (void) editor.ok("scene.open", core::json::object({{"path", context.scene_path()}}));
+            context.undo().set_max_depth(1);
+            (void) editor.create_entity("First");
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(context.scene_dirty());
+            (void) editor.ok("history.redo");
+            (void) editor.create_entity("Second");
+            (void) editor.ok("history.undo");
+            CHECK(context.scene_dirty());
+        }
+        SUBCASE("cleared and unrecordable edits stay dirty through later undo") {
+            SUBCASE("clear") {
+                (void) editor.ok("history.clear");
+            }
+            SUBCASE("unrecorded") {
+                const auto value = std::make_shared<i64>(0);
+                add_blob(context.registry(), value);
+                context.undo().set_byte_budget(64 * KIB);
+                REQUIRE(send_allowed(editor, "test.blob", blob_of(100 * KIB)).ok);
+                CHECK(*value == 1);
+            }
+            CHECK(context.scene_dirty());
+            (void) editor.create_entity("Next");
+            (void) editor.ok("history.undo");
+            CHECK(context.scene_dirty());
+            (void) editor.ok("scene.save");
+            CHECK_FALSE(context.scene_dirty());
+        }
+    }
+
     TEST_CASE("regression - code sweep F473 file commands, their undo and redo leave a saved scene clean") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("Saved");

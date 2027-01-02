@@ -1,5 +1,7 @@
 #include "editor/ui/skylight_rows.h"
 
+#include "editor/core/property_display.h"
+
 #include "editor/core/commands/command_support.h"
 #include "editor/core/property_help.h"
 #include "editor/kit/edit_session.h"
@@ -41,29 +43,7 @@
 
 namespace conjure::editor::ui {
     namespace {
-        struct sky_row {
-            std::string_view field = {};
-            std::string_view label = {};
-            std::string_view heading = {};
-        };
-
-        constexpr sky_row SKY_ROWS[] = {
-            {"sunSize", "Size", "Sun"},
-            {"glow", "Glow"},
-            {"colour", "Colour"},
-            {"strength", "Strength"},
-            {"shadows", "Shadows"},
-            {"air", "Air", "Atmosphere"},
-            {"haze", "Haze"},
-            {"ozone", "Ozone"},
-            {"groundColour", "Ground colour"},
-            {"horizonOffset", "Horizon offset"},
-            {"planetRadius", "Planet radius"},
-            {"nightColour", "Colour", "Night"},
-            {"nightStrength", "Strength"},
-            {"dayClock", "Day clock", "Day"},
-            {"dayLength", "Day length"},
-        };
+        using display::SKY_ROWS;
 
         // The sun is local +Y. Along its orbit its height is up.y * cos(t) + along.y * sin(t).
         // At a vertical axis the height is constant, so use world +Z as the noon direction.
@@ -333,11 +313,7 @@ namespace conjure::editor::ui {
             property_draw_context context = {};
             context.field = field;
             context.label = row.label;
-            if (row.field == "planetRadius") {
-                context.numberUnit = "km";
-            } else if (row.field == "dayLength") {
-                context.numberUnit = "min";
-            }
+            context.numberUnit = display::sky_unit(row.field);
             context.help = help::field_text(type, *field);
             context.readOnly = readOnly || field->attributes.readOnly;
             const auto mark = walk.enter_member(field->name);

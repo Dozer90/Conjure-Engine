@@ -18,6 +18,10 @@ kind: header
 | File | Description |
 |---|---|
 | [`brought_scene`](prefab-nested/brought-scene.md) | What <code>bring_scene_to_text</code> did. |
+| [`compared_part`](prefab-nested/compared-part.md) | One end of a comparison. The parent identity distinguishes a reorder from a move between equally named parents. Positions start at one. Component entity fields use the comparison&#x27;s links. |
+| [`comparison_link`](prefab-nested/comparison-link.md) | A reference number common to both sides of the comparison, with its stable path and display name. |
+| [`copy_change`](prefab-nested/copy-change.md) | The part of a comparison to publish or discard. A field addresses one leaf of a set, including an entire list value. For keyed components entry identifies the edit within that same comparison. Resolve a display key again against the current comparison before planning. |
+| [`copy_comparison`](prefab-nested/copy-comparison.md) | The copy against its joined defaults. The count is the banner&#x27;s. Root placement and names are shown separately and inactive changes have no live values to compare. |
 | [`file_change`](prefab-nested/file-change.md) | What a file says about one part of a prefab inside it (&quot;changes&quot;). <code>components</code> has one member per component or off key, each holding exactly one of &quot;set&quot; (the fields that differ), &quot;add&quot; (the whole component, which the inner prefab does not have), &quot;removed&quot; (<code>true</code>) and &quot;list&quot; (the entries of a keyed list, see <code><a href="../ecs/component/keyed-list-hook.html">ecs::keyed_list_hook</a></code>). An off key only takes &quot;add&quot; (off here) or &quot;removed&quot; (on here). |
 | [`file_entity`](prefab-nested/file-entity.md) | An own part of a file (&quot;entities&quot;). <code>components</code> is the object a version 1 file has for an entity, without <code><a href="components/prefab-instance.html">prefab_instance</a></code>, <code><a href="components/prefab-link.html">prefab_link</a></code> and parent; an off key (&quot;name:off&quot;) stands beside its component. |
 | [`file_instance`](prefab-nested/file-instance.md) | A prefab inside a file (&quot;instances&quot;). Name and transform of its root are said here and nowhere else. |
@@ -32,6 +36,7 @@ kind: header
 | [`numbered_reference`](prefab-nested/numbered-reference.md) | What one number in the entity fields of a text stands for. An entity field holds its number the way files write an entity today: as the archive-local entity with that index (<code>ecs::entity::archive_local</code>). |
 | [`old_name`](prefab-nested/old-name.md) | One row of &quot;<code>oldIds</code>&quot;: a name a part had, and the path it got then. <code>was</code> of one id is an id of a file from before version 2 or an own part that went into a prefab, a longer one a path inside this file that a part had before it got a new one. Whoever names a part of this prefab by an old name is led to it (<code>lead_path</code>). A row is never changed once it is written: a part that got a new path twice has two rows, and a name is led from one to the next. An old name that has a row gets no second one. <code>now</code> is the name as the prefabs inside knew the part before their own rows, so each file&#x27;s rows are steps of its own. A copy that ends in a file (unpacked, another prefab, removed) leaves its prefab&#x27;s rows there, under its path. |
 | [`older_match`](prefab-nested/older-match.md) | The result of <code>match_older_file</code> for one archive entry. |
+| [`part_difference`](prefab-nested/part-difference.md) | One part mentioned by the copy. The edit identifies the changed fields, including explicit choices that equal the default. An absent side distinguishes an addition from a removal. An added or removed part speaks for everything below it that came or went with it: those parts have no difference of their own. <code>below</code> names them, without what comes with the prefab of an added copy. |
 | [`part_place`](prefab-nested/part-place.md) | Where a part hangs. |
 | [`planned_prefab`](prefab-nested/planned-prefab.md) | What an Apply or a Create writes: a prefab&#x27;s file, and the open scene&#x27;s text once that file is published. |
 | [`prefab_draft`](prefab-nested/prefab-draft.md) | A prefab open for editing. <code>bytes</code> and <code>tree</code> are the source as read or last saved. Instantiate its archive once in an empty scene with <code>guid_policy::KEEP</code>. <code>kept</code> is the private scene&#x27;s working text, including the versions of its nested copies. Following a copy may change it without changing <code>bytes</code>. |
@@ -46,6 +51,12 @@ kind: header
 | [`written_scene`](prefab-nested/written-scene.md) | A scene&#x27;s text, and what stays with the scene after it. |
 
 ## Enumerations
+
+### `copy_change::operation` {#symbol-copy-change-operation}
+
+```cpp
+enum class operation : u8 { ADD_PART, REMOVE_PART, MOVE, MOVE_OUT, SOURCE, COMPONENT, FIELD, ENABLED };
+```
 
 ### `older_tie` {#symbol-older-tie}
 
@@ -142,6 +153,16 @@ A step on a copy in an open scene that changes only the scene&#x27;s text.
     <a href="../core/types.html#symbol-usize">usize</a> existing);</code></pre></div>
 
 <p>Checks the hierarchy of a proposed addition before loading components. A new copy must fit at its destination without turning into a placeholder. The existing scene does not count against the paste limit.</p>
+
+#### `compare_scene_copy` {#function-compare-scene-copy}
+
+<div class="function-declaration" id="function-compare-scene-copy-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="prefab-nested/copy-comparison.html">copy_comparison</a>&gt; compare_scene_copy(
+    <span class="k">const</span> <a href="scene/scene.html">scene</a> &amp;source,
+    <span class="k">const</span> <a href="prefab-nested/scene-text.html">scene_text</a> &amp;kept,
+    <a href="../ecs/entity/entity.html">ecs::entity</a> root,
+    <span class="k">const</span> <a href="prefab-nested/prefab-lookup.html">prefab_lookup</a> &amp;prefabs);</code></pre></div>
+
+<p>Inspect one connected copy, using the source versions the scene actually shows. No file is read or changed. A missing prefab cannot supply a baseline.</p>
 
 #### `count_scene_changes` {#function-count-scene-changes}
 
@@ -317,7 +338,9 @@ A step on a copy in an open scene that changes only the scene&#x27;s text.
     <span class="k">const</span> <a href="prefab-nested/scene-text.html">scene_text</a> &amp;kept,
     <a href="../ecs/entity/entity.html">ecs::entity</a> root,
     <span class="k">const</span> <a href="prefab-nested/prefab-texts.html">prefab_texts</a> &amp;texts,
-    <span class="k">const</span> <a href="prefab-nested/prefab-lookup.html">prefab_lookup</a> &amp;prefabs);</code></pre></div>
+    <span class="k">const</span> <a href="prefab-nested/prefab-lookup.html">prefab_lookup</a> &amp;prefabs,
+    <span class="k">const</span> <a href="prefab-nested/copy-change.html">copy_change</a> *only = nullptr,
+    <span class="k">bool</span> insidePrefab = false);</code></pre></div>
 
 <p>Plans Apply on the copy rooted at <code>root</code>: the prefab&#x27;s file takes what the scene says about this copy and the parts that hang in it, and the scene&#x27;s text stops saying it. Nothing changes here. Whoever asked writes the file, publishes it, and brings the scene to the text (<code>bring_scene_to_text</code>): a part that changed hands keeps its guid, so it stays the same entity. A part the prefab lost while the scene kept it gets the id it had there. <code>texts</code> finds the files of the prefabs as they are now, which the scene should show: let it follow first. <code>BAD_FORMAT</code> for a scene whose text is from before version 2, and when the new file would not show what the copy shows (the message names the part), <code>INVALID_ENTITY</code> when <code>root</code> is no entity of the scene, <code>NOT_A_PREFAB_INSTANCE</code> when it is no root of a copy, <code>PREFAB_NOT_LOADED</code> while the copy&#x27;s prefab is missing, and <code>HIERARCHY_CYCLE</code> when a prefab that goes along holds the applied one.</p>
 
@@ -343,7 +366,8 @@ A step on a copy in an open scene that changes only the scene&#x27;s text.
     <a href="prefab-nested.html#symbol-scene-step">scene_step</a> step,
     <span class="k">const</span> <a href="prefab-nested/prefab-texts.html">prefab_texts</a> &amp;texts,
     <span class="k">const</span> <a href="prefab-nested/prefab-lookup.html">prefab_lookup</a> &amp;prefabs,
-    <a href="../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> *stoppedBy = nullptr);</code></pre></div>
+    <a href="../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> *stoppedBy = nullptr,
+    <span class="k">const</span> <a href="prefab-nested/copy-change.html">copy_change</a> *only = nullptr);</code></pre></div>
 
 <p>The scene&#x27;s text after <code>step</code> on the copy rooted at <code>root</code>. Nothing changes here: whoever asked brings the scene to the text (<code>bring_scene_to_text</code>), and back to the text of before for an Undo. The step is planned against the prefabs the scene shows, which are the versions its text was joined with: a prefab whose file changed since, or cannot be read any more, changes nothing for the other copies. <code>prefabs</code> finds a prefab the scene was not joined with. <code>texts</code> finds the files of the prefabs, and is asked only by an Unpack while a prefab inside the copy is missing, for what the files change there. <code>BAD_FORMAT</code> for a scene whose text is from before version 2, <code>INVALID_ENTITY</code> when <code>root</code> is no entity of the scene, <code>NOT_A_PREFAB_INSTANCE</code> when it is no root of a copy, and <code>PREFAB_NOT_LOADED</code> while the copy&#x27;s prefab is missing (the scene shows a placeholder); an Unpack also while a prefab inside the copy is missing and a file or the scene holds changes for its parts, or the copy&#x27;s own file cannot be read then; and an Unpack of all while the prefab of any copy that is taken apart is missing. <code>stoppedBy</code>, when given, is set to the prefab that is missing for a <code>PREFAB_NOT_LOADED</code>. <code>HIERARCHY_TOO_DEEP</code> for a Revert that would bring back parts for which the scene has no room where the copy hangs: joined, such a copy would be shown as a missing prefab. A step is planned in one comparison of the scene, however many copies it takes apart.</p>
 

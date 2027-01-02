@@ -7,6 +7,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/math/math_utils.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/entity_label.h"
 
 #include <Jolt/Geometry/Plane.h>
 #include <Jolt/Physics/Body/Body.h>
@@ -225,7 +226,7 @@ bool physics_world::state::create_character(
               LOG_PHYSICS,
               "character limit reached (BODY_LIMIT_REACHED, maxCharacters = {}); entity {} stays pending",
               settings.maxCharacters,
-              target
+              scene::label_of(*world, target)
             );
         }
         // A character that waits has nothing to write the interpolated_transform its component brought, and

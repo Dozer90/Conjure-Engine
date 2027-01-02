@@ -83,7 +83,8 @@ non-`TRANSIENT` component, produced with the type's copy constructor (or `memcpy
 order. Every `entity` field of a reflected component is rewritten: a reference to another member of the set
 becomes a **local index** into the archive, a reference to anything else becomes `NULL_ENTITY`. Set
 `archive_options::keepExternalReferences = true` (editor copy and paste inside one world) to keep outside
-references as they are. `ENTITY_NOT_ALIVE` when a member is dead; `STRUCTURE_LOCKED` while a view is iterating.
+references as they are, and point `archive_options::only` at a `component_mask` to copy only the types it names.
+`ENTITY_NOT_ALIVE` when a member is dead; `STRUCTURE_LOCKED` while a view is iterating.
 
 | Member | Purpose |
 |---|---|
@@ -94,6 +95,7 @@ references as they are. `ENTITY_NOT_ALIVE` when a member is dead; `STRUCTURE_LOC
 | `registry()` | the registry the ids belong to |
 | `validate()` | `ARCHIVE_CORRUPT` when an id is unknown, a payload has the wrong size or a local index points outside the archive |
 | `push_entry(entry)` | appends an entry whose payloads are moved in (loaders and tests) |
+| `reserve(count)` | makes room for that many entries in all |
 
 An archive is shared read-only once it is handed out as `std::shared_ptr<const entity_archive>`. Until then its one
 owner may repair plain data in place through `mutable_component_bytes`: the scene parser writes identity over a
@@ -225,7 +227,8 @@ set; fewer than `SMALL_CAPACITY_WARNING` (8) rows per chunk logs a `WARN` becaus
 | `static result<entity_archive> entity_archive::capture(const world &, span<const entity>, archive_options = {})` | copy out |
 | `struct archive_options { bool keepExternalReferences = false; }` | capture options |
 | `u32 entity_count()` / `span<const archive_entry> entries()` / `span<const byte> component_bytes(u32, component_id)` / `span<byte> mutable_component_bytes(u32, component_id)` / `result<void> validate()` / `void push_entry(archive_entry)` | archive contents |
-| `struct archive_entry { component_mask mask; vector<archive_component> components; }`; `struct archive_component { component_id id; vector<byte> bytes; }` | the entries |
+| `struct archive_entry { component_mask mask; vector<archive_component> components; }`; `struct archive_component { component_id id; component_payload bytes; }` | the entries |
+| `component_payload` | the bytes of one archived component: a small plain value in place, any other object at an address that never changes; move-only, with `copy_of(info, object)` and `plain_copy()` |
 | `result<entity> world::instantiate(shared_ptr<const entity_archive>, command_buffer * = nullptr)` | one copy |
 | `result<void> world::instantiate_batch(shared_ptr<const entity_archive>, span<entity> outRoots, command_buffer * = nullptr)` | many copies |
 | `result<void> write_archive_json(const entity_archive &, json::writer &)` / `result<entity_archive> read_archive_json(const json::value &, const component_registry &)` | archive JSON |

@@ -8,6 +8,7 @@
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -28,8 +29,14 @@
 // (gizmo_hover_colour): ImGuizmo lights every hovered handle in one colour, which the controller sets before each draw
 // from the handle ImGuizmo reported in its last frame. A handle of no single axis (the centre, a screen rotation, a
 // uniform scale) and every handle during play keep the highlight's role.
+//
+// The rings of ROTATE and UNIVERSAL are the editor's own (rotate_rings.h): ImGuizmo's could hardly be taken, nor turned
+// evenly, when seen from their edge. They wear the same style.
 
 namespace conjure::editor::ui {
+
+    class rotate_rings;
+    enum class ring_handle : u8;
 
     /// <summary>
     /// The gizmo's tool: TRANSLATE (Move), ROTATE, SCALE, UNIVERSAL (all three at once; no toolbar button reaches it),
@@ -109,10 +116,12 @@ namespace conjure::editor::ui {
             f32 mSnapTranslate = 0.5f;
             f32 mSnapRotateDegrees = 15.0f;
             f32 mSnapScale = 0.1f;
+            std::unique_ptr<rotate_rings> mRings{};
             std::optional<gizmo_axis> mLitAxis = std::nullopt;     // the axis handle the last draw lit
             bool mDragging = false;
             bool mUseSnap = false;
             bool mOverHandle = false;
+            bool mOverRing = false;         // the handle the last draw was over is a ring
             bool mAwaitRelease = false;     // a drag was ended with the button down: no gizmo until it is released
 
         public:
@@ -185,9 +194,10 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// Snapping and its steps: world units for translate (and universal), degrees for rotate, a factor for
-            /// scale. The defaults are 0.5, 15 and 0.1 with snapping off; the workspace toolbar's Snap toggle and
-            /// step field drive it.
+            /// Snapping and its steps: world units for translate (and universal's arrows and scale handles), degrees
+            /// for rotate (and universal's rings), a factor for scale. The defaults are 0.5, 15 and 0.1 with snapping
+            /// off; the workspace toolbar's Snap toggle and step field drive it. Ctrl, held during a drag, turns it
+            /// round for that long.
             /// </summary>
             void set_snap(bool enabled, f32 translate, f32 rotateDegrees, f32 scale) noexcept;
 
@@ -257,5 +267,11 @@ namespace conjure::editor::ui {
             void begin_drag(editor_context &context);
             [[nodiscard]] bool gather_selection(editor_context &context);
             void apply_axis_style(gizmo_highlight highlight, bool wasOver);
+            void draw_rings(
+              const math::vec2 &rectMin,
+              const math::vec2 &rectSize,
+              gizmo_highlight highlight,
+              std::optional<ring_handle> over
+            );
     };
 }

@@ -47,6 +47,29 @@ TEST_SUITE("editor/selection_set") {
         CHECK(selection.empty());
     }
 
+    TEST_CASE("selection_set - bulk removal keeps survivor order and emits once for a lost primary") {
+        selection_set selection = {};
+        const std::array<core::uuid, 5> selected = {
+          make_guid(4), make_guid(5), make_guid(2), make_guid(1), make_guid(3)
+        };
+        selection.set(selected);
+        int changes = 0;
+        core::event_subscription token = selection.on_changed().subscribe([&changes]() {
+            ++changes;
+        });
+        const std::array<core::uuid, 5> gone = {
+          make_guid(5), make_guid(3), make_guid(1), make_guid(3), make_guid(9)
+        };
+        selection.remove(gone);
+        selection.remove(gone);
+        CHECK(changes == 1);
+        REQUIRE(selection.size() == 2);
+        CHECK(selection.guids()[0] == make_guid(2));
+        CHECK(selection.guids()[1] == make_guid(4));
+        CHECK(selection.primary() == make_guid(2));
+        token.release();
+    }
+
     TEST_CASE("selection_set - lookups counts every contains, by guid or by entity, for the per-frame budgets") {
         selection_set selection = {};
         CHECK(selection.lookups() == 0);

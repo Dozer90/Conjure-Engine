@@ -350,7 +350,7 @@ namespace older_test {
                 row.path = match.path;
                 if (match.tie == older_tie::OWN) {
                     CHECK_FALSE(wanted.contains(label));
-                    CHECK(row.path.ids == std::vector{part.guid});
+                    CHECK(row.path == scene::prefab_path{{part.guid}});
                 } else {
                     row.originPrefab = origin(file, match);
                     REQUIRE(files.contains(row.originPrefab));
@@ -360,7 +360,7 @@ namespace older_test {
                 }
                 // A containing file may still carry the part's old id or a unique older link.
                 if (file.prefab && i != 0) {
-                    if (row.path.ids != std::vector{part.guid}) {
+                    if (row.path != scene::prefab_path{{part.guid}}) {
                         tree->oldIds.push_back({{{part.guid}}, row.path});
                     }
                     if (!part.link.is_null() && links[part.link] == 1 && !guids.contains(part.link)) {

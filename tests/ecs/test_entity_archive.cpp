@@ -638,6 +638,91 @@ TEST_SUITE("ecs/entity_archive") {
         guard.check();
     }
 
+    TEST_CASE("component_payload - a small plain value lies in it, and any other object keeps its address") {
+        tracked::reset_counters();
+        ecs_fixture fixture = {};
+        CONJURE_REQUIRE_OK(fixture.registry.register_component<huge_component>());
+        const component_registry &registry = fixture.registry;
+        const position place = {1.0f, 2.0f, 3.0f};
+        component_payload small = component_payload::copy_of(registry.info(fixture.id<position>()), &place);
+        CHECK(small.size() == sizeof(position));
+        CHECK(small.outside_size() == 0);
+        component_payload taken(std::move(small));
+        CHECK(small.empty());
+        CHECK(taken.outside_size() == 0);
+        position read = {};
+        std::memcpy(&read, taken.data(), sizeof(read));
+        CHECK(read == place);
+
+        // Too large, aligned too strictly, or not plain: each has storage that stays where it is.
+        const huge_component huge = {};
+        const component_payload large = component_payload::copy_of(registry.info(fixture.id<huge_component>()), &huge);
+        CHECK(large.outside_size() == sizeof(huge_component));
+        const wide_component wide = {};
+        CHECK(
+          component_payload::copy_of(registry.info(fixture.id<wide_component>()), &wide).outside_size() ==
+          sizeof(wide_component)
+        );
+        component_info strict = {};
+        strict.size = 32;
+        strict.alignment = 16;
+        strict.flags = component_flags::TRIVIAL;
+        CHECK(component_payload::zeroed(strict).outside_size() == 32);
+        strict.alignment = 8;
+        CHECK(component_payload::zeroed(strict).outside_size() == 0);
+        const component_info &name = registry.info(fixture.id<name_component>());
+        const name_component text{"short"};         // some libraries keep such a text inside the string itself
+        component_payload object = component_payload::copy_of(name, &text);
+        const std::byte *address = object.data();
+        component_payload assigned = {};
+        assigned = std::move(object);
+        CHECK(object.empty());
+        REQUIRE(assigned.data() == address);
+        CHECK(reinterpret_cast<const name_component *>(assigned.data())->value == "short");
+        name.ops.destruct(assigned.data(), 1);
+        const component_info &counted = registry.info(fixture.id<tracked>());
+        const tracked one(7);
+        component_payload count = component_payload::copy_of(counted, &one);
+        CHECK(count.outside_size() == sizeof(tracked));
+        CHECK(tracked::live() == 2);
+        counted.ops.destruct(count.data(), 1);
+        CHECK(tracked::live() == 1);
+
+        // A plain copy has bytes of its own on both sides of the limit.
+        for (const component_payload *source : {&std::as_const(taken), &large}) {
+            const component_payload copy = source->plain_copy();
+            REQUIRE(copy.size() == source->size());
+            CHECK(copy.data() != source->data());
+            CHECK(copy.outside_size() == source->outside_size());
+            CHECK(std::memcmp(copy.data(), source->data(), copy.size()) == 0);
+        }
+        taken.clear();
+        CHECK(taken.empty());
+        taken.resize(3);
+        CHECK(taken.size() == 3);
+        CHECK(taken.outside_size() == 3);
+        CHECK(taken.data()[2] == std::byte{0});
+    }
+
+    TEST_CASE("entity_archive - a capture of some types leaves every other one out") {
+        ecs_fixture fixture = {};
+        const linked_set set = make_linked_set(fixture);
+        const component_mask only = fixture.mask<entity_link, player_tag>();
+        archive_options options = {};
+        options.only = &only;
+        const core::result<entity_archive> captured = entity_archive::capture(fixture.world, set.captured, options);
+        CONJURE_REQUIRE_OK(captured);
+        const entity_archive &archive = captured.value();
+        CONJURE_CHECK_OK(archive.validate());
+        REQUIRE(archive.entity_count() == 3);
+        CHECK(archive.entries()[0].mask == fixture.mask<entity_link>());
+        CHECK(archive.entries()[1].mask == fixture.mask<entity_link>());
+        CHECK(archive.entries()[2].mask == fixture.mask<entity_link, player_tag>());
+        CHECK(archive.component_bytes(0, fixture.id<position>()).empty());
+        // What it captures is led to the entries all the same.
+        CHECK(read_entity(archive.component_bytes(1, fixture.id<entity_link>()), 0) == entity::archive_local(2));
+    }
+
     TEST_CASE("entity_archive - transient components are not captured") {
         ecs_fixture fixture = {};
         world &world = fixture.world;

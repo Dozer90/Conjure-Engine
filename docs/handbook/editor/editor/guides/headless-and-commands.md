@@ -350,7 +350,7 @@ A `command_descriptor` is `name`, `title` (what a person reads in the AI Session
 `command_invocation` (context, args, clientId, an `async_reply` for `ASYNC` commands) and returns a `command_outcome`:
 `result`, the `inverse` (mandatory for `MUTATES` without `NO_UNDO`; `skipRecording` when nothing undoable happened,
 which for a scene command also leaves the revision and the unsaved mark alone), an
-optional normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (139);
+optional normalised `replay` and an undo `label`. `builtin_command_count()` gives the built-in count (149).
 `command_registry` adds, finds, lists (`names()`, `closest_names(name, count)` for `didYouMean`, empty for a name over
 128 bytes) and describes commands (`describe_all` is `editor.schema`; `schema_hash()` the `schemaHash`, recomputed on
 first use after a change).

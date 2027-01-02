@@ -5,6 +5,7 @@
 
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/api.h"
+#include "conjure/core/containers/small_vector.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/result.h"
@@ -96,7 +97,7 @@ namespace conjure::scene {
     /// a field says "none" (no parent, at the start). Ordered id by id, which is the order files are sorted in.
     /// </summary>
     struct prefab_path {
-        std::vector<core::uuid> ids = {};
+        core::small_vector<core::uuid, 3> ids = {};        // a scene with a prefab inside a prefab needs three
 
         [[nodiscard]] bool operator==(const prefab_path &) const = default;
         [[nodiscard]] auto operator<=>(const prefab_path &) const = default;
@@ -778,6 +779,23 @@ namespace conjure::scene {
     };
 
     /// <summary>
+    /// The part of a comparison to publish or discard. A field addresses one leaf of a set, including
+    /// an entire list value. For keyed components entry identifies the edit within that same comparison.
+    /// Resolve a display key again against the current comparison before planning.
+    /// </summary>
+    struct copy_change {
+        enum class operation : u8 { ADD_PART, REMOVE_PART, MOVE, MOVE_OUT, SOURCE, COMPONENT, FIELD, ENABLED };
+
+        prefab_path part = {};
+        operation action = operation::COMPONENT;
+        std::string component = {};
+        std::string field = {};
+        std::optional<usize> entry = {};
+        // ADD_PART and REMOVE_PART: the parts below it that came or went with it (part_difference::below).
+        std::vector<prefab_path> below = {};
+    };
+
+    /// <summary>
     /// A step on a copy in an open scene that changes only the scene's text.
     /// </summary>
     enum class scene_step : u8 {
@@ -811,7 +829,8 @@ namespace conjure::scene {
       scene_step step,
       const prefab_texts &texts,
       const prefab_lookup &prefabs,
-      assets::asset_id *stoppedBy = nullptr
+      assets::asset_id *stoppedBy = nullptr,
+      const copy_change *only = nullptr
     );
 
     /// <summary>
@@ -843,7 +862,9 @@ namespace conjure::scene {
       const scene_text &kept,
       ecs::entity root,
       const prefab_texts &texts,
-      const prefab_lookup &prefabs
+      const prefab_lookup &prefabs,
+      const copy_change *only = nullptr,
+      bool insidePrefab = false
     );
 
     /// <summary>
@@ -894,6 +915,68 @@ namespace conjure::scene {
     /// are plan_scene_step's, without the ones for a missing prefab: a placeholder has no changes to count.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<u32> count_scene_changes(
+      const scene &source,
+      const scene_text &kept,
+      ecs::entity root,
+      const prefab_lookup &prefabs
+    );
+
+    /// <summary>
+    /// One end of a comparison. The parent identity distinguishes a reorder from a move between
+    /// equally named parents. Positions start at one. Component entity fields use the comparison's links.
+    /// </summary>
+    struct compared_part {
+        std::string name = {};
+        std::string hierarchy = {};
+        prefab_path parent = {};
+        std::string parentName = {};
+        std::string parentHierarchy = {};
+        assets::asset_id prefab = {};
+        u32 position = 0;
+        core::json::document components = {};
+    };
+
+    /// <summary>
+    /// One part mentioned by the copy. The edit identifies the changed fields, including explicit
+    /// choices that equal the default. An absent side distinguishes an addition from a removal.
+    /// An added or removed part speaks for everything below it that came or went with it: those parts have no
+    /// difference of their own. 'below' names them, without what comes with the prefab of an added copy.
+    /// </summary>
+    struct part_difference {
+        file_change edit = {};
+        std::vector<prefab_path> below = {};
+        std::optional<compared_part> inherited = {};
+        std::optional<compared_part> current = {};
+        bool movedOut = false;
+    };
+
+    /// <summary>
+    /// A reference number common to both sides of the comparison, with its stable path and display name.
+    /// </summary>
+    struct comparison_link {
+        u32 number = 0;
+        prefab_path path = {};
+        std::string hierarchy = {};
+        bool local = false;
+    };
+
+    /// <summary>
+    /// The copy against its joined defaults. The count is the banner's. Root placement and names are
+    /// shown separately and inactive changes have no live values to compare.
+    /// </summary>
+    struct copy_comparison {
+        prefab_path root = {};
+        std::string sourceName = {};
+        u32 count = 0;
+        std::vector<part_difference> parts = {};
+        std::vector<comparison_link> links = {};
+    };
+
+    /// <summary>
+    /// Inspect one connected copy, using the source versions the scene actually shows. No file is read
+    /// or changed. A missing prefab cannot supply a baseline.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<copy_comparison> compare_scene_copy(
       const scene &source,
       const scene_text &kept,
       ecs::entity root,

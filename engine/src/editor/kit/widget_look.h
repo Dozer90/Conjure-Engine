@@ -197,7 +197,7 @@ namespace conjure::editor::kit::detail {
 
     /// <summary>
     /// The options of a field: passive (the field runs its own activation: a click starts an edit, ButtonBehavior
-    /// would end it on release), hovered, and focusable by keyboard navigation.
+    /// would end it on release), hovered, focusable by keyboard navigation, and open for typing when Tab reaches it.
     /// </summary>
     [[nodiscard]] widget_options field_options(widget_kind kind) noexcept;
 

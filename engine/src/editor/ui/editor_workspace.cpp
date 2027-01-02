@@ -9,6 +9,7 @@
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/new_project_form.h"
 #include "editor/ui/own_layouts.h"
+#include "editor/ui/panels/model_preview.h"
 #include "editor/ui/panels/priority_list.h"
 #include "editor/ui/prefab_screen.h"
 #include "editor/ui/safe_mode_bar.h"
@@ -47,10 +48,15 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 
+#include "conjure/core/clock.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/scene/scene.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/renderer/renderer.h"
+#endif
 
 #include <algorithm>
 #include <format>
@@ -253,9 +259,9 @@ namespace conjure::editor::ui {
             if (entry.name != name) {
                 return false;
             }
-            if (name.starts_with(asset_properties_panel::PICTURE_PREFIX)) {
+            if (asset_properties_panel::file_tab(name)) {
                 entry.panel->set_open(false);
-                mRetiringPictures.push_back(std::move(entry.panel));
+                mRetiringFiles.push_back(std::move(entry.panel));
             }
             return true;
         });
@@ -317,20 +323,67 @@ namespace conjure::editor::ui {
         if (!preview) {
             sync_module_panels(context);
         }
-        for (const auto &panel : mRetiringPictures) {
+        for (const auto &panel : mRetiringFiles) {
             panel->update(context);
             (void) mDockChrome.close(panel->chrome());
         }
-        mRetiringPictures.clear();
+        mRetiringFiles.clear();
+        // preview_world replaces extraction for every submitted view. Reserve a
+        // frame before Scene, Game, or the prefab can submit. Captures go first.
+        for (auto &entry : mInstances) {
+            if (entry.name.starts_with(asset_properties_panel::MODEL_PREFIX)) {
+                entry.panel->update(context);
+                if (!mModels) {
+                    mModels = std::make_unique<model_turns>();
+                }
+            }
+        }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (mModels) {
+            auto *scene = dynamic_cast<viewport_panel *>(find_panel("viewport"));
+            auto *game = dynamic_cast<game_panel *>(find_panel("game"));
+            const bool level = (scene && scene->is_open() && scene->mDrawnSinceUpdate) ||
+              (game && game->is_open() && game->mDrawnSinceUpdate);
+            auto claim = level ? picture_claim::SHARE : picture_claim::NONE;
+            if (preview) {
+                const bool movingModel = std::ranges::any_of(mInstances, [](const panel_instance &entry) {
+                    const auto *panel = dynamic_cast<const asset_properties_panel *>(entry.panel.get());
+                    return panel && panel->dragging_model();
+                });
+                claim = mPrefabScreen ? mPrefabScreen->claim_picture(context, movingModel) : picture_claim::RESERVE;
+            }
+            const bool busy = context.screenshots().pending_count() || !context.renderer() ||
+              !context.renderer()->submitted_views().empty();
+            const bool held = mModels->choose(busy ? 0 : mInstances.size(), claim,
+              core::default_clock().now_seconds(), [&](usize index) {
+                  const auto &entry = mInstances[index];
+                  if (!entry.name.starts_with(asset_properties_panel::MODEL_PREFIX)) {
+                      return false;
+                  }
+                  auto *panel = dynamic_cast<asset_properties_panel *>(entry.panel.get());
+                  return panel && panel->submit_model(context);
+              });
+            if (mPrefabScreen) {
+                mPrefabScreen->hold_picture(held);
+            }
+            if (scene) {
+                scene->mHoldPicture = held;
+            }
+            if (game) {
+                game->mHoldPicture = held;
+            }
+        }
+#endif
         // Leave level updates (including the Scene and Game cameras) alone while viewing a prefab.
         for (panel_instance &entry : mInstances) {
-            if (!preview || entry.name.starts_with(asset_properties_panel::PICTURE_PREFIX)) {
+            if (!entry.name.starts_with(asset_properties_panel::MODEL_PREFIX) &&
+              (!preview || asset_properties_panel::file_tab(entry.name))) {
                 entry.panel->update(context);
             }
         }
-        // A picture belongs to this session. Release its jobs and pages in update before retiring the tab.
+        // Release preview jobs, textures and voices before retiring a session-only file tab.
         std::erase_if(mInstances, [this](const panel_instance &entry) {
-            if (entry.panel->is_open() || !entry.name.starts_with(asset_properties_panel::PICTURE_PREFIX)) {
+            if (entry.panel->is_open() || !asset_properties_panel::file_tab(entry.name)) {
                 return false;
             }
             (void) mDockChrome.close(entry.panel->chrome());

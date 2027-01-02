@@ -69,6 +69,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">m<wbr>Editing<wbr>Prefab</code></td><td><code class="signature"><a href="../editor-context.html">prefab_view</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEditingWork</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEditQueries</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-context.html">edit_<wbr>queries</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>End<wbr>Listening</code></td><td><code class="signature"><a href="../../../engine/core/event/event.html">core::event</a>&lt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEngine</code></td><td><code class="signature"><a href="../../../engine/engine/application/application.html">engine::application</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mEvents</code></td><td><code class="signature"><a href="../event-broadcaster/event-broadcaster.html">event_broadcaster</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mExamples</code></td><td><code class="signature"><span class="k">mutable</span> std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../example-packs/example-packs.html">example_<wbr>packs</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -125,8 +126,10 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mSceneToken</code></td><td><code class="signature"><a href="../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">core::<wbr>uuid::<wbr>generate()</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScreenshots</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../screenshot-service/screenshot-service.html">screenshot_<wbr>service</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Compile<wbr>Token</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">void</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mScriptDrag</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../editor-context.html">script_<wbr>attachment</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Prompt</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-context.html">script_<wbr>move_<wbr>offer</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Prompt<wbr>Enabled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Request</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../editor-context.html">script_<wbr>attachment</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScripts</code></td><td><code class="signature"><a href="../editor-context.html">script_build</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSelection</code></td><td><code class="signature"><a href="../selection-set/selection-set.html">selection_set</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -612,6 +615,12 @@ class CONJURE_API editor_context
 
 <p>After a successful move, Undo, or Redo, before the Assets panel next lists folders.</p>
 
+#### `on_end_listening` {#function-on-end-listening}
+
+<div class="function-declaration" id="function-on-end-listening-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/event/event.html">core::event</a>&lt;&gt; &amp;on_end_listening() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Stop listening to editor previews before the game&#x27;s scripts start or the mixer goes away.</p>
+
 #### `open_prefab` {#function-open-prefab}
 
 <div class="function-declaration" id="function-open-prefab-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; open_prefab(
@@ -795,7 +804,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-scene-dirty-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> scene_dirty() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when the open scene differs from its file. A successful undoable mutation that is not <code>ON_DISK</code> marks it dirty (an <code>ON_DISK</code> command changes the project&#x27;s files, not the scene); <code>history.undo</code> and <code>history.redo</code> do so through the commands they dispatch; <code>NO_UNDO</code> commands (<code>scene.save</code>, <code>scene.new</code>, ...) manage the flag themselves; <code>play.stop</code> puts back the flag of before play, or sets it after a failed restore or when pinned values were applied.</p>
+<p>True when the open scene differs from its file. A successful undoable mutation that is not <code>ON_DISK</code> marks it dirty (an <code>ON_DISK</code> command changes the project&#x27;s files, not the scene); Undo and Redo clear the mark on returning to the saved step. <code>NO_UNDO</code> commands (<code>scene.save</code>, <code>scene.new</code>, ...) manage the flag themselves; <code>play.stop</code> puts back the flag of before play, or sets it after a failed restore or when pinned values were applied.</p>
 
 #### `scene_edits` {#function-scene-edits}
 
@@ -847,11 +856,23 @@ class CONJURE_API editor_context
 
 <p>True while a <code>script.compile</code> runs: its task holds the token registered with <code>set_script_compile_token</code>, and the token expires when the task finishes or is dropped.</p>
 
+#### `script_drag` {#function-script-drag}
+
+<div class="function-declaration" id="function-script-drag-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;<a href="../editor-context.html">script_attachment</a>&gt; &amp;script_drag() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The document, selection and source at the start of a script drag.</p>
+
 #### `script_move_prompt` {#function-script-move-prompt}
 
 <div class="function-declaration" id="function-script-move-prompt-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../editor-context.html">script_move_offer</a> *script_move_prompt() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>What the window offers to move; <code>null</code> when it asks nothing.</p>
+
+#### `script_request` {#function-script-request}
+
+<div class="function-declaration" id="function-script-request-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;<a href="../editor-context.html">script_attachment</a>&gt; &amp;script_request() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>A script choice or refusal waiting for the workspace to show its prompt.</p>
 
 #### `scripting` {#function-scripting}
 

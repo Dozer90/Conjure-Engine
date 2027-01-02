@@ -12,6 +12,7 @@
 #include "conjure/engine/engine_time.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/entity_label.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scripting/script_host.h"
 
@@ -862,7 +863,7 @@ u32 conjure::bindings::detail::apply_pending_fixups() noexcept {
             CONJURE_LOG_WARN(
               LOG_BINDINGS,
               "deferred scene fixup on entity {} refused by the scene: {} (the request already returned success)",
-              fixup.entity,
+              scene::label_of(world, fixup.entity),
               outcome.get_error().to_string()
             );
             continue;

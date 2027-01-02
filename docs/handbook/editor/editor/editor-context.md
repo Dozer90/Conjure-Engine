@@ -204,6 +204,12 @@ class renderer;
 class scene_autosave;
 ```
 
+### `script_attachment` {#symbol-script-attachment}
+
+```cpp
+struct script_attachment;
+```
+
 ### `script_build` {#symbol-script-build}
 
 ```cpp
@@ -434,6 +440,7 @@ For the distinction between the running host, a pending compile, and the build o
 <a id="renderer"></a>
 <a id="script_runtime"></a>
 <a id="structs-and-types"></a>
+<a id="symbol-ui-script-attachment"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>
 <a id="type_registry"></a>
