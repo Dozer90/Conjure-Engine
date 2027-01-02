@@ -305,6 +305,7 @@ namespace conjure::editor {
                 }
             }
             settings.recompileScriptsAfterUi = root["recompileScriptsAfterUi"].as_bool(true);
+            settings.scaleLock = root["scaleLock"].as_bool(false);
             settings.pictureChecker = root["pictureChecker"].as_bool(true);
             settings.pictureFrames = root["pictureFrames"].as_bool(true);
             settings.showOnPlay = root["showOnPlay"].as_bool(true);
@@ -462,6 +463,9 @@ namespace conjure::editor {
             // Rebuilding an unchanged list would lose shapes and keys only a newer editor knows.
             if (settings.previews != original.previews) {
                 write_previews(document, settings.previews);
+            }
+            if (settings.scaleLock || document.root().contains("scaleLock")) {
+                document.set("scaleLock", settings.scaleLock);
             }
             if (!settings.pictureChecker || document.root().contains("pictureChecker")) {
                 document.set("pictureChecker", settings.pictureChecker);

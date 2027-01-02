@@ -37,6 +37,7 @@ namespace conjure::editor::ui {
         u8 axes = 0;
         u8 mixed = 0;
         bool differs = false;
+        bool proportional = false;                      // the other numbers keep their proportions to the edited one
         const core::reflect::enum_info *flags = nullptr;    // whose names the value is stored as; a script's are a
                                                             // number, and their names end with the row
         i64 mixedFlags = 0;

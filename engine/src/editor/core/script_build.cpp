@@ -29,6 +29,7 @@
     #include "conjure/engine/engine_context.h"
     #include "conjure/engine/export.h"
     #include "conjure/engine/project.h"
+    #include "conjure/scene/entity_label.h"
     #include "conjure/scene/scene.h"
     #include "conjure/scripting/script_component.h"
     #include "conjure/scripting/script_host.h"
@@ -1273,7 +1274,10 @@ namespace conjure::editor {
         for (const auto &[hash, lost] : missing) {
             mToldMissing.insert(hash);
             const std::string &name = section(hash, {}).name;
-            const std::string_view object = mContext->scene().name_of(lost.first).view();
+            core::log_label object = scene::name_label_of(mContext->world(), lost.first);
+            if (mContext->scene().name_of(lost.first).view().empty()) {
+                object.text = "unnamed object";
+            }
             const std::string others = lost.objects == 1 ? "" :
               std::format(" and {} more {}", lost.objects - 1, lost.objects == 2 ? "object" : "objects");
             CONJURE_LOG_WARN(
@@ -1281,7 +1285,7 @@ namespace conjure::editor {
               "Missing Script: {} on '{}'{}. No script in {}/ declares this class. "
               "Select one of them and use Locate or Remove.",
               name.empty() ? "unknown class" : name,
-              object.empty() ? "unnamed object" : object,
+              object,
               others,
               mAssetsFolder
             );

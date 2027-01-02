@@ -311,7 +311,9 @@ above 4096 entities), then keeps rows with a matching descendant. `selection_set
 ### 2.6 Console buffer
 
 `console_buffer` is a fixed ring (65,536 entries, 16 MiB text) fed by a `core::log::sink` registered
-at startup. Entries: `{seq, frame, level, category string_id, text offset/length}`. Both the console
+at startup. Entries: `{seq, frame, level, category string_id, text offset/length, subject}`. The subject is the
+scene id of the object the message is about (`core::log_subject`, #554), which the log macros take from a
+`core::log_label` among the message's arguments; `scene::label_of` makes one. Both the console
 panel and the `log` event / `console.read` command read from it on the main thread. The sink is
 called from any thread, so the ring is guarded by a `std::mutex` (writes are a memcpy; the lock is
 never held across allocation).
@@ -970,6 +972,26 @@ the outer one wins, as it is drawn over it. A ring seen from less than about 17 
 pointer's way along it: pixels along the ring's tangent where it was taken, over its size in pixels. Every other ring
 turns with the pointer's angle on the ring's plane. Snapping counts from where the drag began. In the combined tool,
 the arrows and scale handles go before the rings.
+
+The handles of the Scale tool are the editor's own too (#553, `engine/src/editor/ui/scale_handles.h`), in the same style
+and on the object's own axes: ImGuizmo has no handle that scales two axes. They have the size of the Move tool's.
+
+- A line for each axis scales that axis, a square for each two axes scales both alike, and the centre scales all three.
+  Each axis points to the side that looks longer. A line seen from its end and a square seen from its edge are hidden.
+- The pointer takes the centre first, then the nearest line within 8 pixels (at 100 %), then the square it is in.
+- The place where a line or a square was taken stays under the pointer, so half a line more is half as much again. A
+  drag from the centre counts along the picture's diagonal, up and to the right. No scale goes below a thousandth of
+  what it was.
+- Snapping counts in steps from 1, where the drag began.
+
+`scaleLock` (3.15) keeps the proportions. While it is on, one line with a square at its end takes the place of all
+others but the centre and scales all three axes. The Scale row of the Inspector has its button at the end of the label.
+An edit of one number there, typed, calculated, or dragged, scales the two others alike, for each selected object by its
+own ratio and as one undo step. A number that was 0 has no ratio: the others stay as they are. A drag counts from where
+it began, so one through 0 comes back. Alt turns the lock round for as long as it is held, also in the middle of a drag.
+A drag that began on the locked line or the centre has no axis of its own and goes on scaling all three.
+Over a handle of this tool, Alt + left button therefore scales; everywhere else it orbits (3.8). The combined tool, which
+only code can choose, keeps ImGuizmo's scale handles and knows no lock.
 
 As built (2026-12-09, editor UX round 2, #249): the `component.set_many` of a drag frame sets only the transform
 members that frame changed, `transform.position`, `transform.rotation` or `transform.scale` each on its own. A move
@@ -1932,6 +1954,12 @@ As built (2026-12-28), what the first games asked for:
   Portrait and Landscape ticks. The full model and orientation identify each choice even when dimensions coincide.
 - **Console** (#489). Levels is a list of check boxes, Info and above at first. Group duplicates, on at first, shows
   equal lines as one with a count, at the place of the latest. Both are kept per user; the category filter is not.
+  A click selects a row and Ctrl+C copies its message. A double click leads to what the message is about (#554,
+  `core/message_target`): its subject first, then an object its text names by number and name ("entity 2:1
+  (Sphere)"), then a file or folder it names by path. An object is selected and framed in the Scene view, a file shown
+  in Assets, and neither is an Undo step. The number in a text is good until the scene is built anew; after that the
+  name finds the object if only one has it. A row whose object or file is gone says so at its end until the next
+  click. Over an open prefab, a scene's object waits for Back.
 - **AI Session** (#498; `panels/session_actions`). One row for each request with its time, what it does, to what, and
   how it ended. A row opens to the command and its reply as JSON, each with Copy, and a batch to its commands. The
   newest 500 are kept. The footer says whether the server runs, its port, and the number of agents.
@@ -2081,6 +2109,8 @@ As built (2026-11-16; additions to this design):
 - `assetsView` (amended 2026-12-23, #183) is the Assets panel's view, `"list"` or `"tiles"`. A member that names no view
   gives the list and does not make the file invalid. A click on List or Tiles writes that key alone; the member is in
   the file once a person has chosen the tiles. Runs that write no widths write no view.
+- `scaleLock` (added 2027-01-03, #553) keeps the proportions of a scale (3.9). It is `false` at first, in the file only
+  once a person has pressed the lock, and written at the press.
 - `boxSelection` (added 2026-12-25, #381) is what a box drawn in the Scene view selects (3.8): `"encompass"`, the
   default, `"origin"`, or `"intersect"`. The Scene View page in Preferences offers the three and sends the choice
   through `editor.preferences.set`. A member that names no style gives Encompass and does not make the file invalid. The

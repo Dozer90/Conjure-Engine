@@ -43,6 +43,7 @@ struct property_values
 <tr><td>public</td><td><code class="signature">priorityList</code></td><td><code class="signature">std::string *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">reset</code></td><td><code class="signature">std::<wbr>function&lt;<wbr><span class="k">void</span>(<span class="k">const</span> <a href="ui-property-field.html">property_<wbr>field</a> &amp;field)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">rotation<wbr>Default</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">VALUE_<wbr>FORM_<wbr>ANGLES</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">scaleLock</code></td><td><code class="signature"><a href="ui-proportion-lock.html">proportion_lock</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">selection</code></td><td><code class="signature"><a href="../property-drawer.html">inspector_values</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
 </table>

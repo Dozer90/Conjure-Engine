@@ -836,7 +836,7 @@ to 65536 (the limits of the undo history), `warnUnrecorded` (ask before a change
 dragged widths, `valueForms` with `rotationForm` and `colourForm` how the Inspector shows a value, `assetsView` the
 Assets panel's `list` or `tiles`, `boxSelection` what a box in the Scene view selects: `intersect`, `origin` or
 `encompass`, and the panels' check boxes `consoleLevels`, `groupDuplicates`, `showOnPlay`, `checkGameStartup`,
-`recompileScriptsAfterUi`, and `matchGameExposure`). Loading never fails (defaults plus one WARN for a file it cannot use); every change is
+`recompileScriptsAfterUi`, `scaleLock`, and `matchGameExposure`). Loading never fails (defaults plus one WARN for a file it cannot use); every change is
 `update_user_settings`, an atomic read-modify-write that keeps unknown members, copies an unusable file to
 `editor_settings.json.bak` first and never writes over an unreadable one, because several editors share the file.
 `editor_application::boot_engine` resolves the folder (`user_config_directory_for`: `--user-config`, else

@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -235,6 +236,66 @@ namespace conjure::editor::ui {
                 return false;
             }
             return before != after;
+        }
+
+        /// <summary>
+        /// Scales the other numbers as the 'edited' one went from 'before' to 'after'. One that was 0, or is no
+        /// number, has no proportion to them.
+        /// </summary>
+        void keep_proportions(std::span<const f32> before, std::span<f32> after, usize edited) noexcept {
+            const f64 ratio = static_cast<f64>(after[edited]) / static_cast<f64>(before[edited]);
+            for (usize index = 0; index < after.size(); ++index) {
+                if (index != edited) {
+                    after[index] = std::isfinite(ratio) ? static_cast<f32>(static_cast<f64>(before[index]) * ratio) :
+                                                          before[index];
+                }
+            }
+        }
+
+        /// <summary>
+        /// Lets the lock of a scale's row act on what its fields did in this frame. Within a drag everything counts
+        /// from its start: no rounding adds up, a scale dragged through 0 comes back, and a lock switched off in the
+        /// middle of it gives the other numbers back.
+        /// </summary>
+        void follow_lock(
+          proportion_lock &lock,
+          const kit::edit_result &step,
+          std::span<const f32> before,
+          std::span<f32> after
+        ) noexcept {
+            u64 drag = kit::drag_of_frame();
+            if (drag == 0 && lock.held && !step.committed && !step.cancelled && lock.on != lock.wasOn) {
+                kit::report_drag(false);        // the pointer rests, and the lock alone changes the numbers
+                drag = lock.drag;
+            }
+            if (step.committed || step.cancelled) {
+                lock.held = false;
+            }
+            if (drag == 0 || drag != lock.drag) {
+                const auto moved = std::ranges::mismatch(before, after, [](f32 left, f32 right) {
+                    return !float_moved(left, right);
+                });
+                if (moved.in2 == after.end()) {
+                    return;
+                }
+                lock.drag = drag;
+                lock.held = drag != 0 && !step.committed;
+                lock.edited = static_cast<usize>(moved.in2 - after.begin());
+                std::ranges::copy(before, lock.start.begin());
+            }
+            lock.wasOn = lock.on;
+            if (!std::isfinite(after[lock.edited])) {
+                return;
+            }
+            if (lock.on) {
+                keep_proportions(lock.start, after, lock.edited);
+                return;
+            }
+            for (usize index = 0; index < after.size(); ++index) {
+                if (index != lock.edited) {
+                    after[index] = lock.start[index];
+                }
+            }
         }
 
         /// <summary>
@@ -1209,7 +1270,13 @@ namespace conjure::editor::ui {
                 if (context.edit != nullptr) {
                     context.edit->describe(props);
                 }
+                if (context.edit != nullptr) {
+                    context.edit->proportional = context.proportions != nullptr && context.proportions->on;
+                }
                 step = kit::vector_field(key, components, props, bounds);
+                if (context.proportions != nullptr) {
+                    follow_lock(*context.proportions, step, std::span(before).first(components.size()), components);
+                }
             }
             if (context.edit != nullptr) {
                 context.edit->record(step, components);
@@ -1732,11 +1799,19 @@ namespace conjure::editor::ui {
             auto part = shown_as(value.root(), edit.form, false, memory, edit.primary);
             const selection_channels input = edit.form == representation::HSV ?
               selection_channels{edit.hsv.h, edit.hsv.s, edit.hsv.v, edit.entered[3]} : edit.entered;
-            for (usize i = 0; i < value.root().size(); ++i) {
+            const usize count = value.root().size();
+            const selection_channels before = part;
+            for (usize i = 0; i < count; ++i) {
                 if ((edit.axes & (1u << i)) != 0) {
                     shown[i] = input[i];
                     part[i] = input[i];
                 }
+            }
+            if (edit.proportional && std::has_single_bit(edit.axes)) {
+                // Each object keeps its own proportions.
+                const usize edited = static_cast<usize>(std::countr_zero(edit.axes));
+                keep_proportions(std::span(before).first(count), std::span(part).first(count), edited);
+                return store_axes(value, part, edit.form, 15u);
             }
             remember_axes(memory, edit.form, shown, part);
             return store_axes(value, part, edit.form, edit.axes);
@@ -1778,6 +1853,12 @@ namespace conjure::editor::ui {
                 const auto none = [](f32 angle) { return !std::isfinite(angle); };
                 std::ranges::replace_if(shown, none, 0.0f);
                 std::ranges::replace_if(part, none, 0.0f);
+            }
+            if (state.proportional) {
+                const usize count = target.root().size();
+                const selection_channels before = shown_as(target.root(), form, false, memory, state.primary);
+                keep_proportions(std::span(before).first(count), std::span(part).first(count), typed.part);
+                return store_axes(target, part, form, 15u);
             }
             remember_axes(memory, form, shown, part);
             return store_axes(target, part, form, 1u << typed.part);
@@ -2642,6 +2723,41 @@ namespace conjure::editor::ui {
         return mModuleDrawers->find_drawer(type->name);
     }
 
+    namespace {
+        constexpr std::string_view SCALE_PATH = "conjure.scene.local_transform.scale";
+
+        /// <summary>
+        /// The button at the end of a scale's label that locks its numbers together; true when it was pressed.
+        /// </summary>
+        [[nodiscard]] bool draw_lock(const kit::property_row &row, const proportion_lock &lock) {
+            constexpr std::string_view LOCKED = "scale.locked";
+            constexpr std::string_view UNLOCKED = "scale.unlocked";
+            kit::kit_context &kit = kit::require_kit();
+            if (!kit.icons().contains(LOCKED)) {
+                const auto closed = kit.icons().add(LOCKED,
+                  R"(<svg viewBox="0 0 12 12" stroke="currentColor" fill="none" stroke-width="1.3">)"
+                  R"(<rect x="2.2" y="5.4" width="7.6" height="5.2" rx="1" fill="currentColor"/>)"
+                  R"(<path d="M3.9 5.4V3.6a2.1 2.1 0 0 1 4.2 0v1.8"/></svg>)");
+                const auto open = kit.icons().add(UNLOCKED,
+                  R"(<svg viewBox="0 0 12 12" stroke="currentColor" fill="none" stroke-width="1.3">)"
+                  R"(<rect x="2.2" y="5.4" width="7.6" height="5.2" rx="1" fill="currentColor"/>)"
+                  R"(<path d="M3.9 5.4V3.2a2.1 2.1 0 0 1 4.1-.7"/></svg>)");
+                CONJURE_ASSERT(closed.has_value() && open.has_value(), "the lock's icons must be valid");
+            }
+            const kit::rect values = row.line(0);
+            const f32 size = values.height();
+            const f32 right = row.slots().label.max.x;
+            const kit::rect place(math::vec2(right - size, values.min.y), math::vec2(right, values.max.y));
+            const bool pressed = kit::toggle("lock", {
+              .icon = lock.on ? LOCKED : UNLOCKED, .label = "Lock Scale", .iconSize = kit::metric::ICON_SMALL,
+              .iconColour = kit::colour_token::MUTED, .on = lock.on
+            }, place);
+            (void) kit::tooltip(lock.on ? "The axes scale together (hold Alt to scale one)"
+                                        : "The axes scale separately (hold Alt to scale all)");
+            return pressed;
+        }
+    }
+
     property_row_reply property_drawer_registry::draw_row_with(
       kit::property_section &section,
       std::string_view key,
@@ -2690,6 +2806,12 @@ namespace conjure::editor::ui {
         inner.takeFocus = props.item != nullptr && props.item->takeFocus;
         inner.marks = context.marks | row.field_marks();
         inner.persistedComponents = static_cast<u8>(context.persistedComponents | marks.persistedComponents);
+        if (walk != nullptr && walk->values != nullptr && walk->path == SCALE_PATH) {
+            inner.proportions = walk->values->scaleLock;
+        }
+        if (inner.proportions != nullptr) {
+            inner.proportions->pressed = draw_lock(row, *inner.proportions);
+        }
         const usize kindIndex = static_cast<usize>(kind);
         const bool builtIn = module == nullptr && kindIndex < static_cast<usize>(field_kind::COUNT) &&
           !mReplaced[kindIndex];

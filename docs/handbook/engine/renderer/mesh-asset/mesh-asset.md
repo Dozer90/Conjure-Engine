@@ -105,7 +105,7 @@ class CONJURE_API mesh_asset
 <div class="function-declaration" id="function-quad-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="mesh-asset.html">mesh_asset</a> quad(
     <a href="../../core/types.html#symbol-f32">f32</a> halfSize = <span class="mi">0.5</span>f);</code></pre></div>
 
-<p>A quad in the XY plane facing +Z with the given half size.</p>
+<p>A quad in the <code>XY</code> plane facing +Z with the given half size.</p>
 
 #### `streams` {#function-streams}
 

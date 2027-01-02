@@ -179,6 +179,8 @@ namespace conjure::editor::ui {
             action_target mActionTarget = {};
             u64 mActionScope = 0;
             bool mSkyTimeRefused = false;
+            proportion_lock mScaleLock = {};
+            ecs::entity mScaleOwner = {};                   // the object whose scale it belongs to
             core::event_subscription mSelectionChanged = {};
             std::vector<component_marker> mMarkers = {};        // valid for the key below
             core::uuid mMarkerEntity = {};

@@ -5387,6 +5387,45 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(camera.orbit_pivot(1.0f) == camera.target());
     }
 
+    TEST_CASE("viewport_panel - Alt and left on a Scale handle scales, and orbits beside it (#553)") {
+        editor_test::headless_editor editor = {};
+        place_level_camera(editor);
+        const auto guid = editor.create_entity("Pivot");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        panel.gizmo().set_operation(gizmo_operation::SCALE);
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto draw = [&](const math::vec2 &mouse, bool down) {
+            scope.set_mouse(mouse, down);
+            draw_pinned(editor, panel, scope);
+        };
+        draw({}, false);
+        math::vec2 press = picture_of(panel).centre();
+        bool scales = true;
+        SUBCASE("on the handle") {
+        }
+        SUBCASE("beside it") {
+            press += math::vec2(-120.0f, 60.0f);
+            scales = false;
+        }
+        const auto eye = editor.context().camera().position();
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
+        draw(press, false);
+        draw(press, false);
+        draw(press, true);
+        draw(press + math::vec2(20.0f, -20.0f), true);
+        CHECK(panel.gizmo().is_dragging() == scales);
+        draw(press + math::vec2(20.0f, -20.0f), false);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, false);
+        draw(press, false);
+        CHECK((editor.context().camera().position() == eye) == scales);
+        const auto entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        const math::vec3 scale = editor.scene().local_transform_of(entity)->scale;
+        CHECK((scale.x > 1.0f) == scales);
+        CHECK(scale == math::vec3(scale.x));
+    }
+
     TEST_CASE("viewport_panel - Alt and left orbits about the target even over the selected handle") {
         editor_test::headless_editor editor = {};
         place_level_camera(editor);

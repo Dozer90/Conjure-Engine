@@ -754,7 +754,8 @@ core::result<entity_archive> conjure::ecs::read_archive_json(
             }
             const component_id id = registry.find(core::string_id(member.key));
             if (!id.is_valid() || id.value == 0) {
-                CONJURE_LOG_INFO(LOG_ECS, "entity {}: unknown component '{}' preserved", entityIndex, member.key);
+                CONJURE_LOG_INFO(LOG_ECS, "entity {}: unknown component '{}' preserved",
+                  message_label(registry, entityIndex, components), member.key);
                 unresolved.entries.push_back(
                   unresolved_component{std::string(member.key), core::json::to_string(member.item)}
                 );
@@ -766,7 +767,7 @@ core::result<entity_archive> conjure::ecs::read_archive_json(
                 CONJURE_LOG_INFO(
                   LOG_ECS,
                   "entity {}: component '{}' preserved: the module that supplied its code is not loaded",
-                  entityIndex,
+                  message_label(registry, entityIndex, components),
                   member.key
                 );
                 unresolved.entries.push_back(
@@ -826,7 +827,7 @@ core::result<entity_archive> conjure::ecs::read_archive_json(
                 CONJURE_LOG_WARN(
                   LOG_ECS,
                   "entity {}: '{}' dropped: the entity has no component of that name that can be switched off",
-                  entityIndex,
+                  message_label(registry, entityIndex, components),
                   member.key
                 );
                 continue;

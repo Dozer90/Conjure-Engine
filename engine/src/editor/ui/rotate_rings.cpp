@@ -30,17 +30,16 @@ namespace conjure::editor::ui {
         }
     }
 
-    void rotate_rings::place(const ring_view &view) noexcept {
+    void rotate_rings::place(const handle_view &view) noexcept {
         mView = view;
         mCentre = math::vec3(view.view * math::vec4(view.centre, 1.0f));
-        const f32 depth = (view.projection * math::vec4(mCentre, 1.0f)).w;
+        const f32 depth = depth_of(view, mCentre);
         mShown = depth > 1.0e-3f;
         if (!mShown) {
             return;
         }
-        const f32 ratio = view.rectSize.x / view.rectSize.y;
-        mRadius = RING_CLIP_SIZE * depth / (std::abs(view.projection[0][0]) * std::min(1.0f, ratio));
-        mCentrePixel = pixel_of(mCentre);
+        mRadius = handle_length(view, depth, RING_CLIP_SIZE);
+        mCentrePixel = pixel_of(view, mCentre);
         mOuterPixels = OUTER_HEIGHT_SHARE * view.rectSize.y;
         for (const ring_handle handle : AXIS_RINGS) {
             const math::vec2 end = pixel_on(circle_of(handle), -math::HALF_PI);
@@ -175,13 +174,7 @@ namespace conjure::editor::ui {
     }
 
     math::vec2 rotate_rings::pixel_on(const circle &ring, f32 angle) const noexcept {
-        return pixel_of(mCentre + mRadius * (std::cos(angle) * ring.front + std::sin(angle) * ring.side));
-    }
-
-    math::vec2 rotate_rings::pixel_of(const math::vec3 &point) const noexcept {
-        const math::vec4 clip = mView.projection * math::vec4(point, 1.0f);
-        const math::vec2 share = math::vec2(clip) / clip.w * 0.5f + 0.5f;
-        return mView.rectMin + math::vec2(share.x, 1.0f - share.y) * mView.rectSize;
+        return pixel_of(mView, mCentre + mRadius * (std::cos(angle) * ring.front + std::sin(angle) * ring.side));
     }
 
     rotate_rings::nearest_point rotate_rings::nearest_on(
@@ -217,7 +210,7 @@ namespace conjure::editor::ui {
             return std::nullopt;
         }
         const math::vec3 place = origin + way * (glm::dot(mCentre - origin, ring.axis) / across);
-        if ((mView.projection * math::vec4(place, 1.0f)).w <= 0.0f) {
+        if (depth_of(mView, place) <= 0.0f) {
             return std::nullopt;        // behind the eye
         }
         const math::vec3 from = place - mCentre;

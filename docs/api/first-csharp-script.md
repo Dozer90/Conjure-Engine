@@ -818,13 +818,13 @@ When the build cannot start at all, a message says why instead, such as a missin
 
 ### Exceptions while playing
 
-When your code throws an exception, the Console shows an error line naming the script and the method, then the
-exception with the file and line it came from, for example
-`Game.Mover.Update threw: System.NullReferenceException: Object reference not set to an instance of an object.`
-The game keeps running.
+When your code throws an exception, the Console shows an error line naming the script, the method, and the object, then
+the exception with the file and line it came from, for example
+`Game.Mover.Update threw on 'Player': System.NullReferenceException: Object reference not set to an instance of an object.`
+Double-click the line to show the script's file in **Assets**. The game keeps running.
 
 - When the same method of the same script throws three times in a row, Conjure stops calling it and warns:
-  `Game.Mover.Update disabled after 3 consecutive faults`.
+  `UPDATE of 'Game.Mover' on entity 12:1 (Player) disabled after three consecutive faults`.
 - An exception in `OnCreate` or `OnReload` stops every method of that script on that entity at once.
 
 Some exceptions mean Conjure refused a value your script gave it. The message names the value, for example
