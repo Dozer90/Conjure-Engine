@@ -8,6 +8,7 @@
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -207,10 +208,15 @@ namespace conjure::editor::filing {
     /// is not what 'saved' says it was, IO_ERROR naming the file when a write or the import fails: every file is as
     /// before then, and so is the scene.
     /// </summary>
+    // The optional immediate draft rejoin participates in rollback. Neither its document
+    // nor its callback becomes part of the history used later by Undo and Redo.
+    using draft_rejoin = std::function<core::result<void>()>;
+
     [[nodiscard]] core::result<command_outcome> execute(
       command_invocation &invocation,
       command_outcome outcome,
-      std::shared_ptr<history> saved
+      std::shared_ptr<history> saved,
+      const draft_rejoin &rejoin = {}
     );
 
     /// <summary>

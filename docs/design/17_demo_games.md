@@ -18,7 +18,7 @@ Revised 2026-12-10 from the owner's rulings of that date:
 - Corridor Strike, a shooter, becomes the stealth game **Corridor Stealth** (2.2). A shooter needs animation,
   particles, decals and navmeshes, which arrive with roadmap Step 3; combat waits for that step.
 - Grid Sweeper takes the drone path described in 2.1.
-- The demos start after the game UI module's wave U5; section 3 gives the order and the filler rule.
+- The demos start after the game UI module's wave U5 (superseded on 2027-01-02, below).
 - The game UI design (`19_ui_system.md`) is binding: each demo's UI is built with the UI module (G1), so the UI items
   leave Barrage's and Colony's cut lists, Colony's gap 4 closes and section 5 brings accessibility options in.
 
@@ -27,6 +27,22 @@ the ladder in the demos' design pass, which runs before the demos start (after U
 narrows from five courses to three, the third a yard of about 2,000 crates; Barrage moves to the intermediate rung and
 gains gamepad, music on a mix group, an F3 overlay and a replay; Colony gains an editor panel from a module, the reload
 loop and an export with its module.
+
+Revised 2027-01-02 from the owner's rulings of 2026-12-26 and of that date:
+
+- **Games decide the order of the engine's work.** They no longer wait for U5: each starts with the game UI there is,
+  and brings in the parts it turns out to need. Section 3 gives the new order.
+- **Every game is made in three steps:** a rough playable version with only what the engine has that day; a list of what
+  was missing or awkward; then what the owner picks from that list, and the finished game. A rough version hides no gap
+  behind a workaround, because finding gaps is its purpose.
+- **Barrage** comes first, as the first real test for animation and particles. Its ship and boss are animated, and it
+  has explosions and trails, which 2.3.10 used to cut. The owner supplies its pictures and sounds. 2.3 still describes
+  the game without them; the drawing of its look and rules brings the changed stages, assets, and budgets.
+- **Rolling Course** comes before the full code review and the lighting work, so that both have a 3D game to measure.
+  Its look is adjusted once the new lighting is in.
+- **Corridor Stealth** may get walking guards in place of some drones, since animated models come before it. The owner
+  decides that with its drawings.
+- **Colony** moves to the end of the games.
 
 ## 1. Goals
 
@@ -294,8 +310,9 @@ Separate textures per slot, no packed atlas: two or three batcher runs cost noth
 packer is needed. The scene references every texture from an authored sprite so it stays loaded.
 
 Cut: stages and regular enemies (boss only), bombs, power-ups, grazing, scoring beyond a hit counter, gamepad,
-difficulty levels, bullet rotation or animation, particles, save data, physics, a native module, per-bullet scripts,
-object pooling (the point is real create and destroy churn).
+difficulty levels, bullet rotation or animation, save data, physics, a native module, per-bullet scripts, object
+pooling (the point is real create and destroy churn). Since 2027-01-02, particles are in: explosions and trails, and an
+animated ship and boss.
 
 #### 2.3.11 Gaps and how each is handled
 
@@ -738,16 +755,22 @@ Owner decision: genetics, rival colonies, per-ant inspection, tech trees.
 
 ## 3. Build order and dependencies
 
-Wave 6 runs after wave 5. Order: Grid Sweeper (also finishes the protocol end-to-end test), Barrage, Colony, Rolling
-Course, Corridor Stealth. Barrage precedes Colony because Colony builds on what Barrage establishes: the sprite
-measurement (P3), the recorded-hash data file and the per-demo benchmark executable, and the C# query-scope tutorial
-that the Colony tutorial links to. Colony is the last of the 2D demos rather than the last overall: it is the flagship
-and the largest risk, its S0 exercises engine paths (module loading, the sprite path, `world_hash`) whose bugs should
-surface while the wave still has room to fix them, and the 3D demos depend on none of it.
+The order is part of the agreed plan of 2027-01-02, which also holds the engine work between the games:
 
-Timing against the game UI module (owner's rulings, 2026-12-10): the demos start after UI wave U5. Colony's S0 and
-Barrage's B0 need no UI; before U5 they run only as filler, when a UI lane is waiting, and never take capacity from a
-UI lane. Corridor Stealth's gameplay stages run beside U6 and its world-UI stage after U6.
+1. Grid Sweeper: done. It also finished the protocol end-to-end test.
+2. **Barrage**, then the UI Designer and animated 3D models.
+3. **Rolling Course**, then the full code review and the lighting work.
+4. **Corridor Stealth**.
+5. **Colony**.
+
+Barrage precedes Colony because Colony builds on what Barrage establishes: the sprite measurement (P3), the
+recorded-hash data file and the per-demo benchmark executable, and the C# query-scope tutorial that the Colony tutorial
+links to. Colony is the flagship and the largest game. It comes last because the other games show more of what game
+makers need. Its S0 exercises engine paths of its own (module loading and a C++ add-on), so those get tested late; the
+owner accepted that.
+
+Timing against the game UI module: a game starts with the UI there is, and the waves of `19_ui_system.md` 28 come in the
+parts a game asks for. Corridor Stealth's world-UI stage still needs U6.
 
 Each demo is one implementer agent (project + scripts + tutorial), followed by one reviewer who plays it headless and
 through the real editor, checks the tutorial against the final project, and files engine bugs found along the way as

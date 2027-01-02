@@ -231,6 +231,27 @@ way (C++ guide: [Models as prefabs](../../engine/guides/running-the-engine.md#mo
 `BUILDER_INVALID` names a bad parent, a second root or a component the builder writes itself (`parent`, `name`,
 `local_transform`, guids, depth tags).
 
+### Connected Copies
+
+Use `conjure/scene/prefab_nested.h` when a scene keeps the differences from a prefab.
+Compare the copy with the versions the scene shows. The editor follows pending source
+updates before planning Apply.
+
+1. `compare_scene_copy` takes a copy root and compares its parts against their inherited
+   values. `count_scene_changes` counts overrides by component and structural change.
+   It excludes root placement and inactive changes.
+2. Resolve the [row key](../../../editor/editor/guides/ai-protocol.md#compare-and-change-one-copy)
+   to a current `copy_change`. Pass it as `only` to `plan_scene_step` for Revert or `plan_scene_apply`
+   for Apply. A null pointer selects the whole copy. A list field travels as one value.
+3. Both calls plan without modifying the scene. Revert produces the new document.
+   Apply produces a `planned_prefab` with both the source file and the document to show
+   after publication. Pass `insidePrefab` for an open prefab so even a direct child copy
+   retains its source's root name and transform on Apply All.
+
+The editor records the changed scene rows for replay. For an inner Apply from a prefab
+draft it records the files in project history and rejoins the draft on publication.
+See [Editing a Prefab](../../../editor/commands-and-undo.md#editing-a-prefab).
+
 ### Prefabs made from models
 
 The editor writes a glTF model's hierarchy, meshes, materials and lights as a prefab, normally `<model>.prefab.json`

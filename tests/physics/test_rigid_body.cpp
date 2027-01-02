@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <limits>
 #include <optional>
 #include <string>
@@ -162,6 +163,23 @@ TEST_SUITE("physics/rigid_body") {
             CONJURE_CHECK_ERROR(f.physics.teleport(box, bad), core::error_code::INVALID_ARGUMENT);
             CONJURE_CHECK_ERROR(f.physics.move_kinematic(box, bad), core::error_code::INVALID_ARGUMENT);
         }
+    }
+
+    TEST_CASE("regression - #552 a warning names its object") {
+        core::jobs::job_system jobs = {};
+        physics_fixture f(jobs);
+        const auto ball = f.spawn_box(math::vec3(0.0f), physics::motion_type::DYNAMIC);
+        const auto bare = f.spawn_box(math::vec3(5.0f, 0.0f, 0.0f), physics::motion_type::DYNAMIC);
+        CONJURE_REQUIRE_OK(f.world.add(ball, scene::name{core::string_id("Sphere")}));
+        for (const ecs::entity locked : {ball, bare}) {
+            CONJURE_REQUIRE_NOT_NULL(f.world.get<physics::rigid_body>(locked)).flags =
+              physics::rigid_body_flags::LOCK_ROTATION | physics::rigid_body_flags::LOCK_TRANSLATION_X |
+              physics::rigid_body_flags::LOCK_TRANSLATION_Y | physics::rigid_body_flags::LOCK_TRANSLATION_Z;
+        }
+        testing::log_capture logs = {};
+        f.run_steps(2);
+        CHECK(logs.contains(std::format("entity {} (Sphere): every degree of freedom locked", ball)));
+        CHECK(logs.contains(std::format("entity {}: every degree of freedom locked", bare)));
     }
 
     TEST_CASE("rigid_body - free fall matches the semi-implicit Euler closed form within 1 cm") {

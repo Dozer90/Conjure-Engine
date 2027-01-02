@@ -9,6 +9,7 @@ endif()
 
 set(CONJURE_SCENE_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/components.h
+    ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/entity_label.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/guid_index.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/hierarchy.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/scene/log_category.h
@@ -31,6 +32,7 @@ conjure_add_module(scene
         archive_tools.h
         asset_ref_raw.h
         components.cpp
+        entity_label.cpp
         guid_index.cpp
         hierarchy.cpp
         log_category.cpp

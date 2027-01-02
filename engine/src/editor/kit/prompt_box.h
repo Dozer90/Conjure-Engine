@@ -23,6 +23,7 @@ namespace conjure::editor::kit::detail {
             layout_guard mBelow = {};       // the next line goes below the box, wherever its content ends
             view_frame *mView = nullptr;
             math::vec2 mOrigin = {};
+            f32 mScroll = 0.0f;
             bool mOpen = false;
 
         public:
@@ -41,6 +42,14 @@ namespace conjure::editor::kit::detail {
 
             [[nodiscard]] const math::vec2 &origin() const noexcept {
                 return mOrigin;
+            }
+
+            /// <summary>
+            /// Distance from the content origin to the visible top. Uniform rows can skip
+            /// directly to the first visible one without submitting the rows above it.
+            /// </summary>
+            [[nodiscard]] f32 scroll() const noexcept {
+                return mScroll;
             }
 
             /// <summary>

@@ -1050,7 +1050,7 @@ All containers are RAII scope objects and cannot be copied.
 | `grid_view` | 72 px thumbnails with 76 px captions. Since 2026-12-23 (#183) `grid_view_props::bands` stands each thumbnail square on a 4 px band in the tile's `band` colour that follows its rounded corners, with a 58 px filled icon and a 16 px `mark` in the top right corner; a tile without a band reaches down over the strip. `notes` adds a second caption line, whose path loses its first folders when it is too long; `toTop` and `reveal` scroll. Enter activates once however long it is held, and the right button moves the keyboard to its tile |
 | `status_strip` | 24 px; segments measured in the same frame; gap 16; no separators; gradient fill |
 | `overlay_card`, `banner` | overlay card: corner-anchored, `overlay` fill, radius 5 or 6. Banner: prefab tone (`prefabSoft`, `prefabLine`) or play tone (`playSoft`, `playText`) |
-| `menu_bar`, `menu`, `menu_item`, `context_menu`, `modal_dialog`, `tooltip` | re-implemented on ImGui's popup stack, keeping navigation, hover-open submenus, shortcuts, checks and the error tone. `context_menu`'s target is the last item, the window, or none (opened by `open_popup()` alone, since 2026-12-25). Since 2026-12-27 (#452) a popup list can have a search field above its rows (`popup_list_props::search`). Since 2026-12-28 (#483) every question and message of the editor is a `ui::prompt` drawn on a `modal_dialog` (3.16.12, "One plain prompt") |
+| `menu_bar`, `menu`, `menu_item`, `context_menu`, `modal_dialog`, `tooltip` | re-implemented on ImGui's popup stack, keeping navigation, hover-open submenus, shortcuts, checks and the error tone. `context_menu`'s target is the last item, the window, or none (opened by `open_popup()` alone, since 2026-12-25). Since 2026-12-27 (#452) a popup list can have a search field above its rows (`popup_list_props::search`). Since 2026-12-28 (#483) every question and message of the editor is a `ui::prompt` drawn on a `modal_dialog` (3.16.12, "One plain prompt"). Since 2027-01-02 a dialog with a way out (a cancel button, or a single button) has a cross at the right end of its title that answers CANCEL; one that needs a decision has none. The export window has the same cross through `prompt_heading` |
 | `empty_state`, `picture` | `picture` replaces `ImGui::Image` for the Scene and Game views |
 
 `editor_panel` changes with phase 2: `draw_contents(editor_context &, kit::panel_shell &)` and a new `icon()`.
@@ -1089,7 +1089,10 @@ All containers are RAII scope objects and cannot be copied.
   press left the pointer resting until it moves (`kit::tooltip_due`, `kit_context::tooltip_allowed`; the tooltip
   ruling of 3.16.12); the window takes
   the popup fill (`head`), a `line2` border, `RADIUS_CONTROL` and padding `PAD_SEARCH` by 4 (`tooltip_size`).
-  `show_tooltip(text)` shows one now. The old toolbar's hints survive the migration this way; every control of the
+  `show_tooltip(text)` shows one now. Since 2027-01-02, `tooltip(text)` shows nothing when the widget submitted last
+  shows that very text, whole and in view: a tooltip adds something, and a cut text is the one exception. An icon
+  button's name counts as not shown. The record says which texts are whole (`record_item::textWhole`).
+  The old toolbar's hints survive the migration this way; every control of the
   toolbar has one, also while disabled.
 - **The migration of the status bar and the toolbar** to these strips is done (3.16.11 as built).
 

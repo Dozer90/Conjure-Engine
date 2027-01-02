@@ -867,7 +867,7 @@ namespace conjure::editor::ui {
             draw_steps(context);
             mUnseen = false;
         } else {
-            kit::prompt_heading("export_heading", "Export Your Game");
+            mLeaving = kit::prompt_heading("export_heading", "Export Your Game", true);
             draw_form(context);
             if (mFailed) {
                 support::problem_line(mStatus);
@@ -883,9 +883,11 @@ namespace conjure::editor::ui {
 
     void export_dialog::draw_steps(editor_context &context) {
         const auto &tokens = kit::require_kit().tokens();
-        kit::prompt_heading(
+        // Whether to keep a game that didn't start is a decision, so there is no way around it.
+        mLeaving = kit::prompt_heading(
           "export_heading",
-          mRunning ? "Exporting..." : mStopped ? "Export Stopped" : mFailed ? "Export Failed" : "Export Finished"
+          mRunning ? "Exporting..." : mStopped ? "Export Stopped" : mFailed ? "Export Failed" : "Export Finished",
+          !asks_to_keep()
         );
         kit::detail::set_line_gap(kit::popup_px(TITLE_GAP, tokens));
         const auto start = kit::save_layout_state();
@@ -1084,7 +1086,7 @@ namespace conjure::editor::ui {
         }
         const bool escape = kit::window_focused() && !kit::text_input_active() && !kit::any_popup_open() &&
           kit::key_pressed(platform::key::ESCAPE);
-        if (pressed.empty() && escape) {
+        if (pressed.empty() && (escape || mLeaving)) {
             pressed = choices.back().key;
         }
         if (pressed == EXPORT_KEY) {

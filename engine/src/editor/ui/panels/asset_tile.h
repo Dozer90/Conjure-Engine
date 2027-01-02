@@ -1,5 +1,7 @@
 #pragma once
 
+#include "editor/ui/display_text.h"
+
 #include "conjure/editor/kit/tokens.h"
 
 #include "conjure/core/string_utils.h"
@@ -109,16 +111,7 @@ namespace conjure::editor::ui {
         if (icon == asset_tile_look{}.icon) {
             return name;
         }
-        constexpr std::array<std::string_view, 6> DOUBLE_ENDINGS = {
-            ".scene.json", ".prefab.json", ".ui.json", ".uiregistry.json", ".contracts.json", ".font.json",
-        };
-        for (const std::string_view ending : DOUBLE_ENDINGS) {
-            if (name.size() > ending.size() && core::str::ends_with(name, ending)) {
-                return name.substr(0, name.size() - ending.size());
-            }
-        }
-        const usize dot = name.rfind('.');
-        return dot == std::string_view::npos || dot == 0 ? name : name.substr(0, dot);
+        return display::asset_stem(name);
     }
 
     /// <summary>
