@@ -779,6 +779,11 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/gizmo_controller.cpp
     ui/rotate_rings.cpp
     ui/rotate_rings.h
+    ui/handle_view.h
+    ui/scale_handles.cpp
+    ui/scale_handles.h
+    ui/scale_lock.cpp
+    ui/scale_lock.h
     ui/light_handles.cpp
     ui/light_handles.h
     ui/volume_overlay.cpp

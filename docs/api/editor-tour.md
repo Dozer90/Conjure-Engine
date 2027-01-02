@@ -1525,7 +1525,7 @@ on the toolbar, or with a key while the pointer is over the Scene panel or it ha
 | **Select** | Q | no handles: a click selects, and a drag [draws a box](#selecting-with-a-box) that selects several |
 | **Move** | W | arrows and planes that move the selection (the tool at start) |
 | **Rotate** | E | rings that turn the selection |
-| **Scale** | R | handles that resize the selection |
+| **Scale** | R | lines and squares that resize the selection ([Scaling](#scaling)) |
 
 A click selects with every tool, Select included. A drag keeps its tool until you let go, even if you press another
 key meanwhile. Each drag is one step to undo.
@@ -1536,6 +1536,23 @@ follows the world's axes. A selected entity whose parent is also selected moves 
 the position, in either space: the rotation and the scale stay exactly as they were.
 
 The **Gizmos** toggle in the view's strip hides the gizmo, along with the game camera's frame.
+
+#### Scaling
+
+With the **Scale** tool, drag:
+
+- **a line** to scale one axis.
+- **a square** to scale the two axes beside it by the same amount.
+- **the dot in the centre** to scale all three.
+
+To keep an object's proportions, click the lock on the **Scale** row in the **Inspector**. While it is lit:
+
+- The gizmo has one line with a square at its end, which scales all three axes together.
+- When you type or drag one number of **Scale**, the other two follow. If you change 2, 3, 1 to start with 4, you get
+  4, 6, 2. An axis that is 0 stays 0.
+
+The lock counts for every object, and the editor remembers it. Hold **Alt** to switch it for a moment: off while it is
+lit, on while it isn't.
 
 In the 3D view, the light you selected last has dots of its own: **Range** and **Inner Range** on a point light, and
 **Range**, **Outer Cone**, and **Inner Cone** on a spot light. They show while both **Icons** and **Gizmos** are on in the

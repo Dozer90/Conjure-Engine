@@ -11,6 +11,7 @@
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/types.h"
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <span>
@@ -176,6 +177,21 @@ namespace conjure::editor::ui {
     };
 
     /// <summary>
+    /// The lock of a scale's row: while it is on, an edit of one number scales the others alike, so they keep their
+    /// proportions. A number that is 0 has none: the others stay as they are when it is edited, and it stays 0 when
+    /// another one is.
+    /// </summary>
+    struct proportion_lock {
+        bool on = false;                                    // in this frame, set by the caller
+        bool pressed = false;                               // the row's button was pressed in this draw
+        u64 drag = 0;                                       // the drag (kit::drag_of_frame) the rest belongs to
+        bool held = false;                                  // that drag still goes on
+        bool wasOn = false;                                 // at its last write
+        usize edited = 0;
+        std::array<f32, 3> start = {};
+    };
+
+    /// <summary>
     /// What a drawer receives: the field description (attributes drive limits, steps and units), how the row reads, the
     /// marks its fields take and where it draws. The texts must outlive the draw.
     /// </summary>
@@ -209,6 +225,7 @@ namespace conjure::editor::ui {
         std::optional<property_number_range> range = std::nullopt;
         property_edit *edit = nullptr;                      // optional gesture details for a group of targets
         std::string_view numberUnit = {};                   // suffix for an unscaled numeric value, e.g. km
+        proportion_lock *proportions = nullptr;             // a scale's
     };
 
     /// <summary>
@@ -316,6 +333,7 @@ namespace conjure::editor::ui {
         std::function<bool(const property_field &, core::json::document &)> preparePaste = {};
         inspector_values *selection = nullptr;  // only while several objects are edited together
         std::string *priorityList = nullptr;   // Inspector request to show the order of this component
+        proportion_lock *scaleLock = nullptr;  // of a transform's scale: its row then has the button
         std::span<const std::string_view> cameraFields = {};   // volume rows superseded by the camera
     };
 

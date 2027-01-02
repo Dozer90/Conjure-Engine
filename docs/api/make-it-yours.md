@@ -440,6 +440,7 @@ every project. For settings that belong to your game, open [Project Settings](pr
 | New project folder (`newProjectLocation`) | the **Location** that **New Project** starts with | the folder your last project is in | making a project in another folder |
 | Column widths (`columnWidths`) | the widths you dragged between columns, such as the **Inspector**'s names and values or the **Assets** list's columns | the starting widths | drag the line between two columns; double-click it to give a column its starting width back |
 | Assets view (`assetsView`) | shows the open folder in the **Assets** panel as a list or as tiles | `list` | **List** and **Tiles** in the **Assets** panel |
+| Scale lock (`scaleLock`) | keeps an object's proportions when you change one axis of its **Scale** | off (`false`) | the lock on the **Scale** row in the **Inspector** |
 | Console levels (`consoleLevels`) | which levels the **Console** lists | **Info** to **Fatal** (`60`) | **Levels** in the **Console** |
 | Grouped messages (`groupDuplicates`) | lists a message that repeats once, with a count | on (`true`) | **Group duplicates** in the **Console** |
 | Game previews (`gamePreviews`) | remembers the screen you preview, hidden entries, and your own sizes | **Free Aspect** | the [Game panel](editor-tour.md#game) menu and **Customise...** |
@@ -595,6 +596,7 @@ In **Project Settings** and **Properties**, Ctrl+Z first takes back the changes 
 | Shift or Ctrl as you let go of the box | **Scene** | Shift adds what the box takes to the selection; Ctrl switches each entity in or out |
 | Escape while you draw the box | **Scene** | give the box up |
 | Ctrl while you drag a handle of a tool | **Scene** | switch [snapping](editor-tour.md#snapping) on or off for that long |
+| Alt while you drag a handle of the **Scale** tool, or a number of **Scale** | **Scene**, **Inspector** | switch the [lock of the three axes](editor-tour.md#scaling) on or off for that long |
 | Ctrl while you drag a light's handle | **Scene** | change the light in the toolbar's [snap steps](editor-tour.md#snapping); Escape puts it back |
 | F2 | **Scene**, **Hierarchy** | rename the selected entity in the **Hierarchy**; Enter keeps the new name, Escape cancels |
 | Del | **Scene**, **Hierarchy** | delete the selected entities |

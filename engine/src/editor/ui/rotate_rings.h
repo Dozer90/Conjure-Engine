@@ -1,5 +1,7 @@
 #pragma once
 
+#include "editor/ui/handle_view.h"
+
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 
@@ -24,18 +26,6 @@ namespace conjure::editor::ui {
         SCREEN
     };
 
-    /// <summary>
-    /// Where the rings are and what they are seen through.
-    /// </summary>
-    struct ring_view {
-        math::mat4 view = math::mat4(1.0f);
-        math::mat4 projection = math::mat4(1.0f);
-        math::vec3 centre = math::vec3(0.0f);       // in the world
-        math::mat3 axes = math::mat3(1.0f);         // unit columns, in the world
-        math::vec2 rectMin = math::vec2(0.0f);      // the picture, in pixels
-        math::vec2 rectSize = math::vec2(1.0f);
-    };
-
     class rotate_rings {
         public:
             static constexpr usize HALF_POINTS = 65;
@@ -54,7 +44,7 @@ namespace conjure::editor::ui {
                 f32 distance = 0.0f;                // in pixels
             };
 
-            ring_view mView = {};
+            handle_view mView = {};
             math::vec3 mCentre = math::vec3(0.0f);  // in the view's space
             math::vec2 mCentrePixel = math::vec2(0.0f);
             f32 mRadius = 0.0f;
@@ -75,7 +65,7 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Puts the rings where this frame sees them. Call it before everything else in a frame.
             /// </summary>
-            void place(const ring_view &view) noexcept;
+            void place(const handle_view &view) noexcept;
 
             /// <summary>
             /// The ring whose drawn line is nearest to the pointer and no further than 'reach' pixels away. Where the
@@ -151,7 +141,6 @@ namespace conjure::editor::ui {
             [[nodiscard]] circle held_in_view() const noexcept;
             [[nodiscard]] math::vec3 towards_eye() const noexcept;
             [[nodiscard]] math::vec2 pixel_on(const circle &ring, f32 angle) const noexcept;
-            [[nodiscard]] math::vec2 pixel_of(const math::vec3 &point) const noexcept;
             [[nodiscard]] nearest_point nearest_on(ring_handle handle, const math::vec2 &pointer) const noexcept;
             [[nodiscard]] std::optional<f32> angle_on_plane(
               const circle &ring,

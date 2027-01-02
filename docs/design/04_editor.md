@@ -973,6 +973,26 @@ pointer's way along it: pixels along the ring's tangent where it was taken, over
 turns with the pointer's angle on the ring's plane. Snapping counts from where the drag began. In the combined tool,
 the arrows and scale handles go before the rings.
 
+The handles of the Scale tool are the editor's own too (#553, `engine/src/editor/ui/scale_handles.h`), in the same style
+and on the object's own axes: ImGuizmo has no handle that scales two axes. They have the size of the Move tool's.
+
+- A line for each axis scales that axis, a square for each two axes scales both alike, and the centre scales all three.
+  Each axis points to the side that looks longer. A line seen from its end and a square seen from its edge are hidden.
+- The pointer takes the centre first, then the nearest line within 8 pixels (at 100 %), then the square it is in.
+- The place where a line or a square was taken stays under the pointer, so half a line more is half as much again. A
+  drag from the centre counts along the picture's diagonal, up and to the right. No scale goes below a thousandth of
+  what it was.
+- Snapping counts in steps from 1, where the drag began.
+
+`scaleLock` (3.15) keeps the proportions. While it is on, one line with a square at its end takes the place of all
+others but the centre and scales all three axes. The Scale row of the Inspector has its button at the end of the label.
+An edit of one number there, typed, calculated, or dragged, scales the two others alike, for each selected object by its
+own ratio and as one undo step. A number that was 0 has no ratio: the others stay as they are. A drag counts from where
+it began, so one through 0 comes back. Alt turns the lock round for as long as it is held, also in the middle of a drag.
+A drag that began on the locked line or the centre has no axis of its own and goes on scaling all three.
+Over a handle of this tool, Alt + left button therefore scales; everywhere else it orbits (3.8). The combined tool, which
+only code can choose, keeps ImGuizmo's scale handles and knows no lock.
+
 As built (2026-12-09, editor UX round 2, #249): the `component.set_many` of a drag frame sets only the transform
 members that frame changed, `transform.position`, `transform.rotation` or `transform.scale` each on its own. A move
 sends the position alone; a rotate or scale sends each member that differs from the stored local transform by more
@@ -2089,6 +2109,8 @@ As built (2026-11-16; additions to this design):
 - `assetsView` (amended 2026-12-23, #183) is the Assets panel's view, `"list"` or `"tiles"`. A member that names no view
   gives the list and does not make the file invalid. A click on List or Tiles writes that key alone; the member is in
   the file once a person has chosen the tiles. Runs that write no widths write no view.
+- `scaleLock` (added 2027-01-03, #553) keeps the proportions of a scale (3.9). It is `false` at first, in the file only
+  once a person has pressed the lock, and written at the press.
 - `boxSelection` (added 2026-12-25, #381) is what a box drawn in the Scene view selects (3.8): `"encompass"`, the
   default, `"origin"`, or `"intersect"`. The Scene View page in Preferences offers the three and sends the choice
   through `editor.preferences.set`. A member that names no style gives Encompass and does not make the file invalid. The

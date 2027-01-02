@@ -2,7 +2,10 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/kit/typography.h"
+#include "editor/ui/handle_view.h"
 #include "editor/ui/rotate_rings.h"
+#include "editor/ui/scale_handles.h"
+#include "editor/ui/scale_lock.h"
 #include "editor/ui/ui_common.h"
 
 #include "conjure/editor/editor_camera.h"
@@ -82,13 +85,12 @@ namespace conjure::editor::ui {
             switch (operation) {
                 case gizmo_operation::TRANSLATE:
                     return ImGuizmo::TRANSLATE;
-                case gizmo_operation::SCALE:
-                    return ImGuizmo::SCALE;
                 case gizmo_operation::UNIVERSAL:
                     return ImGuizmo::TRANSLATE | ImGuizmo::SCALEU;
                 case gizmo_operation::ROTATE:
+                case gizmo_operation::SCALE:
                 case gizmo_operation::SELECT:
-                    // draw() never hands ImGuizmo these: the rings are the editor's own, and Select has no handles.
+                    // draw() never hands ImGuizmo these: their handles are the editor's own, and Select has none.
                     CONJURE_ASSERT(false, "to_imguizmo: the tool has no ImGuizmo operation");
                     break;
             }
@@ -131,9 +133,15 @@ namespace conjure::editor::ui {
             }
         }
 
-        /// How far from a ring's drawn line, at 100 %, the pointer still takes it.
-        constexpr f32 RING_REACH = 8.0f;
+        /// How far from the drawn line of one of our own handles, at 100 %, the pointer still takes it.
+        constexpr f32 HANDLE_REACH = 8.0f;
+        constexpr f32 LOCKED_SQUARE_HALF = 7.0f;    // half a side of the square at the end of the locked line
         constexpr int RING_SEGMENTS = 64;           // of the outer ring, as ImGuizmo draws it
+
+        [[nodiscard]] f32 handle_reach() noexcept {
+            const kit::kit_context *kit = kit::current();
+            return HANDLE_REACH * (kit != nullptr ? kit->tokens().scale : 1.0f);
+        }
 
         [[nodiscard]] ImVec2 to_imgui(const math::vec2 &point) noexcept {
             return ImVec2(point.x, point.y);
@@ -162,40 +170,7 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The view for the Scale tool's hit test. ImGuizmo looks for the pointer on a handle where its ray meets the
-        /// plane across that handle at the object. Seen straight along another axis, that plane goes through the eye:
-        /// every ray meets it there and what is left is rounding, so no handle answers or the empty places beside the
-        /// object do. An eye a ten-thousandth of its distance off the plane settles it and moves the handles by about
-        /// a tenth of a pixel. The view is that of a pivot put at the origin: where the object really is, positions
-        /// may round more coarsely than that.
-        /// </summary>
-        [[nodiscard]] math::mat4 view_across_handles(
-          const math::mat4 &view,
-          const math::vec3 &eye,
-          const math::mat4 &pivot
-        ) noexcept {
-            math::vec3 from = eye - math::vec3(pivot[3]);
-            const f32 least = glm::length(from) * 1.0e-4f;
-            math::vec3 step(0.0f);
-            for (glm::length_t axis = 0; axis < 3; ++axis) {
-                const math::vec3 column(pivot[axis]);
-                const f32 length = glm::length(column);
-                if (length <= 0.0f) {
-                    continue;
-                }
-                const math::vec3 direction = column / length;
-                const f32 off = glm::dot(from, direction);
-                if (std::abs(off) < least) {
-                    // An eye on the plane lies on either side of it by rounding, and that may change during a drag.
-                    step += ((off < -0.5f * least ? -least : least) - off) * direction;
-                }
-            }
-            from += step;
-            return glm::translate(math::mat4(math::mat3(view)), -from);
-        }
-
-        /// <summary>
-        /// Draws text in the kit's caption font while it lives: the readouts beside a drag, ImGuizmo's and the rings',
+        /// Draws text in the kit's caption font while it lives: the readouts beside a drag, ImGuizmo's and our own,
         /// take ImGui's current font, which does not follow the UI scale. Nothing without a kit or its fonts.
         /// </summary>
         class readout_font {
@@ -377,7 +352,8 @@ namespace conjure::editor::ui {
     }
 
     gizmo_controller::gizmo_controller() :
-        mRings(std::make_unique<rotate_rings>()) {
+        mRings(std::make_unique<rotate_rings>()),
+        mScales(std::make_unique<scale_handles>()) {
     }
 
     gizmo_controller::~gizmo_controller() = default;
@@ -403,6 +379,7 @@ namespace conjure::editor::ui {
         mOverHandle = false;
         mOverRing = false;
         mLitAxis = std::nullopt;
+        mLitScale = std::nullopt;
         if (!support::frame_is_open()) {
             return false;
         }
@@ -434,8 +411,8 @@ namespace conjure::editor::ui {
         if (!gather_selection(context)) {
             return false;
         }
-        if (!begin_imguizmo_frame() && mRings->held().has_value()) {
-            // ImGuizmo dropped the drag it had in the old context; a ring's ends with it.
+        if (!begin_imguizmo_frame() && (mRings->held().has_value() || mScales->held().has_value())) {
+            // ImGuizmo dropped the drag it had in the old context; one of our own ends with it.
             end_drag(context);
             return false;
         }
@@ -443,12 +420,11 @@ namespace conjure::editor::ui {
         // the kit's axis colours and, in an edit, the hovered axis's own hover colour.
         const gizmo_highlight role = highlight(context);
         apply_gizmo_style(support::theme_roles(context), role);
-        apply_axis_style(role, wasOver && !wasOverRing);
         const readout_font font;
         ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
         ImGuizmo::SetRect(rectMin.x, rectMin.y, rectSize.x, rectSize.y);
         ImGuizmo::SetOrthographic(context.camera().is_orthographic());
-        math::mat4 view = context.camera().view_matrix();
+        const math::mat4 view = context.camera().view_matrix();
         const math::mat4 projection = context.camera().projection_matrix(rectSize.x / rectSize.y);
         math::mat4 pivot = mPivot;
         // Universal draws the scale handles in the object's frame. Its centre move also snaps in the
@@ -460,13 +436,12 @@ namespace conjure::editor::ui {
         math::mat4 delta = math::mat4(1.0f);
         // The open drag's operation, whatever was chosen since: only the handler of that operation ends the drag.
         const gizmo_operation operation = active_operation();
+        const bool scales = operation == gizmo_operation::SCALE;
+        apply_axis_style(role, wasOver && !wasOverRing && !scales);
         // Ctrl turns snapping round for as long as it is held, also within a drag: every handle counts its steps from
         // the press, so the object goes to where the drag would have it without or with them.
         const bool snapping = mUseSnap != has_flag(kit::modifiers_held(), platform::key_modifier_flags::CONTROL);
-        std::array<f32, 3> snap = {mSnapTranslate, mSnapTranslate, mSnapTranslate};
-        if (operation == gizmo_operation::SCALE) {
-            snap = {mSnapScale, mSnapScale, mSnapScale};
-        }
+        const std::array<f32, 3> snap = {mSnapTranslate, mSnapTranslate, mSnapTranslate};
         // Disabling ImGuizmo greys the handles. Hide only the dismissing press for this call so
         // the axes keep their colours and the popup still sees the press. Leave existing drags alone.
         const bool dismissing = !mDragging &&
@@ -484,30 +459,33 @@ namespace conjure::editor::ui {
             // Far from every handle, so none lights.
             io.MousePos = ImVec2(rectMin.x - 1.0e4f, rectMin.y - 1.0e4f);
         }
+        // Our own handles look for the pointer themselves.
+        const bool reachable = !hidden && pointer_on_picture(rectMin, rectSize);
+        const bool pressed = clicked && !dismissing && !ImGui::IsAnyItemHovered() && !ImGui::IsAnyItemActive();
+        handle_view seen = {};
+        seen.view = view;
+        seen.projection = projection;
+        seen.centre = math::vec3(mPivot[3]);
+        seen.rectMin = rectMin;
+        seen.rectSize = rectSize;
+        if (scales || mSpace == gizmo_space::LOCAL) {
+            const math::mat3 axes(mPivot);
+            seen.axes = math::mat3(glm::normalize(axes[0]), glm::normalize(axes[1]), glm::normalize(axes[2]));
+        }
+        if (scales) {
+            delta = use_scale_handles(seen, role, scale_locked(context), snapping, reachable, pressed);
+        }
         // The rings come first, so the other handles of Universal are drawn over them. A handle ImGuizmo lit in the
         // last frame keeps the pointer.
         const bool turns = operation == gizmo_operation::ROTATE || operation == gizmo_operation::UNIVERSAL;
         std::optional<ring_handle> ring = std::nullopt;
         if (turns && (!mDragging || mRings->held().has_value())) {
-            ring_view rings = {};
-            rings.view = view;
-            rings.projection = projection;
-            rings.centre = math::vec3(mPivot[3]);
-            if (mSpace == gizmo_space::LOCAL) {
-                const math::mat3 axes(mPivot);
-                rings.axes = math::mat3(glm::normalize(axes[0]), glm::normalize(axes[1]), glm::normalize(axes[2]));
-            }
-            rings.rectMin = rectMin;
-            rings.rectSize = rectSize;
-            mRings->place(rings);
+            mRings->place(seen);
             if (mDragging) {
                 ring = mRings->held();
-            } else if (!hidden && (!wasOver || wasOverRing) && pointer_on_picture(rectMin, rectSize)) {
-                const kit::kit_context *kit = kit::current();
-                const f32 scale = kit != nullptr ? kit->tokens().scale : 1.0f;
-                ring = mRings->at(math::vec2(pointer.x, pointer.y), RING_REACH * scale);
-                if (ring.has_value() && clicked && !dismissing && !ImGui::IsAnyItemHovered() &&
-                  !ImGui::IsAnyItemActive()) {
+            } else if (reachable && (!wasOver || wasOverRing)) {
+                ring = mRings->at(math::vec2(pointer.x, pointer.y), handle_reach());
+                if (ring.has_value() && pressed) {
                     mRings->take(*ring, math::vec2(pointer.x, pointer.y));
                 }
             }
@@ -531,7 +509,7 @@ namespace conjure::editor::ui {
         const bool ringHeld = mRings->held().has_value();
         // The handle a drag has, or the one this press takes: the last frame lit it.
         ImGuizmo::MOVETYPE handle = ImGuizmo::MT_NONE;
-        if (ringHeld || operation == gizmo_operation::ROTATE) {
+        if (ringHeld || scales || operation == gizmo_operation::ROTATE) {
             handle = ImGuizmo::MT_NONE;
         } else if (mDragging) {
             handle = ImGuizmo::GetActiveHandleType();
@@ -551,13 +529,8 @@ namespace conjure::editor::ui {
         }
         // The turned axes must not take the press from the handle.
         ImGuizmo::SetAxisMask(scaled && *scaled != 0, scaled && *scaled != 1, scaled && *scaled != 2);
-        const bool atOrigin = operation == gizmo_operation::SCALE && perspective;
-        if (atOrigin) {
-            view = view_across_handles(view, eye, pivot);
-            pivot[3] = math::vec4(0.0f, 0.0f, 0.0f, 1.0f);
-        }
         // A ring that is held is the only handle, as any other one is during its drag.
-        const bool others = operation != gizmo_operation::ROTATE && !ringHeld;
+        const bool others = operation != gizmo_operation::ROTATE && !scales && !ringHeld;
         const bool manipulated = others && ImGuizmo::Manipulate(
           &view[0][0],
           &projection[0][0],
@@ -567,9 +540,6 @@ namespace conjure::editor::ui {
           &delta[0][0],
           snapping ? snap.data() : nullptr
         );
-        if (atOrigin) {
-            pivot[3] = math::vec4(place, 1.0f);
-        }
         if (scaled.has_value()) {
             // The two other axes stay exactly as they are: neither rounding nor snapping their 1 changes them.
             const f32 ratio = delta[*scaled][*scaled];
@@ -583,8 +553,8 @@ namespace conjure::editor::ui {
         io.MousePos = pointer;
         const bool overOther = others && !hidden && ImGuizmo::IsOver();
         mOverRing = !overOther && (ringHeld || (!hidden && ring.has_value()));
-        mOverHandle = overOther || mOverRing;
-        const bool inUse = ringHeld || (others && ImGuizmo::IsUsing());
+        mOverHandle = overOther || mOverRing || mLitScale.has_value();
+        const bool inUse = ringHeld || mScales->held().has_value() || (others && ImGuizmo::IsUsing());
         if (inUse && !mDragging) {
             begin_drag(context);
         }
@@ -638,7 +608,8 @@ namespace conjure::editor::ui {
                 // the roots' centres in world space. A single object stays exactly where it is.
                 local = *stored;
                 const math::vec3 ratios(deltaWorld[0][0], deltaWorld[1][1], deltaWorld[2][2]);
-                dragged.stretch *= ratios;
+                // Our own handles know the whole of it, so no rounding adds up.
+                dragged.stretch = mScales->held().has_value() ? mScales->stretched() : dragged.stretch * ratios;
                 local.scale = dragged.initialScale * dragged.stretch;
                 if (mDragged.size() > 1) {
                     const math::vec3 centre(mPivot[3]);
@@ -713,6 +684,116 @@ namespace conjure::editor::ui {
         if (mLitAxis.has_value()) {
             style.Colors[ImGuizmo::SELECTION] = imguizmo_colour(gizmo_hover_colour(*mLitAxis), 1.0f);
         }
+    }
+
+    math::mat4 gizmo_controller::use_scale_handles(
+      const handle_view &view,
+      gizmo_highlight highlight,
+      bool locked,
+      bool snapping,
+      bool reachable,
+      bool pressed
+    ) {
+        mScales->place(view, locked);
+        const math::vec2 pointer(ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y);
+        if (mDragging) {
+            mLitScale = mScales->held();
+        } else if (reachable) {
+            mLitScale = mScales->at(pointer, handle_reach());
+            if (mLitScale.has_value() && pressed) {
+                mScales->take(*mLitScale, pointer);
+            }
+        }
+        if (mLitScale.has_value()) {
+            ImGui::SetNextFrameWantCaptureMouse(true);
+        }
+        const math::vec3 ratios = mScales->stretch(pointer, snapping ? mSnapScale : 0.0f);
+        draw_scale_handles(view, highlight);
+        return glm::scale(math::mat4(1.0f), ratios);
+    }
+
+    void gizmo_controller::draw_scale_handles(const handle_view &view, gizmo_highlight highlight) {
+        if (!mScales->shown()) {
+            return;
+        }
+        const ImGuizmo::Style &style = ImGuizmo::GetStyle();
+        const auto colour = [&style](int role) {
+            return ImGui::ColorConvertFloat4ToU32(style.Colors[role]);
+        };
+        ImU32 lit = colour(ImGuizmo::SELECTION);
+        if (highlight == gizmo_highlight::ACCENT && mLitScale.has_value() && !mScales->locked()) {
+            mLitAxis = axis_of(*mLitScale);
+            if (mLitAxis.has_value()) {
+                lit = ImGui::ColorConvertFloat4ToU32(imguizmo_colour(gizmo_hover_colour(*mLitAxis), 1.0f));
+            }
+        }
+        ImDrawList &list = *ImGui::GetWindowDrawList();
+        const math::vec2 centre = mScales->centre();
+        list.PushClipRect(to_imgui(view.rectMin), to_imgui(view.rectMin + view.rectSize), false);
+        const auto draw_line = [&](scale_handle handle, f32 ratio, ImU32 shade) {
+            const math::vec2 &way = mScales->way(handle);
+            const math::vec2 end = centre + ratio * way;
+            list.AddLine(
+              to_imgui(centre + scale_handles::LINE_START * way), to_imgui(end), shade, style.ScaleLineThickness
+            );
+            if (handle == scale_handle::ALL) {
+                const math::vec2 half(LOCKED_SQUARE_HALF);
+                list.AddRectFilled(to_imgui(end - half), to_imgui(end + half), shade);
+            } else {
+                list.AddCircleFilled(to_imgui(end), style.ScaleLineCircleSize, shade);
+            }
+        };
+        const auto draw_square = [&](scale_handle handle, f32 ratio, ImU32 fill, ImU32 line) {
+            const auto corners = to_imgui(mScales->corners(handle, ratio));
+            list.AddConvexPolyFilled(corners.data(), static_cast<int>(corners.size()), fill);
+            list.AddPolyline(corners.data(), static_cast<int>(corners.size()), line, ImDrawFlags_Closed, 1.0f);
+        };
+        const std::optional<scale_handle> &held = mScales->held();
+        if (!held.has_value()) {
+            for (const scale_handle square : {scale_handle::YZ, scale_handle::ZX, scale_handle::XY}) {
+                if (mScales->shown(square)) {
+                    const int axis = static_cast<int>(*axis_of(square));
+                    const ImU32 fill = mLitScale == square ? lit : colour(ImGuizmo::PLANE_X + axis);
+                    draw_square(square, 1.0f, fill, colour(ImGuizmo::DIRECTION_X + axis));
+                }
+            }
+            for (const scale_handle line : {scale_handle::Z, scale_handle::Y, scale_handle::X}) {
+                if (mScales->shown(line)) {
+                    const int axis = static_cast<int>(line);
+                    draw_line(line, 1.0f, mLitScale == line ? lit : colour(ImGuizmo::DIRECTION_X + axis));
+                }
+            }
+            const ImU32 all = mLitScale == scale_handle::ALL ? lit : IM_COL32_WHITE;
+            if (mScales->locked()) {
+                draw_line(scale_handle::ALL, 1.0f, all);
+            }
+            list.AddCircleFilled(to_imgui(centre), style.CenterCircleSize, all);
+            list.PopClipRect();
+            return;
+        }
+        // The held handle alone, over a shadow of where it was taken.
+        const ImU32 shadow = colour(ImGuizmo::SCALE_LINE);
+        if (is_square(*held)) {
+            draw_square(*held, 1.0f, IM_COL32_BLACK_TRANS, shadow);
+            draw_square(*held, mScales->ratio(), lit, lit);
+        } else if (*held != scale_handle::ALL || mScales->locked()) {
+            draw_line(*held, 1.0f, shadow);
+            draw_line(*held, mScales->ratio(), lit);
+        }
+        const ImU32 middle = *held == scale_handle::ALL ? lit : IM_COL32_WHITE;
+        list.AddCircleFilled(to_imgui(centre), style.CenterCircleSize, middle);
+        constexpr std::array<const char *, 7> NAMES = {"X", "Y", "Z", "YZ", "XZ", "XY", "XYZ"};
+        std::array<char, 32> text = {};
+        ImFormatString(
+          text.data(),
+          text.size(),
+          "%s : %.2f",
+          NAMES[static_cast<usize>(mScales->locked() ? scale_handle::ALL : *held)],
+          static_cast<f64>(mScales->ratio())
+        );
+        list.AddText(to_imgui(centre + 15.0f), colour(ImGuizmo::TEXT_SHADOW), text.data());
+        list.AddText(to_imgui(centre + 14.0f), colour(ImGuizmo::TEXT), text.data());
+        list.PopClipRect();
     }
 
     void gizmo_controller::draw_rings(
@@ -807,6 +888,7 @@ namespace conjure::editor::ui {
         mDragging = false;
         mDragged.clear();
         mRings->release();
+        mScales->release();
         // Scale and Rotate can miss a release over another window. Drop their capture too.
         if (ImGui::GetCurrentContext() != nullptr && ImGuizmo::IsUsing()) {
             ImGuizmo::Enable(false);

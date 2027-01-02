@@ -623,6 +623,21 @@ TEST_SUITE("editor/user_settings") {
         }
     }
 
+    TEST_CASE("user_settings - the lock of a scale is off until it is chosen, and is remembered (#553)") {
+        CHECK_FALSE(editor_user_settings{}.scaleLock);
+        CHECK(serialise_user_settings(editor_user_settings{}).find("scaleLock") == std::string::npos);
+        const auto unknown = parse_user_settings(R"({"scaleLock":"future"})");
+        CONJURE_REQUIRE_OK(unknown);
+        CHECK_FALSE(unknown.value().scaleLock);
+        const testing::temp_directory directory = {};
+        for (const bool locked : {true, false}) {
+            CONJURE_REQUIRE_OK(update_user_settings(directory.path(), [locked](editor_user_settings &settings) {
+                settings.scaleLock = locked;
+            }));
+            CHECK(load_user_settings(directory.path()).settings.scaleLock == locked);
+        }
+    }
+
     TEST_CASE("user_settings - picture tabs remember the background and frame choices separately") {
         const testing::temp_directory directory = {};
         const auto initial = load_user_settings(directory.path()).settings;
