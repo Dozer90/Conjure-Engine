@@ -49,7 +49,8 @@ namespace conjure::editor {
           const math::mat4 &worldMatrix,
           std::span<const math::vec3> positions,
           std::span<const u32> indices,
-          math::vec3 &outNormal
+          math::vec3 &outNormal,
+          usize &outFirstIndex
         ) {
             // Test in object space: transform the ray by the inverse world matrix.
             const math::mat4 objectFromWorld = glm::inverse(worldMatrix);
@@ -80,6 +81,7 @@ namespace conjure::editor {
                 if (hit.has_value() && (!best.has_value() || *hit < *best)) {
                     best = hit;
                     bestNormal = glm::cross(positions[b] - positions[a], positions[c] - positions[a]);
+                    outFirstIndex = index;
                 }
             }
             if (!best.has_value()) {
@@ -102,7 +104,8 @@ namespace conjure::editor {
           const pick_candidate &candidate,
           const pick_context &context,
           f32 &outDistance,
-          math::vec3 &outNormal
+          math::vec3 &outNormal,
+          std::optional<u32> &outMaterialSlot
         ) {
             if (context.scene == nullptr) {
                 return narrow_result::NO_GEOMETRY;
@@ -127,10 +130,18 @@ namespace conjure::editor {
                     if (mesh != nullptr) {
                         const renderer::cpu_geometry_view geometry = mesh->cpu_geometry();
                         if (!geometry.positions.empty() && !geometry.indices.empty()) {
-                            const std::optional<f32> hit =
-                              intersect_mesh(ray, worldMatrix, geometry.positions, geometry.indices, outNormal);
+                            usize triangle = 0;
+                            const std::optional<f32> hit = intersect_mesh(
+                              ray, worldMatrix, geometry.positions, geometry.indices, outNormal, triangle
+                            );
                             if (!hit.has_value()) {
                                 return narrow_result::MISS;
+                            }
+                            for (const renderer::submesh &part : mesh->submeshes()) {
+                                if (triangle >= part.firstIndex && triangle - part.firstIndex < part.indexCount) {
+                                    outMaterialSlot = part.materialSlot;
+                                    break;
+                                }
                             }
                             outDistance = *hit;
                             return narrow_result::HIT;
@@ -157,7 +168,9 @@ namespace conjure::editor {
                         math::vec3(-half.x, half.y, 0.0f),
                     };
                     const std::array<u32, 6> indices = {0, 1, 2, 0, 2, 3};
-                    const std::optional<f32> hit = intersect_mesh(ray, worldMatrix, corners, indices, outNormal);
+                    usize triangle = 0;
+                    const std::optional<f32> hit =
+                      intersect_mesh(ray, worldMatrix, corners, indices, outNormal, triangle);
                     if (!hit.has_value()) {
                         return narrow_result::MISS;
                     }
@@ -170,6 +183,7 @@ namespace conjure::editor {
             (void) candidate;
             (void) outDistance;
             (void) outNormal;
+            (void) outMaterialSlot;
 #endif
             return narrow_result::NO_GEOMETRY;
         }
@@ -478,8 +492,9 @@ namespace conjure::editor {
             const pick_candidate &candidate = candidates[hit.candidate];
             f32 distance = hit.entry;
             math::vec3 normal = math::vec3(0.0f, 1.0f, 0.0f);
+            std::optional<u32> materialSlot = std::nullopt;
             if (mode == pick_mode::MESH && has_geometry(candidate, context)) {
-                const narrow_result tested = narrow_phase(ray, candidate, context, distance, normal);
+                const narrow_result tested = narrow_phase(ray, candidate, context, distance, normal, materialSlot);
                 if (tested == narrow_result::MISS) {
                     continue;
                 }
@@ -502,6 +517,7 @@ namespace conjure::editor {
                 result.distance = distance;
                 result.point = ray.at(distance);
                 result.normal = normal;
+                result.materialSlot = materialSlot;
             }
         }
         return result;

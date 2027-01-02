@@ -724,6 +724,7 @@ guids (`04_editor.md` 3.13).
 | `scene_error.h` | `scene_error`, `scene_error_name`, `CONJURE_DECLARE_ERROR_CATEGORY(scene_error, "scene", scene_error_name)` |
 | `components.h` | every component of 2.1, `depth_tag<D>`, `scene_component_ids`, `MAX_HIERARCHY_DEPTH`, `APPEND_CHILD`, `SCENE_FORMAT_VERSION` |
 | `hierarchy.h` | `hierarchy` (tree queries and mutation over a world; owned by `scene`) |
+| `entity_label.h` | `label_of`: how a message names an entity, `2:1 (Sphere)` |
 | `guid_index.h` | `guid_index` |
 | `scene.h` | `scene`, `scene_id`, `root_entry`, `guid_policy`, `instantiate_options`, `instantiate_report` |
 | `transform_system.h` | `transform_system`, `propagation_stats`, `compute_world_transform` |

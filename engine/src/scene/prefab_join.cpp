@@ -78,15 +78,7 @@ namespace {
     /*=======================================================================*/
     // Paths
 
-    struct path_hash {
-        [[nodiscard]] usize operator()(const prefab_path &name) const noexcept {
-            u64 hash = name.ids.size();
-            for (const core::uuid &id : name.ids) {
-                hash = core::hash::combine(core::hash::combine(hash, id.high()), id.low());
-            }
-            return static_cast<usize>(hash);
-        }
-    };
+    using detail::path_hash;
 
     using path_index = std::unordered_map<prefab_path, u32, path_hash>;
 
@@ -481,6 +473,35 @@ std::string conjure::scene::detail::path_text(const prefab_path &path) {
     return text;
 }
 
+namespace {
+
+    /// <summary>
+    /// The type of a component whose text can hold the number of an entity; null for every other one.
+    /// </summary>
+    [[nodiscard]] const ecs::component_info *numbered_component(
+      const ecs::component_registry &registry,
+      std::string_view name,
+      value component
+    ) {
+        const ecs::component_info *info = component.is_object() ? readable_component(registry, name) : nullptr;
+        const bool numbered =
+          info != nullptr && (info->serializer.keyedList != nullptr || !info->entityFieldOffsets.empty());
+        return numbered ? info : nullptr;
+    }
+}
+
+bool conjure::scene::detail::holds_part_numbers(
+  const core::json::value &components,
+  const ecs::component_registry &registry
+) {
+    for (const auto [name, component] : components.members()) {
+        if (numbered_component(registry, name, component) != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
 core::json::document conjure::scene::detail::map_part_numbers(
   const core::json::value &components,
   const ecs::component_registry &registry,
@@ -491,8 +512,7 @@ core::json::document conjure::scene::detail::map_part_numbers(
         return out;
     }
     for (const auto [name, component] : components.members()) {
-        const ecs::component_info *info = readable_component(registry, name);
-        if (info != nullptr && component.is_object()) {
+        if (const ecs::component_info *info = numbered_component(registry, name, component)) {
             out.set(name, map_component(*info, component, name, map));
         }
     }
@@ -2347,7 +2367,7 @@ namespace {
                         if (!ecs::current_bytes(info, component, converted).has_value()) {
                             continue;       // the check of the finished archive reports it
                         }
-                        component.bytes = std::move(converted);
+                        component.bytes = ecs::component_payload::copy_of(info, converted.data());
                         component.layout = info.reflection;
                     }
                     for (const u32 offset : info.entityFieldOffsets) {
@@ -2382,10 +2402,9 @@ namespace {
                     cloned.id = id;
                     cloned.layout = component.layout;
                     if (component.layout != nullptr) {
-                        cloned.bytes = component.bytes;
+                        cloned.bytes = component.bytes.plain_copy();
                     } else if (!component.bytes.empty()) {
-                        detail::component_image image(mRegistry.info(id), component.bytes.data());
-                        cloned.bytes = image.release();
+                        cloned.bytes = ecs::component_payload::copy_of(mRegistry.info(id), component.bytes.data());
                     }
                     usize position = 0;
                     while (position < entry.components.size() && entry.components[position].id.value < id.value) {
@@ -2561,7 +2580,9 @@ namespace {
                     return slot_of(entry);
                 };
                 document entities = document::array();
-                u32 changedAt = 0;
+                // In step with the loop: an index into a JSON array walks it from its start.
+                const value changedRows = std::as_const(beforeText).root()["entities"];
+                auto changedRow = changedRows.begin();
                 for (const u32 part : viaText) {
                     const node &from = mNodes[part];
                     const detail::number_map fromText = [&](u32 number, std::string_view field) -> std::optional<u32> {
@@ -2591,8 +2612,8 @@ namespace {
                           detail::map_part_numbers(mFile.entities[from.entry].components.root(), mRegistry, fromText);
                         note_switches(from.name, components.root(), components.root(), false);
                     } else {
-                        const value written = beforeText.root()["entities"][changedAt]["components"];
-                        ++changedAt;
+                        const value written = (*changedRow)["components"];
+                        ++changedRow;
                         const document inner = detail::map_part_numbers(written, mRegistry, fromEntry);
                         const document change =
                           detail::map_change_numbers(changed_components(part).root(), mRegistry, fromText);
@@ -2627,6 +2648,7 @@ namespace {
                 join_result result = {};
                 ecs::entity_archive archive(mRegistry, ecs::archive_source::PERSISTED);
                 result.tree.table.reserve(count);
+                archive.reserve(count);
                 u32 textAt = 0;
                 for (const u32 part : mOrder) {
                     const node &from = mNodes[part];
@@ -2744,8 +2766,9 @@ core::result<void> detail::check_copy_depth(
   std::span<const core::uuid> hidden
 ) {
     std::unordered_set<u32> known = {};
+    const std::set<core::uuid> excluded(hidden.begin(), hidden.end());
     for (u32 index = 0; index < file.instances.size(); ++index) {
-        if (std::ranges::find(hidden, file.instances[index].guid) != hidden.end()) {
+        if (excluded.contains(file.instances[index].guid)) {
             known.insert(index);
         }
     }

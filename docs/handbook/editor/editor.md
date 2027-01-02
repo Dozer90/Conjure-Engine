@@ -161,11 +161,14 @@ names the primary last). While the stack is frozen `command_dispatcher::record_o
 handler returned: a scene edit goes to `play_controller::note_unrecorded_edit` (the restore discards it), an
 `ON_DISK` command's inverse and replay go to `keep_file_edit`, and `play_controller::stop` pushes the kept ones as
 one undo entry, `File changes during play`. A batch run while playing records which child
-was an `ON_DISK` command (`batch_state::fileCommands`) and hands those over once it has succeeded. A new command
-that writes project files gets the flag only when its inverse and replay touch no scene state after `play.stop`
-(`prefab.apply` replays as an `asset.restore` and leaves the links of an Apply made while playing alone); otherwise it
-is `EDITING_ONLY`, as `prefab.create`, `scene.save`, and `scene.save_as` are. `asset.move`, `asset.duplicate`, and a
-deletion with `resolutions` are `ON_DISK` too, but refuse to run while the game plays.
+was an `ON_DISK` command (`batch_state::fileCommands`) and hands those over once it has succeeded.
+
+For a whole connected copy applied during Play, `filing::settle_after_play` reconciles the saved
+file change with the restored scene. History replays the edit through `prefab.restore_files`.
+[Single-row actions](editor/guides/ai-protocol.md#compare-and-change-one-copy) require Edit.
+`prefab.create`, `scene.save`, and `scene.save_as` are `EDITING_ONLY`. The `ON_DISK` commands
+`asset.move` and `asset.duplicate` and a deletion with `resolutions` also refuse to run during Play.
+
 `play.step` runs exactly `n` fixed steps
 through `application::step_fixed` and answers once they ran, and a `play.stop` before then calls
 `application::cancel_fixed_steps`, because a forced step runs even while PAUSED. No play session crosses an engine
@@ -202,19 +205,13 @@ Assets in script fields are not covered: neither a scene load nor an edit loads 
 
 ### Scene dirty state
 
-`editor_context::scene_dirty()` is true when the open scene differs from its file; the dot beside the scene's name in
-the Hierarchy, the Save, Don't Save, or Cancel question and the autosave read it. Only a change to the scene sets it:
+The Hierarchy dot, the unsaved changes prompt, and autosave use `editor_context::scene_dirty()`.
 
-- `command_dispatcher::conclude_mutation` sets it for every successful mutation that is neither `NO_UNDO` nor
-  `ON_DISK`. An `ON_DISK` command (`asset.*`, `script.write`, `project.set_settings` and the like) changes the
-  project's files, not the scene, so it leaves a saved scene clean. An `ASYNC` | `MUTATES` command sets it when it
-  completes, not when it is dispatched.
-- `history.undo` and `history.redo` set nothing themselves on success: each inverse or replay they dispatch goes
-  through the same rule, so undoing a scene edit dirties the scene and undoing a file command does not. A step
-  that fails part-way is taken back, and the flag with it; when a part cannot be taken back, the step sets it. The undo
-  and redo of `prefab.create` and `prefab.apply` set it when they change the links of entities. A step kept for a retry
-  sets nothing, since nothing of it stayed applied ([Undoing an importer
-  change](editor/guides/ai-protocol.md#undoing-an-importer-change)).
+- `command_dispatcher::conclude_mutation` marks scene edits. It leaves `NO_UNDO` and `ON_DISK`
+  commands to handle their own effects. A file-only edit leaves a clean scene clean.
+- Inverses and replays pass through the dispatcher too. After each successful step, `history.undo`
+  and `history.redo` clear the mark if the stack has reached the [saved step](commands-and-undo.md#saved-steps).
+  A step taken back in full restores the previous mark. A partial rollback can leave the scene dirty.
 - Commands that are not undoable manage the flag themselves: `editor.batch` leaves it to its children,
   `scene.save` clears it, `scene.save_as` clears it through `editor_context::set_scene_path`, and `scene.new`,
   `scene.open` and `scene.close` clear it through `editor_context::set_scene_state`.
@@ -226,10 +223,9 @@ the Hierarchy, the Save, Don't Save, or Cancel question and the autosave read it
   one it was at `play.start`. A failed restore sets it instead (the emptied scene no longer matches its file), and
   pinned values applied with `APPLY_PINS` set it through the scene commands `persist_list::apply` dispatches.
 
-`test_command_dispatcher` checks that file commands, their undo and their redo leave a saved scene clean while a
-scene edit and its undo dirty it; `test_play_controller` checks that `play.stop` puts back a clean and a dirty
-flag and that applied pins dirty a saved scene while discarded ones do not; `test_editor_module_consumer` covers
-a module scene edit, a command without a scene, an `ON_DISK` command and a failing one.
+`test_command_dispatcher` covers both directions across Save, a replacement history branch,
+file-only edits, and Play. `test_prefab_draft` checks that the saved step can remain the starting
+point after older history entries drop out.
 
 ### The protocol
 

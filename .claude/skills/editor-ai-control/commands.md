@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `9c4213ac18566036`
-- commands: 148
+- schemaHash: `f2c6b638a22fd59b`
+- commands: 149
 
 ## `asset.create_folder`
 
@@ -1825,7 +1825,31 @@ records it for undo with the session's other file changes, and gives the scene o
 from its instance. WRONG_PLAY_STATE while playing for an instance that shows a prefab that changed since play.start.
 Asynchronous: it answers once the prefab is loaded (at once when it is resident or inside editor.batch) and applies
 the instance as it is then, with STALE_STATE when the scene or the play state changed or the entity left the
-instance. An instance of a prefab in the engine's or a module's read-only content is READ_ONLY_MOUNT.
+instance. An instance of a prefab in the engine's or a module's read-only content is READ_ONLY_MOUNT. Pass change
+from prefab.changes for a single row in Edit. Writes the inner source in project history from a writable draft.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `entity` | `string` | yes | guid or hierarchy path |
+| `change` | `string` | no | |
+
+Result:
+
+- `uuid`: `string`
+- `path`: `string`
+- `guid`: `string`
+- `revision`: `integer`
+
+## `prefab.changes`
+
+Flags: `requires_scene`, `read_only`
+
+Compares one connected copy root with the prefab values it inherits, including enclosing overrides. Returns the
+source file, banner count and Changes rows. Placement and unavailable rows are separate from the count. Each row
+includes display text and raw prefabValue and copyValue. Local links point outside the copy. Supply document when
+looking inside a prefab.
 
 Arguments:
 
@@ -1835,10 +1859,12 @@ Arguments:
 
 Result:
 
-- `uuid`: `string`
-- `path`: `string`
 - `guid`: `string`
-- `revision`: `integer`
+- `source`: `string`
+- `path`: `string`
+- `nested`: `boolean`
+- `overrides`: `integer`
+- `changes`: `array<object>`
 
 ## `prefab.close`
 
@@ -1955,13 +1981,15 @@ the root's guid, name and local transform: the instance's overrides (overrides c
 removed and each component changed, the root's name, transform and parent left out) are dropped and every other
 entity gets a fresh guid. Undo puts the instance back as it was. Asynchronous: it answers once the prefab is loaded
 (at once when it is resident or inside editor.batch) and reverts the instance as it is then, with STALE_STATE when
-the scene or the play state changed or the entity left the instance.
+the scene or the play state changed or the entity left the instance. Pass change from prefab.changes for a single
+row in Edit. Reverts inside a writable draft in its own history.
 
 Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
 | `entity` | `string` | yes | guid or hierarchy path |
+| `change` | `string` | no | |
 
 Result:
 

@@ -42,6 +42,12 @@ namespace conjure::editor::ui {
             return area;
         }
 
+        // A block of a list, closer to the one above it than a prompt's lines are.
+        [[nodiscard]] kit::rect list_row(std::string_view key) {
+            kit::detail::set_line_gap(kit::require_kit().tokens().px(kit::metric::GAP_ROW));
+            return block(key, 22.0f);
+        }
+
         [[nodiscard]] kit::rect part(const kit::rect &area, f32 x, f32 y, f32 width) {
             return kit::rect::at(area.min + math::vec2(px(x), px(y)), {px(width), px(22.0f)});
         }
@@ -219,7 +225,7 @@ namespace conjure::editor::ui {
                 continue;
             }
             if (preset.portrait) {
-                area = block(preset.model, 22.0f);
+                area = list_row(preset.model);
             }
             const kit::layout_guard below;
             if (preset.portrait) {
@@ -252,7 +258,7 @@ namespace conjure::editor::ui {
         std::optional<u64> remove = {};
         for (auto &entry : mRows) {
             const kit::id_scope id(entry.key);
-            const auto area = block("preview", 22.0f);
+            const auto area = list_row("preview");
             const kit::layout_guard below;
             auto &shape = entry.shape;
             if (kit::checkbox("shown", {.checked = entry.shown, .name = "Show Preview"},
@@ -351,16 +357,16 @@ namespace conjure::editor::ui {
     }
 
     void game_preview_menu::customise(editor_context &context) {
-        kit::modal_dialog dialog(DIALOG, {.title = "Customise Previews", .minWidth = 480.0f});
+        // BODY_WIDTH between a prompt's paddings.
+        kit::modal_dialog dialog(DIALOG, {.minWidth = BODY_WIDTH + 32.0f, .prompt = true});
         if (!dialog.open()) {
             return;
         }
+        dialog.title("Customise Previews", {}, kit::colour_token::STRONG);
         draw_presets();
         draw_devices();
         draw_custom();
-        if (!mProblem.empty()) {
-            kit::label({.text = mProblem, .colour = kit::colour_token::ERR});
-        }
+        support::problem_line(mProblem);
         const auto action = dialog.buttons({.confirm = "Save", .cancel = "Cancel"});
         if (action == kit::dialog_choice::CANCEL || (action == kit::dialog_choice::CONFIRM && save(context))) {
             dialog.close();

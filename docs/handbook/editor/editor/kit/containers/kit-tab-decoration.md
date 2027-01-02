@@ -34,6 +34,7 @@ struct tab_decoration
 <tr><td>public</td><td><code class="signature">badge</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">badgeTone</code></td><td><code class="signature"><a href="../tokens.html#symbol-kit-tone">tone</a></code></td><td><code class="signature">tone::PERSIST</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">icon</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">iconColour</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../tokens.html#symbol-kit-colour-token">colour_<wbr>token</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">statusDot</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">unsaved</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>

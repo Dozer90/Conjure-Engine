@@ -57,7 +57,9 @@ class CONJURE_API gizmo_controller
 <tr><td>private</td><td><code class="signature">m<wbr>Manipulations</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOperation</code></td><td><code class="signature"><a href="../gizmo-controller.html#symbol-ui-gizmo-operation">gizmo_operation</a></code></td><td><code class="signature">gizmo_<wbr>operation::<wbr>TRANSLATE</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOverHandle</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mOverRing</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPivot</code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-mat4">math::mat4</a></code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-mat4">math::mat4</a>(<span class="mi">1.0</span>f)</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRings</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../gizmo-controller.html">rotate_<wbr>rings</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Snap<wbr>Rotate<wbr>Degrees</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">15.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSnapScale</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.1</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Snap<wbr>Translate</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.5</span>f</code></td><td></td></tr>
@@ -156,7 +158,7 @@ class CONJURE_API gizmo_controller
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> rotateDegrees,
     <a href="../../../../engine/core/types.html#symbol-f32">f32</a> scale) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Snapping and its steps: world units for translate (and universal), degrees for rotate, a factor for scale. The defaults are 0.5, 15 and 0.1 with snapping off; the workspace toolbar&#x27;s Snap toggle and step field drive it.</p>
+<p>Snapping and its steps: world units for translate (and universal&#x27;s arrows and scale handles), degrees for rotate (and universal&#x27;s rings), a factor for scale. The defaults are 0.5, 15 and 0.1 with snapping off; the workspace toolbar&#x27;s Snap toggle and step field drive it. Ctrl, held during a drag, turns it round for that long.</p>
 
 #### `set_space` {#function-set-space}
 
@@ -195,6 +197,14 @@ class CONJURE_API gizmo_controller
 
 <div class="function-declaration" id="function-begin-drag-1"><pre><code><span class="k">void</span> begin_drag(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `draw_rings` {#function-draw-rings}
+
+<div class="function-declaration" id="function-draw-rings-1"><pre><code><span class="k">void</span> draw_rings(
+    <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;rectMin,
+    <span class="k">const</span> <a href="../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;rectSize,
+    <a href="../theme-applier.html#symbol-ui-gizmo-highlight">gizmo_highlight</a> highlight,
+    std::optional&lt;<a href="../gizmo-controller.html#symbol-ui-ring-handle">ring_handle</a>&gt; over);</code></pre></div>
 
 #### `gather_selection` {#function-gather-selection}
 

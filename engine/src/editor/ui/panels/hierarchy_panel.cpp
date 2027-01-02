@@ -5,6 +5,8 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/object_clipboard.h"
 #include "editor/ui/panels/asset_placement.h"
+#include "editor/ui/material_drop.h"
+#include "editor/ui/script_attachment.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/prefab_screen.h"
 #include "editor/ui/ui_common.h"
@@ -49,7 +51,8 @@ namespace conjure::editor::ui {
         void empty_tree_drop(editor_context &context, const std::shared_ptr<core::uuid> &dropped) {
             const auto asset = dragged_asset();
             const auto mouse = kit::mouse_position();
-            if (!asset.has_value() || !mouse.has_value()) {
+            if (!asset.has_value() || !mouse.has_value() || dragging_script(context, *asset) ||
+              is_material(context, *asset)) {
                 return;
             }
             const auto area = kit::rect::at(kit::layout_cursor(), kit::available_size());
@@ -500,16 +503,21 @@ namespace conjure::editor::ui {
         const auto asset = dragged_asset();
         const auto pointer = kit::mouse_position();
         asset_placement placement = {};
-        if (asset.has_value() && pointer.has_value()) {
+        const bool script = asset && dragging_script(context, *asset);
+        const bool material = asset && is_material(context, *asset);
+        const bool ontoObject = script || material;     // nothing of its own in the scene, so a row or nowhere
+        if (asset && pointer && (!script || context.play().is_editing())) {
             const f32 height = std::max(1.0f, kit::require_kit().tokens().px(kit::metric::ROW));
             const f32 rowAt = (pointer->y - kit::layout_cursor().y) / height;
             if (rowAt >= 0.0f && rowAt < static_cast<f32>(count)) {
                 const usize index = static_cast<usize>(rowAt);
-                tree.preview_drop(index, kit::drop_place::INSIDE);
                 if (index >= heading) {
                     placement.parent = scene.guid_of(rows[index - heading].entity).value_or(core::uuid{});
                 }
-            } else {
+                if (material ? takes_material(context, placement.parent) : !script || index >= heading) {
+                    tree.preview_drop(index, kit::drop_place::INSIDE);
+                }
+            } else if (!ontoObject) {
                 tree.preview_drop(kit::NO_VIEW_ROW, kit::drop_place::END);
             }
         }
@@ -680,6 +688,17 @@ namespace conjure::editor::ui {
         }
         keys = tree.has_keyboard();
         if (asset.has_value() && pointer.has_value() && kit::mouse_released(kit::mouse_button::LEFT)) {
+            if (ontoObject) {
+                if (!placement.parent.is_null()) {
+                    kit::focus_window();
+                    if (script) {
+                        drop_script(context, *asset, placement.parent);
+                    } else {
+                        drop_material(context, *asset, {.object = placement.parent});
+                    }
+                }
+                return;
+            }
             kit::focus_window();            // from Assets, whose Del would delete the file just dropped
             placement.reveal = mDropped;
             place_asset(context, *asset, placement);

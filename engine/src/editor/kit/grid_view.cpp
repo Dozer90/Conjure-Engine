@@ -1,10 +1,12 @@
 #include "conjure/editor/kit/views.h"
 
+#include "editor/kit/tile_drop.h"
 #include "editor/kit/view_frame.h"
 #include "editor/kit/widget_look.h"
 
 #include "conjure/editor/kit/icons.h"
 #include "conjure/editor/kit/kit_context.h"
+#include "conjure/editor/kit/paint.h"
 #include "conjure/editor/kit/popups.h"
 
 #include "conjure/core/assert.h"
@@ -431,8 +433,31 @@ namespace conjure::editor::kit {
         return context.ActiveId == 0 || context.InputTextState.ID != context.ActiveId;
     }
 
+    bool tile_over_window(std::string_view name) noexcept {
+        const auto *context = ImGui::GetCurrentContext();
+        if (!context || name.empty() || any_popup_open()) {
+            return false;
+        }
+        const ImGuiID id = ImHashStr(name.data(), name.size());
+        for (const auto *window = context->HoveredWindow; window; window = window->ParentWindow) {
+            if (window->ID == id) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void draw_drop_frame() {
+        // Stay inside the visible panel, even when the content has scrolled.
+        const ImRect &bounds = ImGui::GetCurrentWindowRead()->InnerClipRect;
+        const rect area{{bounds.Min.x, bounds.Min.y}, {bounds.Max.x, bounds.Max.y}};
+        const painter paint = painter::window();
+        const f32 width = paint.tokens().px(metric::OVERLINE);
+        paint.stroke(area.inset(width, width), colour_token::DROP_LINE, 0.0f, width);
+    }
+
     std::optional<std::string_view> dragged_tile() {
-        if (ImGui::GetCurrentContext() == nullptr) {
+        if (ImGui::GetCurrentContext() == nullptr || tile_drop_scope::taken()) {
             return std::nullopt;
         }
         const ImGuiPayload *payload = ImGui::GetDragDropPayload();

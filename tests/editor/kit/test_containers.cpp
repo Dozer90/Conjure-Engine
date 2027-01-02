@@ -1327,10 +1327,20 @@ TEST_SUITE("editor/kit/containers") {
             CHECK(shell.begin());
         });
         CHECK(chrome.decoration().icon == "entity.scene");
+        CHECK_FALSE(chrome.decoration().iconColour.has_value());
         CHECK(chrome.decoration().badge == "12");
         CHECK(chrome.decoration().badgeTone == tone::PLAY);
         CHECK(chrome.decoration().statusDot);
         CHECK(chrome.decoration().unsaved);
+        // A colour belongs to the frame that gave it, and one frame without it shows the title's again.
+        for (const auto colour : {std::optional(colour_token::BAND_MODEL), std::optional<colour_token>()}) {
+            (void) frame.frame([&] {
+                panel_shell shell(chrome);
+                shell.set_icon("entity.scene", colour);
+                CHECK(shell.begin());
+            });
+            CHECK(chrome.decoration().iconColour == colour);
+        }
     }
 
     TEST_CASE("dock_chrome - close refuses a panel never begun, a window that is gone and one in no dock node") {

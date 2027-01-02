@@ -2,6 +2,7 @@
 
 #include "scene/archive_tools.h"
 
+#include "conjure/scene/entity_label.h"
 #include "conjure/scene/log_category.h"
 #include "conjure/scene/scene_serializer.h"
 
@@ -393,7 +394,8 @@ void scene::repair_entity(const repair_entry &entry) {
           || mTree.is_ancestor_of(target, parentEntity);
         const u32 depth = invalid ? 0u : static_cast<u32>(mTree.depth_of(parentEntity)) + 1u;
         if (invalid || depth + mTree.subtree_height(target) >= MAX_HIERARCHY_DEPTH) {
-            CONJURE_LOG_WARN(LOG_SCENE, "entity {} has an unusable parent {}; it becomes a root", target, parentEntity);
+            CONJURE_LOG_WARN(LOG_SCENE, "entity {} has an unusable parent {}; it becomes a root",
+              label_of(*mWorld, target), label_of(*mWorld, parentEntity));
             mScratch.remove_raw(target, mIds.parent);
             becomesRoot = true;
         } else {

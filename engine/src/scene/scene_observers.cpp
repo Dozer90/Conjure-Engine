@@ -1,5 +1,6 @@
 #include "conjure/scene/scene.h"
 
+#include "conjure/scene/entity_label.h"
 #include "conjure/scene/log_category.h"
 
 #include "conjure/core/log.h"
@@ -168,7 +169,7 @@ void scene::on_guid_added(ecs::entity target) {
     const ecs::entity existing = mGuids.find(identity->value);
     if (!(existing == target) && !mInOperation) {
         CONJURE_LOG_WARN(LOG_SCENE, "guid {} already maps to entity {}; entity {} is not indexed", identity->value,
-          existing, target);
+          label_of(*mWorld, existing), label_of(*mWorld, target));
     }
 }
 

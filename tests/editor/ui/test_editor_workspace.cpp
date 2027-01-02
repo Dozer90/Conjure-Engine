@@ -16,6 +16,7 @@
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/own_layouts.h"
 #include "editor/ui/safe_mode_bar.h"
+#include "editor/ui/script_attachment.h"
 #include "editor/ui/splash.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
@@ -102,6 +103,7 @@
 #include "conjure/modules/module_types.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+#include "gltf_test_builder.h"
 #include "conjure/renderer/components.h"
 #include "conjure/renderer/light.h"
 
@@ -2897,7 +2899,192 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(panel.shown() == *brick);
     }
 
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+    TEST_CASE("editor_workspace - sound tabs follow files and share one import draft with Properties") {
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        for (const char *file : {"bell.wav", "door.wav"}) {
+            (void) editor_test::write_silent_wav(editor.project_directory() / "assets" / file, 0.25);
+            (void) editor.ok("asset.import", core::json::object({{"source", file}}));
+        }
+        const auto bell = database.find_by_path("assets://bell.wav");
+        const auto door = database.find_by_path("assets://door.wav");
+        REQUIRE(bell.has_value());
+        REQUIRE(door.has_value());
+        const auto first = "sound_" + bell->to_string();
+        const auto second = "sound_" + door->to_string();
+        imgui_frame_scope scope(math::vec2(1920, 1280));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto frame = [&] { draw_frame(editor, workspace, scope); };
+        const auto &record = uiKit.kit().record();
+        const auto open = [&](std::string_view file, std::string_view tab) {
+            std::optional<math::vec2> at = std::nullopt;
+            REQUIRE(editor_test::step_until(frame, [&] {
+                // The folders come a little later than the files and move them down.
+                bool settled = false;
+                at.reset();
+                for (const auto &item : record.items()) {
+                    if (item.kind == kit::widget_kind::TABLE_ROW) {
+                        if (record.text_of(item).starts_with(file)) {
+                            at = item.bounds.centre();
+                        }
+                        settled = settled || record.text_of(item).starts_with("prefabs");
+                    }
+                }
+                return settled && at.has_value();
+            }));
+            for (const bool down : {false, true, false, true, false}) {
+                scope.set_mouse(*at, down);
+                frame();
+            }
+            REQUIRE(editor_test::step_until(frame, [&] {
+                return shown_in_node(tab) && record.find("sound_wave") && record.find("normalize_value");
+            }));
+            CHECK(CONJURE_REQUIRE_NOT_NULL(panel_window(tab)).DockNode ==
+              CONJURE_REQUIRE_NOT_NULL(panel_window("viewport")).DockNode);
+        };
+        open("bell.wav", first);
+        auto &sound = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_properties_panel *>(workspace.find_panel(first)));
+        CHECK(sound.icon() == "tile.sound");
+        CHECK(sound.title() == "bell");
+        CHECK(record.find("keep_file") == nullptr);
+        CHECK(workspace.panels().find(first) == nullptr);
+        auto &properties = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_properties_panel *>(workspace.find_panel("asset_properties"))
+        );
+        CHECK_FALSE(properties.is_open());
+        open("door.wav", second);
+        const usize two = workspace.instance_count();
+        open("bell.wav", first);
+        CHECK(workspace.instance_count() == two);
+        CHECK(workspace.find_panel(first) == &sound);
+        REQUIRE(workspace.show_panel("asset_properties"));
+        properties.show(*bell, true);
+        REQUIRE(sound.stage(context, "normalize", core::json::init_value(true).to_document()));
+        CHECK(properties.close_question(context) == "Import settings of bell.wav are not applied");
+        CHECK(properties.undo_focused(context, true));
+        CHECK(sound.waiting_files(context).empty());
+        REQUIRE(properties.stage(context, "normalize", core::json::init_value(true).to_document()));
+        CHECK(sound.undo_focused(context, true));
+        CHECK(properties.close_question(context).empty());
+
+        auto moves = core::json::document::array();
+        moves.push_back(core::json::object({{"from", "assets://bell.wav"}, {"to", "assets://ring.wav"}}));
+        (void) editor.ok("asset.move", core::json::object({{"moves", moves}}));
+        frame();
+        REQUIRE(workspace.find_panel(first) == &sound);
+        CHECK(sound.title() == "ring");
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "ring.wav"}}));
+        frame();
+        CHECK(workspace.find_panel(first) == nullptr);
+        REQUIRE(workspace.find_panel(second) != nullptr);
+        REQUIRE(workspace.close_panel(second));
+        frame();
+        CHECK(workspace.find_panel(second) == nullptr);
+    }
+#endif
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - the model file tab owns its view and hands a material to Properties") {
+        using testing::gltf_builder::gltf_test_builder;
+        editor_test::headless_editor editor(editor_test::one_worker_options());
+        auto &context = editor.context();
+        const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        gltf_test_builder builder = {};
+        const auto paint = builder.add_material({.name = "Blue"});
+        builder.add_node({.mesh = builder.add_mesh(gltf_test_builder::cube(0.5f, paint))});
+        CONJURE_REQUIRE_OK(context.filesystem().write_text_file("assets://box.gltf", builder.build_embedded()));
+        (void) editor.ok("asset.import", core::json::object({{"source", "box.gltf"}}));
+        const auto model = database.find_by_path("assets://box.gltf");
+        const auto part = database.find_by_path("assets://box.gltf#material/0");
+        REQUIRE(model.has_value());
+        REQUIRE(part.has_value());
+        const auto tab = "model_" + model->to_string();
+        const auto button = "part_" + part->to_string();
+
+        imgui_frame_scope scope(math::vec2(1920, 1280));
+        editor_test::ui_kit uiKit;
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        const auto &record = uiKit.kit().record();
+        const auto frame = [&] {
+            editor.pump();
+            draw_frame(editor, workspace, scope);
+        };
+        const auto open = [&] {
+            std::optional<math::vec2> at = std::nullopt;
+            REQUIRE(editor_test::step_until(frame, [&] {
+                // The folders come a little later than the files and move them down.
+                bool settled = false;
+                at.reset();
+                for (const auto &item : record.items()) {
+                    if (item.kind == kit::widget_kind::TABLE_ROW) {
+                        if (record.text_of(item).starts_with("box.gltf")) {
+                            at = item.bounds.centre();
+                        }
+                        settled = settled || record.text_of(item).starts_with("prefabs");
+                    }
+                }
+                return settled && at.has_value();
+            }));
+            for (const bool down : {false, true, false, true, false}) {
+                scope.set_mouse(*at, down);
+                frame();
+            }
+            REQUIRE(editor_test::step_until(frame, [&] {
+                const auto *canvas = record.find("model_canvas");
+                return shown_in_node(tab) && canvas && record.find(button) &&
+                  record.text_of(*canvas).find("12 triangles") != std::string_view::npos;
+            }));
+        };
+        open();
+        auto &panel = CONJURE_REQUIRE_NOT_NULL(dynamic_cast<asset_properties_panel *>(workspace.find_panel(tab)));
+        CHECK(panel.shown() == *model);
+        CHECK(panel.icon() == "tile.model");
+        CHECK(panel.title() == "box");
+        CHECK(CONJURE_REQUIRE_NOT_NULL(panel_window(tab)).DockNode ==
+          CONJURE_REQUIRE_NOT_NULL(panel_window("viewport")).DockNode);
+        const auto count = workspace.instance_count();
+        const auto item = [&](std::string_view key) -> const kit::record_item & {
+            return CONJURE_REQUIRE_NOT_NULL(record.find(key));
+        };
+        const auto centre = item("model_canvas").bounds.centre();
+        scope.set_mouse(centre, false);
+        frame();
+        scope.set_mouse(centre, true);
+        frame();
+        scope.set_mouse(centre + math::vec2(32, 16), true);
+        frame();
+        scope.set_mouse(centre, false);
+        frame();
+        CHECK(item("model_fit").fill != kit::colour_token::ACCENT_SOFT);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_F, true);
+        frame();
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_F, false);
+        frame();
+        frame();
+        CHECK(item("model_fit").fill == kit::colour_token::ACCENT_SOFT);
+        open();
+        CHECK(workspace.instance_count() == count);
+        CHECK(workspace.find_panel(tab) == &panel);
+        auto &properties = CONJURE_REQUIRE_NOT_NULL(
+          dynamic_cast<asset_properties_panel *>(workspace.find_panel("asset_properties"))
+        );
+        CHECK_FALSE(properties.is_open());
+        const auto at = item(button).bounds.centre();
+        for (const bool down : {false, true, false}) {
+            scope.set_mouse(at, down);
+            frame();
+        }
+        REQUIRE(properties.is_open());
+        CHECK(properties.shown() == *part);
+        CHECK(panel.shown() == *model);
+        CHECK_FALSE(context.filesystem().exists("assets://box.prefab.json"));
+    }
+
     TEST_CASE("editor_workspace - opening a prefab fronts Scene and leaves the picture usable") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();
@@ -13769,6 +13956,216 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(label_contains("Script failed to compile. Swing.cs has an error: CS1002"));
     }
 #endif
+
+    TEST_CASE("editor_workspace - a dropped file offers only its scripts and rechecks the choice [scripting]") {
+        constexpr const char *DIALOG = "attach_script";
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto target = editor.create_entity("Door");
+        const auto other = editor.create_entity("Camera");
+        (void) editor.ok("script.write", editor_test::script_write_args("Doors.cs",
+          "using Conjure; namespace Game; class Key {} abstract class Door : ScriptBehaviour {}\n"
+          "class Gate : Door {} class Hatch : Door {}"));
+        (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+        (void) editor.ok("script.attach", core::json::object({{"entity", target}, {"className", "Game.Gate"}}));
+        select_only(editor, other);
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://scripts/Doors.cs");
+        REQUIRE(id.has_value());
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto steps = context.undo().size();
+        context.set_asset_drag(*id, false);
+        remember_script_drag(context, *id);
+        drop_script(context, *id, core::uuid::parse(target).value());
+        draw_frame(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, DIALOG));
+        CHECK(value_beside("Entity") == "Door");
+        CHECK(context.undo().size() == steps);
+        SUBCASE("only the two real scripts with the duplicate disabled and Escape cancels") {
+            ImGui::ActivateItemByID(prompt_item(DIALOG, "dropdown"));
+            draw_frame(editor, workspace, scope);
+            draw_frame(editor, workspace, scope);
+            const auto rows = list_rows();
+            REQUIRE(rows.size() == 2);
+            // The row says why it cannot be chosen.
+            CHECK(kit::current()->record().text_of(*rows[0]) == "Gate 'Door' already has the script 'Gate'.");
+            CHECK(rows[0]->has(kit::item_state_flags::DISABLED));
+            CHECK(kit::current()->record().text_of(*rows[1]) == "Hatch");
+            CHECK_FALSE(rows[1]->has(kit::item_state_flags::DISABLED));
+            press_escape(editor, workspace, scope);
+            press_escape(editor, workspace, scope);
+            CHECK_FALSE(popup_open(editor, workspace, scope, DIALOG));
+            CHECK(context.undo().size() == steps);
+        }
+        SUBCASE("the first available choice attaches to the hit and leaves selection alone") {
+            click_dialog_button(editor, workspace, scope, DIALOG, "confirm");
+            CHECK_FALSE(popup_open(editor, workspace, scope, DIALOG));
+            CHECK(context.selection().primary().to_string() == other);
+            REQUIRE(context.undo().size() == steps + 1);
+            const auto value = editor.ok("component.get", core::json::object({{"entity", target}, {"path", "script"}}));
+            const auto entries = value.root()["value"]["scripts"];
+            REQUIRE(entries.size() == 2);
+            CHECK(entries[1]["class"].as_string() == "Game.Hatch");
+        }
+        SUBCASE("a changed selection or source cancels the edit") {
+            SUBCASE("selection") {
+                select_only(editor, target);
+            }
+            SUBCASE("same source file and same classes with changed bytes") {
+                (void) editor.ok("script.write", editor_test::script_write_args("Doors.cs",
+                  "using Conjure; namespace Game; class Gate : ScriptBehaviour {} class Hatch : ScriptBehaviour {}"));
+            }
+            SUBCASE("the target was destroyed") {
+                (void) editor.ok("entity.destroy", core::json::object({{"entity", target}}));
+            }
+            const auto before = editor_test::capture_snapshot(editor);
+            const auto prior = context.undo().size();
+            click_dialog_button(editor, workspace, scope, DIALOG, "confirm");
+            CHECK_FALSE(popup_open(editor, workspace, scope, DIALOG));
+            CHECK(editor_test::capture_snapshot(editor) == before);
+            CHECK(context.undo().size() == prior);
+        }
+    }
+
+    TEST_CASE("editor_workspace - all attachment routes trust source over an outdated build [scripting]") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto target = editor.create_entity("Runner");
+        select_only(editor, target);
+        bool menu = false;
+        bool picker = false;
+        bool declared = true;
+        SUBCASE("a drop still attaches a script after an unrelated edit") {}
+        SUBCASE("Add Component still attaches the script") {
+            picker = true;
+        }
+        SUBCASE("Attach Script still attaches the script") {
+            menu = true;
+        }
+        SUBCASE("Attach Script rejects a class identified only by the old assembly") {
+            menu = true;
+            declared = false;
+        }
+        SUBCASE("Add Component rejects a class identified only by the old assembly") {
+            picker = true;
+            declared = false;
+        }
+        (void) editor.ok("script.write", editor_test::script_write_args("Flight.cs", declared ?
+          "namespace Game; class Flight : Conjure.ScriptBehaviour {}" : "namespace Game; class Flight {}"));
+        auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.scripting());
+        REQUIRE(runtime.host().backend() == scripting::script_backend::NULL_HOST);
+        scripting::script_class_info info = {};
+        info.fullName = "Game.Flight";
+        info.hash = scripting::script_name_hash(info.fullName);
+        static_cast<scripting::null_script_host &>(runtime.host()).add_fake_class(std::move(info));
+        CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+        (void) editor.ok("script.write", editor_test::script_write_args("Other.cs", "class Plain {}"));
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const auto steps = context.undo().size();
+        const auto guid = core::uuid::parse(target).value();
+        if (menu) {
+            click_menu(editor, workspace, scope, "Entity", "Attach script...");
+            REQUIRE(popup_open(editor, workspace, scope, "attach_script"));
+            click_dialog_button(editor, workspace, scope, "attach_script", "confirm");
+            CHECK(popup_open(editor, workspace, scope, "attach_script") == !declared);
+            if (!declared) {
+                CHECK(workspace.dialog_problem().starts_with("Compile the changed scripts"));
+            }
+        } else if (picker) {
+            script_attachment choice = {};
+            choice.shortcut = true;
+            choice.prepare(context);
+            REQUIRE(choice.classes.size() == 1);
+            CHECK(choice.attach(context, choice.classes.front(), true) == declared);
+            if (!declared) {
+                CHECK(choice.problem.starts_with("Compile the changed scripts"));
+            }
+        } else {
+            const auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+            const auto id = database.find_by_path("assets://scripts/Flight.cs");
+            REQUIRE(id.has_value());
+            drop_script(context, *id, guid);
+            CHECK(context.script_request() == nullptr);
+        }
+        const auto entity = context.scene().find_guid(guid);
+        CHECK(runtime.has_script(entity, scripting::script_name_hash("Game.Flight")) == declared);
+        CHECK(context.undo().size() == steps + (declared ? 1u : 0u));
+    }
+
+    TEST_CASE("editor_workspace - script drops explain empty sources and refuse stale builds [scripting]") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto target = editor.create_entity("Runner");
+        select_only(editor, target);
+        const testing::temp_directory tools("workspace_drop_error");
+        bool failed = false;
+        bool stale = false;
+        bool changed = false;
+        SUBCASE("no scripts") {
+            (void) editor.ok("script.write", editor_test::script_write_args("Flight.cs", "class Plain {}"));
+        }
+        SUBCASE("a compiler diagnostic wins over an apparent class") {
+            (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+            editor_test::use_fake_dotnet(editor, tools, std::format(
+              "when build echo-exit 1 {0}/assets/scripts/Flight.cs(3,1): error CS1002: ; expected [{0}/Game.csproj]\n",
+              project_text(editor)
+            ));
+            REQUIRE(editor.fail("script.compile") == protocol_error_code::COMPILE_FAILED);
+            failed = true;
+        }
+        SUBCASE("an old assembly must not turn a plain class into a script") {
+            (void) editor.ok("script.write", editor_test::script_write_args(
+              "Flight.cs", "namespace Game; class Flight {}"));
+            auto &runtime = CONJURE_REQUIRE_NOT_NULL(context.scripting());
+            REQUIRE(runtime.host().backend() == scripting::script_backend::NULL_HOST);
+            scripting::script_class_info info = {};
+            info.fullName = "Game.Flight";
+            info.hash = scripting::script_name_hash(info.fullName);
+            static_cast<scripting::null_script_host &>(runtime.host()).add_fake_class(std::move(info));
+            CONJURE_REQUIRE_OK(runtime.load_game_assembly({}));
+            stale = true;
+        }
+        SUBCASE("the file changed during the drag") {
+            (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+            changed = true;
+        }
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://scripts/Flight.cs");
+        REQUIRE(id.has_value());
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        context.set_asset_drag(*id, false);
+        remember_script_drag(context, *id);
+        if (changed) {
+            (void) editor.ok("script.write", editor_test::script_write_args("Flight.cs",
+              "namespace Game; class Other : Conjure.ScriptBehaviour {}"));
+        }
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto steps = context.undo().size();
+        drop_script(context, *id, core::uuid::parse(target).value());
+        const auto &pending = CONJURE_REQUIRE_NOT_NULL(context.script_request().get());
+        if (failed) {
+            REQUIRE(pending.failure.has_value());
+        } else {
+            const auto reason = stale ? "Compile" : changed ? "changed" : "no attachable scripts";
+            CHECK(pending.problem.find(reason) != std::string::npos);
+        }
+        draw_frame(editor, workspace, scope);
+        draw_frame(editor, workspace, scope);
+        REQUIRE(popup_open(editor, workspace, scope, failed ? "script_errors" : "message"));
+        CHECK_FALSE(popup_open(editor, workspace, scope, "attach_script"));
+        CHECK(context.undo().size() == steps);
+        CHECK(editor_test::capture_snapshot(editor) == before);
+    }
 
     TEST_CASE("editor_workspace - Attach disables a script held by every target and gives the reason [scripting]") {
         constexpr const char *DIALOG = "attach_script";

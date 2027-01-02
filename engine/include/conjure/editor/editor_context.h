@@ -63,6 +63,7 @@
 namespace conjure::editor {
     struct project_rename;
     struct held_objects;
+    struct script_attachment;
     /// <summary>
     /// The files undo keeps on disk (editor/core/undo_payload_store.h).
     /// </summary>
@@ -500,10 +501,13 @@ namespace conjure::editor {
             u64 mRevision = 0;
             core::uuid mSceneToken = core::uuid::generate();
             std::shared_ptr<held_objects> mObjectTransfer = {};
+            std::shared_ptr<script_attachment> mScriptDrag = {};
+            std::shared_ptr<script_attachment> mScriptRequest = {};
             u64 mSceneGeneration = 0;                       // see scene_generation()
             u64 mSceneEdits = 0;                            // see scene_edits()
             u64 mAssetFolderRevision = 0;                   // see asset_folder_revision()
             core::event<const asset_folder_moves &> mAssetFoldersMoved = {};
+            core::event<> mEndListening = {};
             core::uuid mDraggedAsset = {};
             std::string mDraggedPath = {};
             bool mMultipleDrag = false;
@@ -1256,11 +1260,26 @@ namespace conjure::editor {
             [[nodiscard]] std::shared_ptr<held_objects> &object_transfer() noexcept;
 
             /// <summary>
+            /// The document, selection and source at the start of a script drag.
+            /// </summary>
+            [[nodiscard]] std::shared_ptr<script_attachment> &script_drag() noexcept {
+                return mScriptDrag;
+            }
+
+            /// <summary>
+            /// A script choice or refusal waiting for the workspace to show its prompt.
+            /// </summary>
+            [[nodiscard]] std::shared_ptr<script_attachment> &script_request() noexcept {
+                return mScriptRequest;
+            }
+
+            /// <summary>
             /// Remembers the Assets row for drop diagnostics even if the record disappears. A null id ends the drag.
             /// </summary>
             void set_asset_drag(core::uuid id, bool multiple) {
                 mMultipleDrag = multiple;
                 if (mDraggedAsset != id) {
+                    mScriptDrag.reset();
                     mDraggedAsset = id;
                     const auto *database = asset_database();
                     mDraggedPath = id.is_null() || database == nullptr ? std::string{} :
@@ -1299,6 +1318,13 @@ namespace conjure::editor {
             }
 
             /// <summary>
+            /// Stop listening to editor previews before the game's scripts start or the mixer goes away.
+            /// </summary>
+            [[nodiscard]] core::event<> &on_end_listening() noexcept {
+                return mEndListening;
+            }
+
+            /// <summary>
             /// After a successful move, Undo, or Redo, before the Assets panel next lists folders.
             /// </summary>
             [[nodiscard]] core::event<const asset_folder_moves &> &on_asset_folders_moved() noexcept {
@@ -1324,7 +1350,7 @@ namespace conjure::editor {
             /// <summary>
             /// True when the open scene differs from its file (04_editor.md D12). A successful undoable mutation
             /// that is not ON_DISK marks it dirty (an ON_DISK command changes the project's files, not the scene);
-            /// history.undo and history.redo do so through the commands they dispatch; NO_UNDO commands
+            /// Undo and Redo clear the mark on returning to the saved step. NO_UNDO commands
             /// (scene.save, scene.new, ...) manage the flag themselves; play.stop puts back the flag of before
             /// play, or sets it after a failed restore or when pinned values were applied (code sweep F473).
             /// </summary>

@@ -2,6 +2,7 @@
 
 #include "scene/archive_tools.h"
 
+#include "conjure/scene/entity_label.h"
 #include "conjure/scene/log_category.h"
 #include "conjure/scene/prefab_nested.h"
 #include "conjure/scene/scene_serializer.h"
@@ -409,7 +410,8 @@ core::result<void> scene::set_sibling_index(ecs::entity target, u32 index) {
     if (parentEntity.is_null()) {
         const usize current = root_index_of(target);
         if (current == NO_ROOT) {
-            return core::make_error(scene_error::INVALID_SIBLING_INDEX, "entity {} is not a listed root", target);
+            return core::make_error(scene_error::INVALID_SIBLING_INDEX, "entity {} is not a listed root",
+              label_of(*mWorld, target));
         }
         // root_index_of closed the holes, so positions are slots: only the roots between the two move.
         const root_entry entry = mRoots[current];
@@ -421,17 +423,18 @@ core::result<void> scene::set_sibling_index(ecs::entity target, u32 index) {
         return core::result<void>::success();
     }
     if (!mWorld->is_alive(parentEntity)) {
-        return core::make_error(scene_error::INVALID_SIBLING_INDEX, "the parent of entity {} is dead", target);
+        return core::make_error(scene_error::INVALID_SIBLING_INDEX, "the parent of entity {} is dead",
+          label_of(*mWorld, target));
     }
     children *list = mWorld->get<children>(parentEntity);
     if (list == nullptr) {
         return core::make_error(scene_error::INVALID_SIBLING_INDEX, "the parent of entity {} has no children list",
-          target);
+          label_of(*mWorld, target));
     }
     const auto found = std::find(list->entities.begin(), list->entities.end(), target);
     if (found == list->entities.end()) {
         return core::make_error(scene_error::INVALID_SIBLING_INDEX, "entity {} is missing from its parent's children",
-          target);
+          label_of(*mWorld, target));
     }
     const usize current = static_cast<usize>(found - list->entities.begin());
     list->entities.erase(found);
@@ -453,7 +456,7 @@ std::optional<scene_id> scene::root_owner(ecs::entity root) const noexcept {
 core::result<void> scene::set_root_owner(ecs::entity root, scene_id owner) {
     const usize slot = root_slot_of(root);
     if (slot == NO_ROOT) {
-        return core::make_error(scene_error::INVALID_ENTITY, "entity {} is not a root", root);
+        return core::make_error(scene_error::INVALID_ENTITY, "entity {} is not a root", label_of(*mWorld, root));
     }
     mRoots[slot].owner = owner;
     return core::result<void>::success();
@@ -465,7 +468,7 @@ core::result<void> scene::set_root_order(std::span<const ecs::entity> ordered) {
     for (const ecs::entity root : ordered) {
         const usize index = root_index_of(root);
         if (index == NO_ROOT) {
-            return core::make_error(scene_error::INVALID_ENTITY, "entity {} is not a root", root);
+            return core::make_error(scene_error::INVALID_ENTITY, "entity {} is not a root", label_of(*mWorld, root));
         }
         positions.push_back(index);
     }
@@ -551,7 +554,8 @@ core::result<void> scene::set_local_transform(ecs::entity target, const local_tr
     }
     local_transform *local = mWorld->get<local_transform>(target);
     if (local == nullptr) {
-        return core::make_error(scene_error::NO_TRANSFORM, "entity {} has no local_transform", target);
+        return core::make_error(scene_error::NO_TRANSFORM, "entity {} has no local_transform",
+          label_of(*mWorld, target));
     }
     *local = value;
     return core::result<void>::success();
@@ -566,7 +570,8 @@ core::result<void> scene::set_world_transform(ecs::entity target, const math::tr
         return not_alive("set_world_transform", target);
     }
     if (!mWorld->has_raw(target, mIds.localTransform)) {
-        return core::make_error(scene_error::NO_TRANSFORM, "entity {} has no local_transform", target);
+        return core::make_error(scene_error::NO_TRANSFORM, "entity {} has no local_transform",
+          label_of(*mWorld, target));
     }
     const ecs::entity parentEntity = mTree.parent_of(target);
     const math::transform parentWorld =
@@ -655,7 +660,8 @@ core::result<void> scene::set_guid(ecs::entity target, const core::uuid &value) 
     }
     const ecs::entity existing = mGuids.find(value);
     if (!existing.is_null() && !(existing == target) && mWorld->is_alive(existing)) {
-        return core::make_error(scene_error::DUPLICATE_GUID, "guid {} already belongs to entity {}", value, existing);
+        return core::make_error(scene_error::DUPLICATE_GUID, "guid {} already belongs to entity {}", value,
+          label_of(*mWorld, existing));
     }
     guid *identity = mWorld->get<guid>(target);
     if (identity != nullptr) {
@@ -993,7 +999,7 @@ core::result<ecs::entity> scene::create_entity_unannounced(
         const u32 level = static_cast<u32>(mTree.depth_of(parentEntity)) + 1;
         if (level >= MAX_HIERARCHY_DEPTH) {
             return core::make_error(scene_error::HIERARCHY_TOO_DEEP, "a child of entity {} would sit at depth {}",
-              parentEntity, level);
+              label_of(*mWorld, parentEntity), level);
         }
         depth = static_cast<u8>(level);
         parentInactive = parent_chain_inactive(parentEntity);
@@ -1315,17 +1321,18 @@ core::result<void> scene::check_reparent(ecs::entity child, ecs::entity newParen
         return not_alive("set_parent", newParent);
     }
     if (child == newParent) {
-        return core::make_error(scene_error::SELF_PARENT, "entity {} cannot be its own parent", child);
+        return core::make_error(scene_error::SELF_PARENT, "entity {} cannot be its own parent",
+          label_of(*mWorld, child));
     }
     if (!newParent.is_null() && mTree.is_ancestor_of(child, newParent)) {
-        return core::make_error(scene_error::HIERARCHY_CYCLE, "entity {} is a descendant of entity {}", newParent,
-          child);
+        return core::make_error(scene_error::HIERARCHY_CYCLE, "entity {} is a descendant of entity {}",
+          label_of(*mWorld, newParent), label_of(*mWorld, child));
     }
     const u32 depth = newParent.is_null() ? 0u : static_cast<u32>(mTree.depth_of(newParent)) + 1u;
     const u32 height = mTree.subtree_height(child);
     if (depth + height >= MAX_HIERARCHY_DEPTH) {
         return core::make_error(scene_error::HIERARCHY_TOO_DEEP, "entity {} would reach depth {} under entity {}",
-          child, depth + height, newParent);
+          label_of(*mWorld, child), depth + height, label_of(*mWorld, newParent));
     }
     return core::result<void>::success();
 }

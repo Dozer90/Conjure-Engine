@@ -4,15 +4,19 @@
 #include "editor/core/component_access.h"
 #include "editor/core/property_help.h"
 #include "editor/kit/edit_session.h"
+#include "editor/kit/tile_drop.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/asset_picker.h"
 #include "editor/ui/clip_kinds.h"
 #include "editor/ui/component_values.h"
+#include "editor/ui/copy_changes_window.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/script_attachment.h"
 #include "editor/ui/skylight_rows.h"
 #include "editor/ui/sprite_rows.h"
 #include "editor/ui/panels/asset_parts.h"
+#include "editor/ui/panels/asset_placement.h"
 #include "editor/ui/panels/asset_tile.h"
 #include "editor/ui/panels/inspector_selection.h"
 #include "editor/ui/panels/priority_list.h"
@@ -35,6 +39,7 @@
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/reflect/type_info.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/ecs/entity_archive.h"
 #include "conjure/ecs/observer.h"
 #include "conjure/engine/main_camera.h"
 #include "conjure/scene/components.h"
@@ -72,6 +77,7 @@
 #include <atomic>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <functional>
 #include <initializer_list>
@@ -811,13 +817,15 @@ namespace conjure::editor::ui {
             std::string title = {};
             bool shared = false;
             i32 rank = 0;
+            const std::string *script = nullptr;
         };
 
         /// <summary>Keep search by section title and module even when a group uses shorter names.</summary>
         [[nodiscard]] std::vector<component_choice> component_choices(
           editor_context &context,
           const core::uuid &guid,
-          std::string_view filter
+          std::string_view filter,
+          const script_attachment *scripts
         ) {
             scene::scene &scene = context.scene();
             const ecs::entity entity = scene.find_guid(guid);
@@ -829,7 +837,7 @@ namespace conjure::editor::ui {
                     continue;
                 }
                 const auto registered = info.name.view();
-                if (registered == sprite_rows::ANIMATION) {
+                if (registered == sprite_rows::ANIMATION || registered == "conjure.scripting.script_component") {
                     continue;
                 }
                 const auto group = info.menuGroup.view();
@@ -854,6 +862,24 @@ namespace conjure::editor::ui {
                     }
                 }
                 rows.push_back({registered, group, title, false, rank});
+            }
+            if (scripts) {
+                for (const auto &name : scripts->classes) {
+                    const auto title = display::script_title(name);
+                    ++counts[title];
+                    i32 rank = 0;
+                    if (!filter.empty() && !core::str::istarts_with(title, filter)) {
+                        if (core::str::icontains_unicode(title, filter)) {
+                            rank = 1;
+                        } else if (core::str::icontains_unicode("Scripts", filter) ||
+                                   core::str::icontains_unicode(name, filter)) {
+                            rank = 2;
+                        } else {
+                            continue;
+                        }
+                    }
+                    rows.push_back({name, "Scripts", title, false, rank, &name});
+                }
             }
             for (auto &row : rows) {
                 row.shared = counts[row.title] > 1;
@@ -958,6 +984,32 @@ namespace conjure::editor::ui {
             (void) pointer;
             return true;
 #endif
+        }
+
+        // Revert keeps the root's name and local transform. Apply can take the name, rotation
+        // and scale too. Placing a copy elsewhere in the scene is not a reason to write the file.
+        [[nodiscard]] bool changed_prefab_root(
+          const scene::scene &level, ecs::entity root, const scene::prefab_asset *source
+        ) {
+            if (source == nullptr || !source->archive || source->archive->entity_count() == 0) {
+                return true;   // an unloaded prefab can still be loaded by Apply
+            }
+            scene::name name = {};
+            const auto title = source->archive->component_bytes(0, level.ids().name);
+            if (title.size() == sizeof(name)) {
+                std::memcpy(&name, title.data(), sizeof(name));
+            }
+            if (level.name_of(root) != name.value) {
+                return true;
+            }
+            scene::local_transform pose = {};
+            const auto local = source->archive->component_bytes(0, level.ids().localTransform);
+            if (local.size() == sizeof(pose)) {
+                std::memcpy(&pose, local.data(), sizeof(pose));
+            }
+            const auto placed = level.local_transform_of(root).value_or(math::transform{});
+            return placed.scale != pose.scale ||
+              (placed.rotation != pose.rotation && placed.rotation != -pose.rotation);
         }
 
         /// <summary>
@@ -1624,6 +1676,9 @@ namespace conjure::editor::ui {
         if (!shell.begin_content()) {
             return;
         }
+        if (mChanges && !mChanges->draw(context)) {
+            mChanges.reset();
+        }
         if (context.selection().size() <= 1) {
             mSelection.reset();
         }
@@ -1669,6 +1724,10 @@ namespace conjure::editor::ui {
             show_nothing("The selected entity no longer exists.");
             return;
         }
+        // Keep drawing through release. The Inspector owns the script tile, including over a component slot.
+        const auto file = dragged_asset();
+        const bool script = file && dragging_script(context, *file);
+        const kit::tile_drop_scope claim(script);
         const auto moment = context.moment();
         // A press and the popup it opens must end on their original selection, even if a command
         // switches away and back between draws. Keep section folding independent of that selection.
@@ -1747,6 +1806,16 @@ namespace conjure::editor::ui {
         mObjects.resolve = {};
         mObjects.list = {};
         mClipKinds->end(context);
+        const auto *draft = context.viewed_prefab();
+        if (script && context.play().is_editing() && !context.script_request() &&
+          (!draft || (draft == context.editing_prefab() && draft->writable && !draft->fromModel))) {
+            if (kit::mouse_released(kit::mouse_button::LEFT)) {
+                kit::focus_window();
+                drop_script(context, *file, primary);
+            } else if (kit::mouse_down(kit::mouse_button::LEFT) && context.can_run_scripts() && context.has_project()) {
+                kit::draw_drop_frame();
+            }
+        }
     }
 
     void inspector_panel::reveal_pin(const persist_entry &entry) {
@@ -1969,13 +2038,16 @@ namespace conjure::editor::ui {
         const bool createdInPlay = !mSelection && playing && snapshot != nullptr && !snapshot->contains(guid);
         std::string prefabPath = {};
         bool prefabIncomplete = false;
+        bool rootChanged = false;
         if (!mSelection && !entity.is_null() && scene.world().has_raw(entity, scene.ids().prefabInstance)) {
             if (const scene::prefab_instance *instance = scene.world().get<const scene::prefab_instance>(entity);
                 instance != nullptr) {
                 prefabPath = prefab_text(context, instance->prefab.id());
                 const assets::asset_slot *slot = instance->prefab.slot();
                 prefabIncomplete = slot != nullptr && slot->componentValuesStripped.load(std::memory_order_acquire);
-                if (prefabIncomplete && instance->prefab.state() == assets::asset_state::LOADED) {
+                if (!prefabIncomplete) {
+                    rootChanged = changed_prefab_root(scene, entity, instance->prefab.get());
+                } else if (instance->prefab.state() == assets::asset_state::LOADED) {
                     // The reread failed. Let diff explain the missing count once, even on a cache hit.
                     const scene::prefab_asset *source = instance->prefab.get();
                     if (source != nullptr && !source->warnedAboutOverrides) {
@@ -2016,21 +2088,26 @@ namespace conjure::editor::ui {
         const f32 nameHeight = kit::height_of(kit::field_height::REGULAR, tokens);
         const f32 bannerHeight = kit::banner_height(kit::tone::PREFAB, shownSpans, metrics, tokens);
         const f32 applyHeight = kit::height_of(kit::control_height::SMALL, tokens);
+        constexpr kit::button_props SHOW_CHANGES = {
+          .label = "Changes...", .height = kit::control_height::SMALL, .compact = true, .fill = true
+        };
+        const f32 blockWidth = std::max(1.0f, grid.width() - 2.0f * side);
+        // Changes..., Revert and Apply share a line in thirds while the longest label fits its own.
+        const bool oneLine = (blockWidth - 2.0f * gap) / 3.0f >= kit::measure(SHOW_CHANGES, metrics, tokens).x;
         if (!mSelection) {
             take_apply_answer(context, guid);
         }
         // A copy: a press of Apply below changes it, and the block is measured for this one.
         const std::string problem = prefabPath.empty() ? std::string() : mApplyProblem;
-        const f32 problemWidth = std::max(1.0f, grid.width() - 2.0f * side);
         const f32 problemLine = metrics.measure(kit::type_role::BODY, "Ag").y;
         f32 problemHeight = 0.0f;
         const auto count_line = [&problemHeight, problemLine](std::string_view) {
             problemHeight += problemLine;
         };
-        kit::detail::for_each_wrapped_line(problem, problemWidth, metrics, kit::type_role::BODY, count_line);
+        kit::detail::for_each_wrapped_line(problem, blockWidth, metrics, kit::type_role::BODY, count_line);
         f32 content = nameHeight;
         if (showPrefab) {
-            content += gap + bannerHeight + gap + applyHeight;
+            content += gap + bannerHeight + (oneLine ? 1.0f : 2.0f) * (gap + applyHeight);
         }
         if (!problem.empty()) {
             content += gap + problemHeight;
@@ -2125,8 +2202,7 @@ namespace conjure::editor::ui {
         draw_settings(context, settingsButton);
 
         if (showPrefab) {
-            // The prefab banner, then Revert and Apply side by side. The mockup's Open is left out: the editor cannot
-            // open a prefab for editing.
+            // The list inspects just one copy at a time, even when the selection has several.
             {
                 kit::layout_host *previous = kit.host();
                 kit.set_host(&lines);
@@ -2138,16 +2214,30 @@ namespace conjure::editor::ui {
                 }
                 kit.set_host(previous);
             }
-            const kit::rect actions = lines.take(applyHeight);
-            const f32 half = std::max(0.0f, (actions.width() - gap) * 0.5f);
-            const kit::rect revertSlot{actions.min, math::vec2(actions.min.x + half, actions.max.y)};
-            const kit::rect applySlot{math::vec2(actions.max.x - half, actions.min.y), actions.max};
+            kit::rect changesSlot = lines.take(applyHeight);
+            const kit::rect actions = oneLine ? changesSlot : lines.take(applyHeight);
+            const f32 parts = oneLine ? 3.0f : 2.0f;
+            const f32 part = std::max(0.0f, (actions.width() - (parts - 1.0f) * gap) / parts);
+            if (oneLine) {
+                changesSlot.max.x = changesSlot.min.x + part;
+            }
+            const kit::rect applySlot{math::vec2(actions.max.x - part, actions.min.y), actions.max};
+            const f32 revertLeft = applySlot.min.x - gap - part;
+            const auto revertSlot = kit::rect::at({revertLeft, actions.min.y}, {part, actions.height()});
             const kit::id_scope prefabOwner(mActionScope);
+            {
+                const kit::disabled_scope stop(playing);
+                if (kit::button(CHANGES_PREFAB_KEY, SHOW_CHANGES, changesSlot)) {
+                    mChanges = std::make_unique<copy_changes_window>();
+                }
+                (void) kit::tooltip(playing ? "Stop Play to compare a copy with its prefab." :
+                  "See what changed on a copy of this prefab.");
+            }
             const bool insideSource = context.editing_prefab() != nullptr;
             const kit::disabled_scope incomplete(insideSource || prefabIncomplete || mSelection != nullptr);
+            const bool nothing = overrides.has_value() && *overrides == 0;
             {
                 // An unloaded prefab can still be loaded by prefab.revert. An incomplete copy cannot be used.
-                const bool nothing = overrides.has_value() && *overrides == 0;
                 const kit::disabled_scope none(nothing);
                 const kit::button_props revert = {
                   .label = "Revert",
@@ -2165,12 +2255,15 @@ namespace conjure::editor::ui {
                             "Put the instance back as its prefab has it, dropping its overrides"
                 );
             }
+            const bool nothingToApply = nothing && !rootChanged;
+            const kit::disabled_scope noChanges(nothingToApply);
             const kit::button_props apply = {.label = "Apply", .height = kit::control_height::SMALL, .fill = true};
             if (kit::button(APPLY_PREFAB_KEY, apply, applySlot)) {
                 apply_prefab(context, guid);
             }
             (void) kit::tooltip(insideSource ? "Open this prefab to edit it." :
               mSelection ? SINGLE_OBJECT_HINT : prefabIncomplete ? INCOMPLETE_PREFAB_TEXT :
+              nothingToApply ? "Nothing to apply: the instance is as its prefab has it" :
               "Write this instance's changes back into its prefab");
         }
         if (problemHeight > 0.0f) {
@@ -2181,7 +2274,7 @@ namespace conjure::editor::ui {
                 kit::label({line, kit::type_role::BODY, kit::colour_token::ERR}, at);
                 lineTop += problemLine;
             };
-            kit::detail::for_each_wrapped_line(problem, problemWidth, metrics, kit::type_role::BODY, draw_line);
+            kit::detail::for_each_wrapped_line(problem, blockWidth, metrics, kit::type_role::BODY, draw_line);
         }
 
         if (createdInPlay) {
@@ -3578,6 +3671,14 @@ namespace conjure::editor::ui {
         const kit::layout_guard below;
         if (pressed) {
             mAddComponentFilter.clear();
+            mAddScripts.reset();
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (context.play().is_editing() && context.can_run_scripts() && context.asset_database()) {
+                mAddScripts = std::make_shared<script_attachment>();
+                mAddScripts->shortcut = true;
+                mAddScripts->prepare(context, guid);
+            }
+#endif
             mOpenComponentGroups.clear();
             mFilterFocus = true;
             kit::open_popup(ADD_COMPONENT_MENU_KEY);
@@ -3588,6 +3689,7 @@ namespace conjure::editor::ui {
           ADD_COMPONENT_MENU_KEY, {.anchor = button, .openerWidth = false, .keepSide = true}
         );
         if (!menu.open()) {
+            mAddScripts.reset();
             return;
         }
         // The filter takes the keyboard as the menu appears and narrows the list while it is typed.
@@ -3603,7 +3705,7 @@ namespace conjure::editor::ui {
         const math::vec2 gap(filter.width, kit::popup_px(3.0f, tokens));
         reserve_block("filter_gap", kit::rect::at(kit::layout_cursor(), gap));
 
-        const auto rows = component_choices(context, guid, mAddComponentFilter);
+        const auto rows = component_choices(context, guid, mAddComponentFilter, mAddScripts.get());
         if (rows.empty()) {
             kit::label({"No component matches.", kit::type_role::BODY, kit::colour_token::MUTED});
             return;
@@ -3638,18 +3740,38 @@ namespace conjure::editor::ui {
                 }
                 detail += row.registered;
             }
+            std::string refusal = {};
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+            if (row.script) {
+                refusal = mAddScripts->duplicate(context, *row.script);
+            }
+#endif
             const kit::menu_item_props choice = {
               .label = row.title,
               .detail = detail,
-              .icon = row.registered == "conjure.renderer.post_process_volume" ? icon_of(row.registered) : "",
+              .icon = row.script ? "component.script" :
+                row.registered == "conjure.renderer.post_process_volume" ? icon_of(row.registered) : "",
+              .enabled = refusal.empty(),
               .nested = !searching,
               .suggested = &row == suggestion,
             };
             const bool picked = kit::menu_item(row.registered, choice);
+            if (!choice.enabled) {
+                (void) kit::tooltip(refusal);
+                continue;
+            }
             if (picked || (choice.suggested && edit.submitted)) {
                 if (!picked) {
                     kit::close_current_popup();
                 }
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+                if (row.script) {
+                    if (!mAddScripts->attach(context, *row.script, true)) {
+                        context.script_request() = mAddScripts;
+                    }
+                    return;
+                }
+#endif
                 support::fire_command(
                   context,
                   "component.add",

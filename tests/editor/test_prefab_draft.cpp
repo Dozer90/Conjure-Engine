@@ -3,12 +3,14 @@
 #include "editor_test_support.h"
 
 #include "editor/core/commands/prefab_draft.h"
+#include "editor/core/commands/prefab_files.h"
 #include "editor/core/commands/script_files.h"
 #include "editor/core/commands/starting_objects.h"
 #include "editor/core/prefab_follow.h"
 #include "editor/core/prefab_view.h"
 #include "editor/core/scene_autosave.h"
 
+#include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_meta.h"
@@ -17,6 +19,7 @@
 #include "conjure/core/json/writer.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/ecs/world.h"
 #include "conjure/editor/background_imports.h"
 #include "conjure/editor/command_dispatcher.h"
@@ -257,6 +260,152 @@ TEST_SUITE("editor/prefab_draft") {
         CHECK_FALSE(edit.context.viewed_prefab());
         (void) edit.host.ok("history.undo");
         CHECK(editor_test::read_text_file(edit.path) == edit.before);
+    }
+
+    TEST_CASE("prefab agents - inner Apply uses project history while Revert stays in the outer draft") {
+        wheel_editor edit;
+        edit.add_rim();
+        const auto parked = edit.host.create_entity("Parked");
+        const auto car = import_file(edit.host, containing("Car", 20, edit.id));
+        const auto path = edit.host.project_directory() / "assets/Car.prefab.json";
+        const auto carBefore = editor_test::read_text_file(path);
+        const auto wheelBefore = editor_test::read_text_file(edit.path);
+        const auto steps = edit.context.undo().size();
+        CONJURE_REQUIRE_OK(edit.context.open_prefab(car));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(edit.context.viewed_prefab());
+        const auto token = view.token;
+        const auto copies = view.scene.tree().children_of(view.root);
+        REQUIRE(copies.size() == 1);
+        const auto root = copies.front();
+        const auto parts = view.scene.tree().children_of(root);
+        REQUIRE(parts.size() == 1);
+        const auto rim = parts.front();
+        const auto wheel = view.scene.guid_of(root).value().to_string();
+        const auto inner = core::json::object({{"entity", wheel}});
+        const auto rename = named(view.scene.guid_of(rim).value().to_string(), "Brass");
+        REQUIRE(send_to(edit, token, "entity.rename", rename).ok);
+        const auto shown = send_to(edit, token, "prefab.changes", inner);
+        REQUIRE(shown.ok);
+        auto row = inner;
+        for (const auto line : shown.result.root()["changes"]) {
+            if (line["copy"].as_string() == "Brass") {
+                row.set("change", line["key"]);
+            }
+        }
+        REQUIRE(row.root().contains("change"));
+        const auto draftSteps = view.history.size();
+        CHECK_FALSE(edit.host.send("prefab.apply", row).ok);
+        CHECK_FALSE(edit.host.send("prefab.revert", row).ok);
+        REQUIRE(send_to(edit, token, "prefab.revert", row).ok);
+        CHECK(view.history.size() == draftSteps + 1);
+        CHECK(view.scene.name_of(rim).view() == "Rim");
+        CHECK(edit.context.undo().size() == steps);
+        CHECK(editor_test::read_text_file(edit.path) == wheelBefore);
+        REQUIRE(send_to(edit, token, "history.undo").ok);
+        CHECK(view.scene.name_of(rim).view() == "Brass");
+        const auto cursor = view.history.cursor();
+        SUBCASE("single row") {
+            REQUIRE(send_to(edit, token, "prefab.apply", row).ok);
+        }
+        SUBCASE("all changes on this wheel") {
+            REQUIRE(send_to(edit, token, "prefab.apply", inner).ok);
+        }
+        CHECK(view.history.cursor() == cursor);
+        CHECK(edit.context.undo().size() == steps + 1);
+        CHECK(view.scene.name_of(rim).view() == "Brass");
+        CHECK(view.scene.name_of(root).view() == "Copy");
+        CHECK(view.dirty);
+        const auto joined = send_to(edit, token, "prefab.changes", inner);
+        REQUIRE(joined.ok);
+        CHECK(joined.result.root()["overrides"].as_u64(99) == 0);
+        const auto published = editor_test::read_text_file(edit.path);
+        CHECK(published.find("Brass") != std::string::npos);
+        CHECK(published.find("Copy") == std::string::npos);
+        CHECK(editor_test::read_text_file(path) == carBefore);
+        REQUIRE(send_to(edit, token, "prefab.close", core::json::object({{"discard", true}})).ok);
+        CHECK(editor_test::read_text_file(edit.path) == published);
+        (void) edit.host.ok("history.undo");
+        CHECK(editor_test::read_text_file(edit.path) == wheelBefore);
+        (void) edit.host.ok("history.redo");
+        CHECK(editor_test::read_text_file(edit.path) == published);
+        CHECK(editor_test::read_text_file(path) == carBefore);
+        const auto level = edit.host.ok("entity.get", core::json::object({{"entity", parked}}));
+        CHECK(level.root()["name"].as_string() == "Parked");
+    }
+
+    TEST_CASE("prefab agents - a failed inner row import restores the source and closed level before retry") {
+        wheel_editor edit;
+        edit.add_rim();
+        auto &context = edit.context;
+        (void) edit.host.ok("prefab.instantiate", core::json::object({{"prefab", edit.id.to_string()}}));
+        core::json::writer out = {};
+        CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene(context.scene(), out));
+        const auto holder = edit.path.parent_path() / "Old.scene.json";
+        const auto older = out.finish();
+        editor_test::write_file_with_folders(holder, older);
+        (void) edit.host.ok("asset.import", core::json::object({{"source", "Old.scene.json"}}));
+        const auto car = import_file(edit.host, containing("Car", 20, edit.id));
+        const auto parent = edit.path.parent_path() / "Car.prefab.json";
+        const auto carBefore = editor_test::read_text_file(parent);
+        const auto wheelBefore = editor_test::read_text_file(edit.path);
+        const auto steps = context.undo().cursor();
+        CONJURE_REQUIRE_OK(context.open_prefab(car));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        const auto token = view.token;
+        const auto wheels = view.scene.tree().children_of(view.root);
+        REQUIRE(wheels.size() == 1);
+        const auto wheel = wheels.front();
+        const auto parts = view.scene.tree().children_of(wheel);
+        REQUIRE(parts.size() == 1);
+        const auto rim = parts.front();
+        const auto rename = named(view.scene.guid_of(rim).value().to_string(), "Brass");
+        REQUIRE(send_to(edit, token, "entity.rename", rename).ok);
+        const auto draftSteps = view.history.cursor();
+        auto args = core::json::object({{"entity", view.scene.guid_of(wheel).value().to_string()}});
+        const auto list = send_to(edit, token, "prefab.changes", args);
+        REQUIRE(list.ok);
+        const auto row = list.result.root()["changes"][0];
+        REQUIRE(row["copy"].as_string() == "Brass");
+        args.set("change", row["key"]);
+
+        // The old level and Wheel have both been replaced when the cache refuses the import.
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        auto &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+        auto &files = cache.vfs();
+        const auto blocked = cache.blob_path(edit.id);
+        CONJURE_REQUIRE_OK(files.remove(blocked));
+        CONJURE_REQUIRE_OK(files.create_directories(blocked));
+        edit.host.log().allow_errors();
+        const auto refused = send_to(edit, token, "prefab.apply", args);
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == editor::protocol_error_code::IO_ERROR);
+        CHECK_FALSE(database.last_import(edit.id).failure.empty());
+        CHECK(editor_test::read_text_file(holder) == older);
+        CHECK(editor_test::read_text_file(edit.path) == wheelBefore);
+        CHECK(editor_test::read_text_file(parent) == carBefore);
+        CHECK(view.history.cursor() == draftSteps);
+        CHECK(view.scene.name_of(rim).view() == "Brass");
+        CHECK(context.undo().cursor() == steps);
+
+        CONJURE_REQUIRE_OK(files.remove(blocked));
+        CONJURE_REQUIRE_OK(editor::filing::import_files(context, std::span(&edit.id, 1)));
+        CHECK(database.last_import(edit.id).failure.empty());
+        REQUIRE(send_to(edit, token, "prefab.apply", args).ok);
+        const auto converted = editor_test::read_text_file(holder);
+        const auto saved = editor_test::read_text_file(edit.path);
+        CHECK(converted != older);
+        CHECK(saved.find("Brass") != std::string::npos);
+        CHECK(editor_test::read_text_file(parent) == carBefore);
+        CHECK(view.history.cursor() == draftSteps);
+        CHECK(context.undo().cursor() == steps + 1);
+        REQUIRE(send_to(edit, token, "prefab.close", core::json::object({{"discard", true}})).ok);
+        (void) edit.host.ok("history.undo");
+        CHECK(editor_test::read_text_file(holder) == older);
+        CHECK(editor_test::read_text_file(edit.path) == wheelBefore);
+        (void) edit.host.ok("history.redo");
+        CHECK(editor_test::read_text_file(holder) == converted);
+        CHECK(editor_test::read_text_file(edit.path) == saved);
+        CHECK(editor_test::read_text_file(parent) == carBefore);
     }
 
     TEST_CASE("prefab agents - neither a parked nor an expired token can change the foreground or the level") {
@@ -747,6 +896,29 @@ TEST_SUITE("editor/prefab_draft") {
         CHECK_FALSE(view.history.can_redo());
         CHECK(context.undo().size() == count + 1);
         CHECK(editor_test::read_text_file(edit.path) == saved);
+    }
+
+    TEST_CASE("prefab edit - the saved row is still the starting position when only newer edits fit") {
+        wheel_editor edit(false);
+        auto &context = edit.context;
+        const auto id = core::uuid(1, 10).to_string();
+        CONJURE_REQUIRE_OK(context.open_prefab(edit.id));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        view.history.set_max_depth(1);
+        (void) local(context, "entity.rename", named(id, "Saved"));
+        CONJURE_REQUIRE_OK(editor::support::save_view(context, view.address()));
+        (void) local(context, "entity.rename", named(id, "Newer"));
+        REQUIRE(view.dirty);
+        REQUIRE(view.history.size() == 1);
+        (void) local(context, "history.undo");
+        CHECK(view.scene.name_of(view.root).view() == "Saved");
+        CHECK_FALSE(view.dirty);
+        (void) local(context, "history.redo");
+        CHECK(view.dirty);
+        (void) local(context, "entity.rename", named(id, "Newest"));
+        (void) local(context, "history.undo");
+        CHECK(view.scene.name_of(view.root).view() == "Newer");
+        CHECK(view.dirty);
     }
 
     TEST_CASE("prefab edit - a parked parent follows a child save and keeps its own undo") {

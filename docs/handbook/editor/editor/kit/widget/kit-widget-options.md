@@ -39,6 +39,7 @@ struct widget_options
 <tr><td>public</td><td><code class="signature">kind</code></td><td><code class="signature"><a href="../record.html#symbol-kit-widget-kind">widget_kind</a></code></td><td><code class="signature">widget_<wbr>kind::<wbr>CUSTOM</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">pressOnClick</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">repeat</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">typed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
 </table>
 

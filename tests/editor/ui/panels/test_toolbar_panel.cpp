@@ -976,7 +976,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         }
     }
 
-    TEST_CASE("toolbar_panel - Snap is an icon with its step field, lit while on, tooltip Snap on/off") {
+    TEST_CASE("toolbar_panel - Snap is an icon with its step field, lit while on, its tooltip names Ctrl") {
         // editor UX round 2, item 3: the magnet icon alone (no label), joined to the step field; the accent while
         // snapping is on.
         editor_test::headless_editor editor = {};
@@ -1015,7 +1015,10 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
             CHECK(snap.bounds.width() == doctest::Approx(width));
             CHECK(snap.fill == (on ? kit::colour_token::ACCENT_SOFT : kit::colour_token::CLEAR));
             CHECK(recorded(field_key(toolbar_panel::SNAP_STEP_KEY)).has(kit::item_state_flags::DISABLED) == !on);
-            hover_tip(on ? "Snap on" : "Snap off");
+            hover_tip(
+              on ? "Snap is on (hold Ctrl during a drag to switch it off)"
+                 : "Snap is off (hold Ctrl during a drag to switch it on)"
+            );
         }
     }
 

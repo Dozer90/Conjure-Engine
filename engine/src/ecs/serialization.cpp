@@ -411,8 +411,8 @@ namespace {
     /// <summary>
     /// Constructs a default instance of a component into a fresh byte image.
     /// </summary>
-    std::vector<std::byte> default_image(const component_info &info) {
-        std::vector<std::byte> bytes(info.size, std::byte{0});
+    component_payload default_image(const component_info &info) {
+        component_payload bytes = component_payload::zeroed(info);
         if (info.size == 0) {
             return bytes;
         }
@@ -424,7 +424,7 @@ namespace {
         return bytes;
     }
 
-    void destroy_image(const component_info &info, std::vector<std::byte> &bytes) noexcept {
+    void destroy_image(const component_info &info, component_payload &bytes) noexcept {
         if (info.ops.destruct != nullptr && !bytes.empty()) {
             info.ops.destruct(bytes.data(), 1);
         }

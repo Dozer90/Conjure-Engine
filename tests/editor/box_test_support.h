@@ -11,12 +11,18 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/image.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/string_id.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/editor/editor_context.h"
+#include "conjure/renderer/components.h"
 #include "conjure/renderer/material_asset.h"
+#include "conjure/renderer/mesh_asset.h"
+#include "conjure/scene/scene.h"
 
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace conjure::testing {
 
@@ -98,4 +104,66 @@ namespace conjure::testing {
         return {guid, modelHold, materialHold};
     }
 
+    /// <summary>
+    /// A flat sign of two parts, each 2 m wide and high: the left one draws with material slot 2, the right one with 0.
+    /// 'wide' false leaves the right part alone, moved to the middle.
+    /// </summary>
+    [[nodiscard]] inline renderer::mesh_asset sign_mesh(bool wide = true) {
+        renderer::mesh_geometry source = {};
+        const auto add = [&](f32 left, u32 slot) {
+            const u32 first = static_cast<u32>(source.positions.size());
+            source.positions.insert(source.positions.end(), {
+              {left, -1.0f, 0.0f}, {left + 2.0f, -1.0f, 0.0f}, {left + 2.0f, 1.0f, 0.0f}, {left, 1.0f, 0.0f},
+            });
+            source.indices.insert(
+              source.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3}
+            );
+            source.submeshIndexCounts.push_back(6);
+            source.submeshMaterialSlots.push_back(slot);
+        };
+        if (wide) {
+            add(-2.0f, 2);
+        }
+        add(wide ? 0.0f : -1.0f, 0);
+        auto mesh = renderer::mesh_asset::from_geometry(source);
+        CONJURE_REQUIRE_OK(mesh);
+        return std::move(mesh).value();
+    }
+
+    /// <summary>
+    /// Gives the entity a Mesh Renderer that draws the mesh 'slot' holds.
+    /// </summary>
+    inline void show_mesh(
+      editor_test::headless_editor &editor,
+      const std::string &guid,
+      assets::asset_slot &slot,
+      renderer::mesh_asset &mesh
+    ) {
+        if (slot.version.load() == 0) {
+            slot.id = core::uuid::generate();
+            slot.object.store(&mesh);
+            slot.version.fetch_add(1);
+            slot.state.store(assets::asset_state::LOADED);
+        }
+        (void) editor.ok("component.add", core::json::object({{"entity", guid}, {"type", "mesh_renderer"}}));
+        auto &scene = editor.scene();
+        const auto type = scene.world().registry().find(core::string_id(renderer::MESH_RENDERER_COMPONENT_TYPE_NAME));
+        auto *model = static_cast<renderer::mesh_renderer_component *>(
+          scene.world().get_raw(scene.find_guid(*core::uuid::parse(guid)), type, true)
+        );
+        CONJURE_REQUIRE_NOT_NULL(model).mesh = assets::asset_ref<renderer::mesh_asset>(slot.id, &slot);
+        editor.pump(1);
+    }
+
+    /// <summary>
+    /// The asset id a field of a component holds, as component.get writes it.
+    /// </summary>
+    [[nodiscard]] inline std::string held_by(
+      editor_test::headless_editor &editor,
+      const std::string &guid,
+      std::string_view path
+    ) {
+        const auto value = editor.ok("component.get", core::json::object({{"entity", guid}, {"path", path}}));
+        return std::string(value.root()["value"].as_string(""));
+    }
 }

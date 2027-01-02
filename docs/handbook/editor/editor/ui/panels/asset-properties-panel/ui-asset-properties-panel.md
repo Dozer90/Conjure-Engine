@@ -33,7 +33,8 @@ class CONJURE_API asset_properties_panel final : public editor_panel
 <tr><td>public</td><td><code class="signature">asset_properties_panel();</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">asset_properties_panel(
     <a href="ui-asset-properties-panel.html">asset_properties_panel</a> &amp;properties,
-    <a href="../../../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> picture);</code></td><td>A tab for one picture with its own view and the project&#x27;s shared pending import edits.</td></tr>
+    <a href="../../../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> source,
+    <a href="../asset-properties-panel.html#symbol-ui-asset-properties-panel-preview-kind">preview_kind</a> kind = preview_kind::PICTURE);</code></td><td>A tab for one file with its own view and the project&#x27;s shared pending import edits.</td></tr>
 </tbody>
 </table>
 
@@ -51,9 +52,11 @@ class CONJURE_API asset_properties_panel final : public editor_panel
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">MODEL_PREFIX</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"model_"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::unique_ptr&lt;<a href="../../../../../engine/core/event/event-state.html">state</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">PICTURE_<wbr>PREFIX</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"picture_"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">REGISTRY_<wbr>NAME</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <span class="k">const</span> <span class="k">char</span> *</code></td><td><code class="signature"><span class="s">"asset_<wbr>properties"</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">SOUND_PREFIX</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"sound_"</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -111,11 +114,18 @@ class CONJURE_API asset_properties_panel final : public editor_panel
 
 <p>Draws the file&#x27;s head, import problems, settings, cooked facts and source details.</p>
 
+#### `file_tab` {#function-file-tab}
+
+<div class="function-declaration" id="function-file-tab-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <span class="k">bool</span> file_tab(
+    std::string_view name) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>These file tabs belong to the current session and dock next to Scene.</p>
+
 #### `fit_picture` {#function-fit-picture}
 
 <div class="function-declaration" id="function-fit-picture-1"><pre><code><span class="k">bool</span> fit_picture();</code></pre></div>
 
-<p>Handles F for a focused picture instead of framing an object in Scene.</p>
+<p>Handles F for a focused picture or model instead of framing an object in Scene.</p>
 
 #### `focused` {#function-focused}
 
@@ -190,6 +200,21 @@ class CONJURE_API asset_properties_panel final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 <p>All live paths to name when a command would abandon edits, after reconciling outside changes.</p>
+
+### Private
+
+#### `dragging_model` {#function-dragging-model}
+
+<div class="function-declaration" id="function-dragging-model-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> dragging_model() <span class="k">const</span>;</code></pre></div>
+
+#### `submit_model` {#function-submit-model}
+
+<div class="function-declaration" id="function-submit-model-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> submit_model(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `take_material_request` {#function-take-material-request}
+
+<div class="function-declaration" id="function-take-material-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/assets/asset-types.html#symbol-asset-id">assets::asset_id</a> take_material_request();</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

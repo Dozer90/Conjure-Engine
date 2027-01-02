@@ -199,9 +199,10 @@ class CONJURE_API panel_shell final
 #### `set_icon` {#function-set-icon}
 
 <div class="function-declaration" id="function-set-icon-1"><pre><code><span class="k">void</span> set_icon(
-    std::string_view icon);</code></pre></div>
+    std::string_view icon,
+    std::optional&lt;<a href="../tokens.html#symbol-kit-colour-token">colour_token</a>&gt; colour = {});</code></pre></div>
 
-<p>The 12 px icon of the kit&#x27;s registry before the title (&quot;&quot; for none). Before <code><a href="#function-begin-1">begin</a>()</code> (this and the other decoration setters assert after it, and the call is ignored).</p>
+<p>The 12 px icon of the kit&#x27;s registry before the title (&quot;&quot; for none), drawn in <code>colour</code> or, without one, as the title is. Before <code><a href="#function-begin-1">begin</a>()</code> (this and the other decoration setters assert after it, and the call is ignored).</p>
 
 #### `set_prompt` {#function-set-prompt}
 

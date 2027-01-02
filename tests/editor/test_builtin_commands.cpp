@@ -73,7 +73,7 @@ namespace {
         "asset.import", "asset.importers", "asset.list", "asset.info", "asset.create_folder", "asset.delete",
         "asset.delete_folder", "asset.move", "asset.duplicate", "asset.reimport",
         "asset.create_material", "asset.set", "asset.restore", "asset.unload_unused",
-        "prefab.open", "prefab.save", "prefab.close",
+        "prefab.open", "prefab.save", "prefab.close", "prefab.changes",
         "prefab.create", "prefab.instantiate", "prefab.apply", "prefab.revert", "prefab.unpack",
         "prefab.restore_files",
         "ui.create", "ui.get", "ui.edit", "ui.registry.edit", "ui.generate",

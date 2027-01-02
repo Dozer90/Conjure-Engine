@@ -5,6 +5,7 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/api.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/types.h"
 
 #include <memory>
 #include <string>
@@ -13,7 +14,7 @@
 namespace conjure::editor::ui {
 
     /// <summary>
-    /// The project's Properties panel and each picture's sidebar. An explicit open overrides
+    /// The project's Properties panel and each open file's sidebar. An explicit open overrides
     /// the panel's lock for this session.
     /// Settings and cooked facts come from the source's importer.
     /// </summary>
@@ -21,8 +22,31 @@ namespace conjure::editor::ui {
         public:
             static constexpr const char *REGISTRY_NAME = "asset_properties";
             static constexpr std::string_view PICTURE_PREFIX = "picture_";
+            static constexpr std::string_view SOUND_PREFIX = "sound_";
+            static constexpr std::string_view MODEL_PREFIX = "model_";
+
+            /// <summary>The view beside a file's shared Properties settings.</summary>
+            enum class preview_kind : u8 {
+                PICTURE,
+                SOUND,
+                MODEL
+            };
+
+            /// <summary>These file tabs belong to the current session and dock next to Scene.</summary>
+            [[nodiscard]] static bool file_tab(std::string_view name) noexcept {
+                return name.starts_with(PICTURE_PREFIX) || name.starts_with(SOUND_PREFIX) ||
+                  name.starts_with(MODEL_PREFIX);
+            }
 
         private:
+            friend class editor_workspace;
+
+            // Consume the model sidebar's View Material action after the panel loop.
+            [[nodiscard]] assets::asset_id take_material_request();
+
+            [[nodiscard]] bool dragging_model() const;
+            [[nodiscard]] bool submit_model(editor_context &context);
+
             struct state;
             std::unique_ptr<state> mState{};
 
@@ -30,15 +54,17 @@ namespace conjure::editor::ui {
             asset_properties_panel();
 
             /// <summary>
-            /// A tab for one picture with its own view and the project's shared pending import edits.
+            /// A tab for one file with its own view and the project's shared pending import edits.
             /// </summary>
-            asset_properties_panel(asset_properties_panel &properties, assets::asset_id picture);
+            asset_properties_panel(
+              asset_properties_panel &properties, assets::asset_id source, preview_kind kind = preview_kind::PICTURE
+            );
             ~asset_properties_panel() override;
 
             [[nodiscard]] std::string_view icon() const noexcept override;
 
             /// <summary>
-            /// Handles F for a focused picture instead of framing an object in Scene.
+            /// Handles F for a focused picture or model instead of framing an object in Scene.
             /// </summary>
             bool fit_picture();
 

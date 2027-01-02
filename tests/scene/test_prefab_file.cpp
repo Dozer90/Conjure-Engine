@@ -168,7 +168,7 @@ TEST_SUITE("scene/prefab_file") {
         const auto saved = again(parsed.value());
         REQUIRE(saved.entities.size() == 2);
         CHECK(saved.entities.front().guid == part_id(9));
-        CHECK(saved.entities.back().place.parent.ids == std::vector{part_id(9)});
+        CHECK(saved.entities.back().place.parent == scene::prefab_path{{part_id(9)}});
         CHECK(parsed->entities.front().guid == part_id(1));
     }
 
@@ -217,7 +217,7 @@ TEST_SUITE("scene/prefab_file") {
         const auto saved = again(parsed.value());
         REQUIRE(saved.instances.size() == 1);
         const auto &place = saved.instances.front().place;
-        CHECK((place.after.ids == std::vector{part_id(3), part_id(1)}));
+        CHECK((place.after == scene::prefab_path{{part_id(3), part_id(1)}}));
         CHECK(place.order == std::numeric_limits<u32>::max());
         REQUIRE(saved.entities.size() == 1);
         CHECK(saved.entities.front().place.after.empty());
@@ -383,8 +383,8 @@ TEST_SUITE("scene/prefab_file") {
         REQUIRE(saved.changes[0].place.has_value());
         CHECK(saved.changes[0].place->parent.empty());
         REQUIRE(saved.changes[1].place.has_value());
-        CHECK(saved.changes[1].place->parent.ids == std::vector{part_id(7)});
-        CHECK(saved.changes[1].place->after.ids == std::vector{part_id(1)});
+        CHECK(saved.changes[1].place->parent == scene::prefab_path{{part_id(7)}});
+        CHECK(saved.changes[1].place->after == scene::prefab_path{{part_id(1)}});
         CHECK(saved.changes[1].place->order == 42);
         CONJURE_CHECK_ERROR(changes(R"({"part":["@1"],"parent":null,"order":0})"), scene_error::BAD_FORMAT);
         CONJURE_CHECK_ERROR(changes(R"({"part":["@1"],"after":null,"order":0})"), scene_error::BAD_FORMAT);
@@ -437,8 +437,8 @@ TEST_SUITE("scene/prefab_file") {
         CONJURE_REQUIRE_OK(parsed);
         const auto saved = again(parsed.value());
         REQUIRE(saved.oldIds.size() == 3);
-        CHECK(saved.oldIds[0].was.ids == std::vector{part_id(2)});
-        CHECK((saved.oldIds[1].was.ids == std::vector{part_id(3), part_id(4)}));
+        CHECK(saved.oldIds[0].was == scene::prefab_path{{part_id(2)}});
+        CHECK((saved.oldIds[1].was == scene::prefab_path{{part_id(3), part_id(4)}}));
         CHECK(saved.oldIds[0].now == saved.oldIds[1].was);
         CHECK(saved.oldIds[1].now == saved.oldIds[2].was);
         const auto json = input(written(saved));
@@ -465,7 +465,7 @@ TEST_SUITE("scene/prefab_file") {
         CHECK(saved.instances.front().place.parent.empty());
         REQUIRE(saved.guids.size() == 1);
         CHECK(saved.guids.front().guid == part_id(4));
-        CHECK((saved.guids.front().part.ids == std::vector{part_id(2), part_id(3)}));
+        CHECK((saved.guids.front().part == scene::prefab_path{{part_id(2), part_id(3)}}));
         CONJURE_CHECK_ERROR(read(prefix + R"({"part":["@2","@3"],"guid":"@1"}]})"), scene_error::DUPLICATE_GUID);
         CONJURE_CHECK_ERROR(read(prefix + R"({"part":["@2","@3"],"guid":"@5"},{"part":["@2","@3"],"guid":"@6"}]})"),
           scene_error::BAD_FORMAT);
@@ -597,7 +597,7 @@ TEST_SUITE("scene/prefab_file") {
         CONJURE_REQUIRE_OK(parsed);
         REQUIRE(parsed->references.size() == 250000);
         CHECK(parsed->references.front().number == scene::FIRST_REFERENCE_NUMBER + 1);
-        CHECK(parsed->references.back().part.ids == std::vector{part_id(250000)});
+        CHECK(parsed->references.back().part == scene::prefab_path{{part_id(250000)}});
         CHECK(written(parsed.value()) == text);
     }
 }

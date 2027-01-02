@@ -26,6 +26,8 @@ namespace conjure::editor {
 
 namespace conjure::editor::ui {
 
+    enum class picture_claim : u8;
+
     inline constexpr std::string_view PREFAB_READ_ONLY = "This prefab is read-only. Choose Back to edit the scene.";
 
     [[nodiscard]] std::string_view prefab_panel_notice(const editor_context &context);
@@ -57,6 +59,7 @@ namespace conjure::editor::ui {
             bool mHadPopup = false;
             bool mBack = false;
             bool mDrawn = false;
+            bool mFirstPicture = true;
             bool mSave = false;
             bool mLeave = false;
             bool mLeaveAll = false;
@@ -76,6 +79,10 @@ namespace conjure::editor::ui {
             [[nodiscard]] inspector_panel *inspector(u64 token) {
                 return !mPages.empty() && mPages.back()->token == token ? &mPages.back()->inspector : nullptr;
             }
+            [[nodiscard]] picture_claim claim_picture(const editor_context &context, bool movingModel) const;
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            void hold_picture(bool held) { mViewport.mHoldPicture = held; }
+#endif
             [[nodiscard]] bool begin(editor_context &context);
             void draw(editor_context &context, std::string_view name, kit::panel_shell &shell);
             void finish(editor_context &context);

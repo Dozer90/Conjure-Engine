@@ -2,11 +2,14 @@
 
 #include "conjure/scene/prefab_nested.h"
 
+#include "conjure/core/containers/flat_hash_map.h"
+#include "conjure/core/hash.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
 #include "conjure/core/result.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity_archive.h"
 
@@ -26,6 +29,21 @@
 // more about a component than its type tells.
 
 namespace conjure::scene::detail {
+
+    struct path_hash {
+        [[nodiscard]] usize operator()(const prefab_path &name) const noexcept {
+            u64 hash = name.ids.size();
+            for (const core::uuid &id : name.ids) {
+                hash = core::hash::combine(core::hash::combine(hash, id.high()), id.low());
+            }
+            return static_cast<usize>(hash);
+        }
+    };
+
+    /// <summary>
+    /// The entry of each name, without an order.
+    /// </summary>
+    using path_entries = core::flat_hash_map<prefab_path, u32, path_hash>;
 
     /// <summary>
     /// While joining, a part keeps its slot until it moves. Leave a hole there to preserve the siblings' order
@@ -126,6 +144,15 @@ namespace conjure::scene::detail {
       const core::json::value &components,
       const ecs::component_registry &registry,
       const number_map &map
+    );
+
+    /// <summary>
+    /// True when one of the components is of a type that can hold such a number. Without one, map_part_numbers gives
+    /// back a copy of what it was given.
+    /// </summary>
+    [[nodiscard]] bool holds_part_numbers(
+      const core::json::value &components,
+      const ecs::component_registry &registry
     );
 
     /// <summary>

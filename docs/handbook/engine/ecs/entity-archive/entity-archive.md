@@ -119,6 +119,13 @@ class CONJURE_API entity_archive
 
 <p>The registry the component ids belong to.</p>
 
+#### `reserve` {#function-reserve}
+
+<div class="function-declaration" id="function-reserve-1"><pre><code><span class="k">void</span> reserve(
+    <a href="../../core/types.html#symbol-usize">usize</a> count);</code></pre></div>
+
+<p>Makes room for <code>count</code> entries in all.</p>
+
 #### `source` {#function-source}
 
 <div class="function-declaration" id="function-source-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../entity.html#symbol-archive-source">archive_source</a> source() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>

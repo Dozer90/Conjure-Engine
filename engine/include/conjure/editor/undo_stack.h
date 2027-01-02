@@ -97,7 +97,6 @@ namespace conjure::editor {
         private:
             friend class command_dispatcher;
             friend struct prefab_view;
-            u64 mFloor = 0;    // a saved cursor at zero stops matching when the oldest applied entry goes
             friend struct link_history;
             std::shared_ptr<link_history> mLinks = {};
             std::shared_ptr<link_history> mBeforePlay = {};
@@ -112,6 +111,8 @@ namespace conjure::editor {
             std::vector<u32> mInterrupted = {};
             std::function<undo_source(u32)> mSourceOf = {};                 // a client's kind (set_source_resolver)
             usize mCursor = 0;                              // entries below the cursor can be undone
+            std::weak_ptr<undo_entry> mSaved = {};          // never keep the entry or its files alive
+            bool mSavedAtStart = false;
             usize mMaxDepth = DEFAULT_MAX_DEPTH;
             usize mByteBudget = DEFAULT_BYTE_BUDGET;
             u64 mSizeLimit = DEFAULT_SIZE_LIMIT;
@@ -379,6 +380,17 @@ namespace conjure::editor {
             [[nodiscard]] u64 revision() const noexcept {
                 return mRevision;
             }
+
+            /// <summary>
+            /// Remember the current clean document, separating the next drag from the last saved edit.
+            /// </summary>
+            void mark_saved() noexcept;
+
+            /// <summary>True at the saved step, never at the same depth on a different branch.</summary>
+            [[nodiscard]] bool at_save_point() const noexcept;
+
+            /// <summary>An edit outside this history can no longer be undone back to the saved document.</summary>
+            void forget_save_point() noexcept;
 
             /// <summary>
             /// Forgets every entry and every open transaction, and deletes the files they keep.

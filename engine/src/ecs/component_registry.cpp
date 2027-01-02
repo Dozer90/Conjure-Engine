@@ -452,7 +452,8 @@ core::result<component_id> component_registry::register_dynamic(const dynamic_co
     info.size = desc.size;
     info.alignment = desc.alignment;
     info.flags = dynamic_flags(desc);
-    info.menuGroup = core::string_id::intern("Script");
+    // Beside "Scripts", the group of the classes an entity can run.
+    info.menuGroup = core::string_id::intern("C# Components");
     info.reflection = type.get();
     info.defaultValue.assign(desc.defaultValue.begin(), desc.defaultValue.end());
     const core::result<component_id> registered = register_info(std::move(info));

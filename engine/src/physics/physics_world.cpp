@@ -11,6 +11,7 @@
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/log.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/entity_label.h"
 
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
@@ -345,22 +346,25 @@ core::result<void> physics_world::state::check_command_target(const body_command
             return core::result<void>::success();
         }
         if (characterMove) {
-            return core::make_error(physics_error::NOT_A_CHARACTER, "entity {} has no character", command.target);
+            return core::make_error(physics_error::NOT_A_CHARACTER, "entity {} has no character",
+              scene::label_of(*world, command.target));
         }
-        return core::make_error(physics_error::NO_BODY, "entity {} has no body", command.target);
+        return core::make_error(physics_error::NO_BODY, "entity {} has no body",
+          scene::label_of(*world, command.target));
     }
     const command_target kind = target_of_components(command.target);
     if (command_applies(command.type, kind)) {
         return core::result<void>::success();
     }
     if (characterMove) {
-        return core::make_error(physics_error::NOT_A_CHARACTER, "entity {} is not a character", command.target);
+        return core::make_error(physics_error::NOT_A_CHARACTER, "entity {} is not a character",
+          scene::label_of(*world, command.target));
     }
     return core::make_error(
       physics_error::WRONG_BODY_KIND,
       "{} does not apply to entity {}, which is {}",
       command_name(command),
-      command.target,
+      scene::label_of(*world, command.target),
       command_target_name(kind)
     );
 }
@@ -374,7 +378,7 @@ core::result<void> physics_world::state::queue(body_command command) {
     if (!is_finite(command.vectorA) || !is_finite(command.vectorB) || !is_finite(command.rotation)) {
         return core::error(
           core::error_code::INVALID_ARGUMENT,
-          std::format("non-finite value in a body command for entity {}", command.target)
+          std::format("non-finite value in a body command for entity {}", scene::label_of(*world, command.target))
         );
     }
     if (command.type == body_command::kind::TELEPORT || command.type == body_command::kind::MOVE_KINEMATIC) {

@@ -440,7 +440,9 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
             return above.max.y > below.min.y;
         }) == rows.end());
         CHECK(view.at("confirm").bounds.max.x < view.at("cancel").bounds.min.x);
-        CHECK(CONJURE_REQUIRE_NOT_NULL(view.said("146 × 74 px")).bounds.max.y < view.at("cut").bounds.min.y);
+        const auto &size = CONJURE_REQUIRE_NOT_NULL(view.said("146 × 74 px"));
+        CHECK(size.bounds.max.y < view.at("cut").bounds.min.y);
+        CHECK(size.bounds.max.x < view.at("prompt_close").bounds.min.x);
     }
 
     TEST_CASE("sprite_sheet_window - a click or the arrows select a frame and Name names it") {
@@ -1077,9 +1079,9 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
             CAPTURE(key);
             REQUIRE(view.at(key).has(kit::item_state_flags::FOCUSED));
         };
+        // A field Tab reaches can be typed in at once.
         const auto fill = [&](std::string_view key, const char *words) {
             go(key);
-            tap(ImGuiKey_Enter);
             view.type(words);
         };
         fill("##columns", "4");
@@ -1094,7 +1096,6 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
         fill("##last", "4");
         // Escape in a field takes only its edit back.
         go("##fps");
-        tap(ImGuiKey_Enter);
         kit_test::type_text("99");
         view.frame();
         tap(ImGuiKey_Escape);
