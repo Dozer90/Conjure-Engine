@@ -31,11 +31,14 @@
 // uniform scale) and every handle during play keep the highlight's role.
 //
 // The rings of ROTATE and UNIVERSAL are the editor's own (rotate_rings.h): ImGuizmo's could hardly be taken, nor turned
-// evenly, when seen from their edge. They wear the same style.
+// evenly, when seen from their edge. So are the handles of SCALE (scale_handles.h): ImGuizmo has none for two axes.
+// They wear the same style.
 
 namespace conjure::editor::ui {
 
     class rotate_rings;
+    class scale_handles;
+    struct handle_view;
     enum class ring_handle : u8;
 
     /// <summary>
@@ -62,6 +65,20 @@ namespace conjure::editor::ui {
         X = 0,
         Y,
         Z
+    };
+
+    /// <summary>
+    /// A handle of the Scale tool: a line scales its axis, a square its two axes, and ALL all three. ALL is the centre
+    /// and, while the axes are locked together, the one line there is.
+    /// </summary>
+    enum class scale_handle : u8 {
+        X = 0,
+        Y,
+        Z,
+        YZ,
+        ZX,
+        XY,
+        ALL
     };
 
     /// <summary>
@@ -117,7 +134,9 @@ namespace conjure::editor::ui {
             f32 mSnapRotateDegrees = 15.0f;
             f32 mSnapScale = 0.1f;
             std::unique_ptr<rotate_rings> mRings{};
+            std::unique_ptr<scale_handles> mScales{};
             std::optional<gizmo_axis> mLitAxis = std::nullopt;     // the axis handle the last draw lit
+            std::optional<scale_handle> mLitScale = std::nullopt;   // the Scale tool's handle it lit
             bool mDragging = false;
             bool mUseSnap = false;
             bool mOverHandle = false;
@@ -256,6 +275,13 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
+            /// The Scale tool's handle under the pointer or held in the last draw(), in an edit and in play.
+            /// </summary>
+            [[nodiscard]] const std::optional<scale_handle> &lit_scale() const noexcept {
+                return mLitScale;
+            }
+
+            /// <summary>
             /// The role the gizmo highlights its handles with (theme_applier.h): ACCENT while editing; while playing or
             /// paused PERSIST when every entity the gizmo moves has an entity pin of its own (stopping keeps the drag),
             /// PLAY otherwise, a field, component or ancestor pin included (stopping keeps only what those pins
@@ -267,6 +293,19 @@ namespace conjure::editor::ui {
             void begin_drag(editor_context &context);
             [[nodiscard]] bool gather_selection(editor_context &context);
             void apply_axis_style(gizmo_highlight highlight, bool wasOver);
+            /// <summary>
+            /// Finds, takes, and draws the Scale tool's handles; returns what the drag scales the selection by since
+            /// the last frame.
+            /// </summary>
+            [[nodiscard]] math::mat4 use_scale_handles(
+              const handle_view &view,
+              gizmo_highlight highlight,
+              bool locked,
+              bool snapping,
+              bool reachable,
+              bool pressed
+            );
+            void draw_scale_handles(const handle_view &view, gizmo_highlight highlight);
             void draw_rings(
               const math::vec2 &rectMin,
               const math::vec2 &rectSize,

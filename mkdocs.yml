@@ -742,8 +742,11 @@ nav:
                   - "console_log_sink": handbook/engine/core/log/console-log-sink.md
                   - "file_log_sink": handbook/engine/core/log/file-log-sink.md
                   - "log_category": handbook/engine/core/log/log-category.md
+                  - "log_label": handbook/engine/core/log/log-label.md
                   - "log_message": handbook/engine/core/log/log-message.md
                   - "log_sink": handbook/engine/core/log/log-sink.md
+                  - "log_subject": handbook/engine/core/log/log-subject.md
+                  - "std::formatter<conjure::core::log_label>": handbook/engine/core/log/std-formatter-conjure-core-log-label.md
               - "main_thread.h": handbook/engine/core/jobs/main-thread.md
               - "math.h": handbook/engine/core/math/math.md
               - "math.h": handbook/engine/core/math.md
@@ -946,6 +949,9 @@ nav:
                   - handbook/engine/ecs/entity-handle.md
                   - "component_ref": handbook/engine/ecs/entity-handle/component-ref.md
                   - "entity_handle": handbook/engine/ecs/entity-handle/entity-handle.md
+              - "entity_labels.h":
+                  - handbook/engine/ecs/entity-labels.md
+                  - "entity_labels": handbook/engine/ecs/entity-labels/entity-labels.md
               - "log_category.h": handbook/engine/ecs/log-category.md
               - "observer.h":
                   - handbook/engine/ecs/observer.md
@@ -2137,7 +2143,9 @@ nav:
                   - "console_record": handbook/editor/editor/console-buffer/console-record.md
               - "console_panel.h":
                   - handbook/editor/editor/ui/panels/console-panel.md
+                  - "ui::console_goal": handbook/editor/editor/ui/panels/console-panel/ui-console-goal.md
                   - "ui::console_panel": handbook/editor/editor/ui/panels/console-panel/ui-console-panel.md
+                  - "ui::console_panel::row_id": handbook/editor/editor/ui/panels/console-panel/ui-console-panel-row-id.md
               - "editor_camera.h":
                   - handbook/editor/editor/editor-camera.md
                   - "editor_camera": handbook/editor/editor/editor-camera/editor-camera.md
@@ -2262,6 +2270,7 @@ nav:
                   - "ui::property_row_reply": handbook/editor/editor/ui/property-drawer/ui-property-row-reply.md
                   - "ui::property_values": handbook/editor/editor/ui/property-drawer/ui-property-values.md
                   - "ui::property_walk": handbook/editor/editor/ui/property-drawer/ui-property-walk.md
+                  - "ui::proportion_lock": handbook/editor/editor/ui/property-drawer/ui-proportion-lock.md
                   - "ui::value_form": handbook/editor/editor/ui/property-drawer/ui-value-form.md
               - "screenshot_service.h":
                   - handbook/editor/editor/screenshot-service.md

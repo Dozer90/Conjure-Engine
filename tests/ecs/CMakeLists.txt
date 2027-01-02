@@ -26,6 +26,7 @@ conjure_add_test_module(ecs
         test_entity_allocator.cpp
         test_entity_archive.cpp
         test_entity_handle.cpp
+        test_entity_labels.cpp
         test_log_category.cpp
         test_observer.cpp
         test_parallel_iteration.cpp

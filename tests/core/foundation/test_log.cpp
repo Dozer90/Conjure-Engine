@@ -73,6 +73,28 @@ TEST_SUITE("core/log") {
         CHECK(received.timestamp != std::chrono::system_clock::time_point{});
     }
 
+    TEST_CASE("log - a label among the arguments tells the sinks what the message is about") {
+        testing::log_capture capture = {};
+        std::vector<log_subject> subjects = {};
+        const auto sink = std::make_shared<callback_log_sink>([&subjects](const log_message &message) {
+            subjects.push_back(message.subject);
+        });
+        const log_label first = {.text = "2:1 (Sphere)", .subject = {uuid::generate()}};
+        const log_label second = {.text = "3:1 (Box)", .subject = {uuid::generate()}};
+
+        log::add_sink(sink);
+        CONJURE_LOG_INFO(LOG_TEST, "{} of {} hit {}", 1, first, second);
+        CONJURE_LOG_WARN(LOG_TEST, "nothing {}", "named");
+        CONJURE_LOG_WARN(LOG_TEST, "plain");
+        log::remove_sink(sink);
+
+        REQUIRE(subjects.size() == 3);
+        CHECK(capture.messages().front() == "1 of 2:1 (Sphere) hit 3:1 (Box)");
+        CHECK(subjects[0] == first.subject);
+        CHECK(subjects[1].object.is_null());
+        CHECK(subjects[2].object.is_null());
+    }
+
     TEST_CASE("regression - code sweep F613 Distribution builds embed no absolute source path, other builds keep it") {
         // __FILE__ and std::source_location expand to the path the compiler was given, which CMake makes absolute,
         // so every shipped binary named the checkout of the machine that built it. Distribution compiles with the

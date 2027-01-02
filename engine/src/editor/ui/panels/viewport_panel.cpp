@@ -1374,7 +1374,7 @@ namespace conjure::editor::ui {
         if (!dragging && !menuWasOpen && mCameraDrag == camera_drag::NONE && kit::window_hovered() &&
           mouse && picture.contains(*mouse) && kit::mouse_clicked(kit::mouse_button::LEFT) &&
           context.current_view_mode() != editor_context::view_mode::TWO_D &&
-          has_flag(kit::modifiers_held(), platform::key_modifier_flags::ALT)) {
+          has_flag(kit::modifiers_held(), platform::key_modifier_flags::ALT) && !mGizmo.lit_scale()) {
             begin_orbit(context, false);
             kit::focus_window();
         }

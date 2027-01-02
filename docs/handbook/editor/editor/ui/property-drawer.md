@@ -34,6 +34,7 @@ kind: header
 | [`ui::property_row_reply`](property-drawer/ui-property-row-reply.md) | What one property row reported: its value changed, its pin was pressed and, for an Alt + left click on one component of a plain vector (see the header comment), which component (nullopt: the whole value). |
 | [`ui::property_values`](property-drawer/ui-property-values.md) | What a path-aware draw needs of its caller to reset, paste and reformat the values it draws. What is left empty is not offered. |
 | [`ui::property_walk`](property-drawer/ui-property-walk.md) | Where a path-aware draw starts and what it shows around the fields. |
+| [`ui::proportion_lock`](property-drawer/ui-proportion-lock.md) | The lock of a scale&#x27;s row: while it is on, an edit of one number scales the others alike, so they keep their proportions. A number that is 0 has none: the others stay as they are when it is edited, and it stays 0 when another one is. |
 | [`ui::value_form`](property-drawer/ui-value-form.md) | A form a kind&#x27;s value can be shown and typed in: its name in the user settings, and the menu entry that chooses it. |
 
 ## Classes

@@ -12,6 +12,7 @@
 #include "editor/ui/copy_changes_window.h"
 #include "editor/ui/copy_name_menu.h"
 #include "editor/ui/display_text.h"
+#include "editor/ui/scale_lock.h"
 #include "editor/ui/script_attachment.h"
 #include "editor/ui/skylight_rows.h"
 #include "editor/ui/sprite_rows.h"
@@ -2954,6 +2955,13 @@ namespace conjure::editor::ui {
               access::check_component(scene, entity, id.value(), next.root()).has_value();
         };
         values.formScope = typeName;
+        if (mScaleOwner != entity || !kit::mouse_down(kit::mouse_button::LEFT)) {
+            mScaleLock.held = false;        // a drag ends with its button, and with the object it began on
+        }
+        mScaleOwner = entity;
+        mScaleLock.on = scale_locked(context);
+        mScaleLock.pressed = false;
+        values.scaleLock = &mScaleLock;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         values.priorityList = &mPriorityList;
 #endif
@@ -2998,6 +3006,9 @@ namespace conjure::editor::ui {
         // recording them (play.stop restores the snapshot) and warns once with UNRECORDED_PLAY_EDIT.
         if (info.reflection != nullptr) {
             changed = mDrawers->draw_object(*info.reflection, edited, false, section, walk);
+            if (mScaleLock.pressed) {
+                toggle_scale_lock(context);
+            }
             if (typeName == skylight_rows::TYPE) {
                 skylight_rows::draw_time(context, section, valueScope, values.selection, mSkyTimeRefused);
                 if (mSkyTimeRefused) {

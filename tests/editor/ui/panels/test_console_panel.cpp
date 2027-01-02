@@ -10,8 +10,11 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
+#include "conjure/core/uuid.h"
 #include "conjure/editor/console_buffer.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/kit/containers.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/record.h"
@@ -45,6 +48,8 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
+    constexpr std::chrono::system_clock::time_point LOGGED_AT(std::chrono::milliseconds(1'700'000'000'118));
+
     /// <summary>
     /// One kit frame of the panel in a window pinned at the origin, normally 900 x 400.
     /// </summary>
@@ -96,6 +101,16 @@ namespace {
         return item->bounds;
     }
 
+    [[nodiscard]] std::vector<kit::record_item> items_of(kit::widget_kind kind) {
+        std::vector<kit::record_item> found = {};
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kind) {
+                found.push_back(item);
+            }
+        }
+        return found;
+    }
+
     struct console_search {
         editor_test::headless_editor editor = {};
         console_panel panel = {};
@@ -135,6 +150,32 @@ namespace {
             advance();
             scope.set_mouse(math::vec2(-100.0f, -100.0f), false);
             advance();
+        }
+
+        /// <summary>
+        /// Clicks the list's row of this index as often as asked, fast enough to count as one double click.
+        /// </summary>
+        void click_row(usize index, int clicks = 1) {
+            const auto rows = items_of(kit::widget_kind::LOG_ROW);
+            REQUIRE(index < rows.size());
+            const math::vec2 where = rows[index].bounds.centre();
+            scope.set_mouse(where, false);
+            advance(2);
+            for (int count = 0; count < clicks; ++count) {
+                scope.set_mouse(where, true);
+                advance();
+                scope.set_mouse(where, false);
+                advance();
+            }
+            advance();
+        }
+
+        /// <summary>
+        /// Lets enough time pass that the next click begins a new one.
+        /// </summary>
+        void pause() {
+            scope.set_mouse(math::vec2(-100.0f, -100.0f), false);
+            advance(40);
         }
 
         void key_press(ImGuiKey key, bool control = false) {
@@ -181,16 +222,6 @@ namespace {
         }
         FAIL("the lines' window is missing");
         return nullptr;
-    }
-
-    [[nodiscard]] std::vector<kit::record_item> items_of(kit::widget_kind kind) {
-        std::vector<kit::record_item> found = {};
-        for (const kit::record_item &item : record().items()) {
-            if (item.kind == kind) {
-                found.push_back(item);
-            }
-        }
-        return found;
     }
 
     [[nodiscard]] bool label_shown(std::string_view text) {
@@ -1092,6 +1123,176 @@ TEST_SUITE("editor/ui/panels/console_panel") {
         frames(editor, panel, scope, 2);
         REQUIRE(panel.lines_drawn() == 1);
         CHECK(record().text_of(items_of(kit::widget_kind::LOG_ROW).front()).find('(') == std::string_view::npos);
+    }
+
+    TEST_CASE("console_panel - #554 a click selects a message and Ctrl+C copies it") {
+        console_search search(900.0f);
+        const auto rows = [] { return items_of(kit::widget_kind::LOG_ROW); };
+        const auto marked = [&] {
+            std::vector<usize> found = {};
+            const auto shown = rows();
+            for (usize index = 0; index < shown.size(); ++index) {
+                const auto fill = shown[index].fill;
+                if (fill == kit::colour_token::ACCENT_SOFT || fill == kit::colour_token::SELECTED_HOVERED) {
+                    found.push_back(index);
+                }
+            }
+            return found;
+        };
+        REQUIRE(rows().size() == 3);
+        CHECK(marked().empty());
+        search.key_press(ImGuiKey_C, true);
+        CHECK(std::string_view(ImGui::GetClipboardText()).empty());
+        search.click_row(1);
+        CHECK(marked() == std::vector<usize>{1});
+        search.key_press(ImGuiKey_C, true);
+        CHECK(std::string_view(ImGui::GetClipboardText()) == "Board missing");
+        search.click_row(2);
+        CHECK(marked() == std::vector<usize>{2});
+        search.key_press(ImGuiKey_C, true);
+        CHECK(std::string_view(ImGui::GetClipboardText()) == "Loaded");
+        // A new line leaves the selection on its message.
+        search.editor.context().console().push(core::log_level::INFO, "scene", "Saved");
+        search.advance(2);
+        REQUIRE(rows().size() == 4);
+        CHECK(marked() == std::vector<usize>{2});
+        CHECK_FALSE(search.panel.take_goal().has_value());
+        // In a search field Ctrl+C is the field's own.
+        ImGui::ActivateItemByID(id_of("##" + std::string(console_panel::MESSAGE_KEY)));
+        search.advance(2);
+        search.type("Sav");
+        search.key_press(ImGuiKey_A, true);
+        search.key_press(ImGuiKey_C, true);
+        CHECK(std::string_view(ImGui::GetClipboardText()) == "Sav");
+    }
+
+    TEST_CASE("console_panel - #554 a double click hands out what the message is about, once") {
+        console_search search(900.0f);
+        console_buffer &console = search.editor.context().console();
+        const std::string sphere = search.editor.create_entity("Sphere");
+        const core::log_subject subject = {core::uuid::parse(sphere).value()};
+        console.clear();
+        console.push(
+          core::log_level::WARN, "physics", "no shape for 2:1 (Sphere)", LOGGED_AT, subject
+        );
+        console.push(core::log_level::INFO, "scene", "Loaded");
+        search.advance(3);
+        search.click_row(0);
+        CHECK_FALSE(search.panel.take_goal().has_value());
+        search.pause();
+        search.click_row(0, 2);
+        const auto goal = search.panel.take_goal();
+        REQUIRE(goal.has_value());
+        CHECK(goal->object == subject.object);
+        CHECK(goal->path.empty());
+        CHECK_FALSE(search.panel.take_goal().has_value());
+        // A message about nothing stays selected and says nothing.
+        search.pause();
+        search.click_row(1, 2);
+        CHECK_FALSE(search.panel.take_goal().has_value());
+        // Two clicks on different rows are not a double click.
+        search.pause();
+        search.click_row(1);
+        search.click_row(0);
+        CHECK_FALSE(search.panel.take_goal().has_value());
+        // The object went: its row says so until it is clicked again.
+        const auto text = [](usize index) {
+            return std::string(record().text_of(items_of(kit::widget_kind::LOG_ROW)[index]));
+        };
+        (void) search.editor.ok("entity.destroy", core::json::object({{"entity", sphere}}));
+        search.pause();
+        search.click_row(0, 2);
+        CHECK_FALSE(search.panel.take_goal().has_value());
+        CHECK(text(0).find("Not in this scene") != std::string::npos);
+        CHECK(text(1).find("Not in this scene") == std::string::npos);
+        search.pause();
+        search.click_row(1);
+        CHECK(text(0).find("Not in this scene") == std::string::npos);
+    }
+
+    TEST_CASE("console_panel - #554 a line that moves under the pointer between two clicks leads nowhere") {
+        console_search search(900.0f);
+        console_buffer &console = search.editor.context().console();
+        const core::log_subject subject = {core::uuid::parse(search.editor.create_entity("Sphere")).value()};
+        const auto push = [&](int number) {
+            console.push(core::log_level::WARN, "physics", std::to_string(number), LOGGED_AT, subject);
+        };
+        console.clear();
+        for (int number = 0; number < 100; ++number) {
+            push(number);
+        }
+        search.advance(4);
+        const auto rows = items_of(kit::widget_kind::LOG_ROW);
+        REQUIRE(rows.size() > 8);
+        const usize middle = rows.size() / 2;
+        search.click_row(middle);
+        push(100);
+        search.click_row(middle);
+        CHECK_FALSE(search.panel.take_goal().has_value());
+        search.pause();
+        search.click_row(middle, 2);
+        CHECK(search.panel.take_goal().has_value());
+    }
+
+    TEST_CASE("console_panel - #554 a double click leaves a group as it was and leads from its copies too") {
+        console_search search(900.0f);
+        console_buffer &console = search.editor.context().console();
+        const std::string first = search.editor.create_entity("Crate");
+        const std::string second = search.editor.create_entity("Crate");
+        const auto push = [&](const std::string &guid) {
+            console.push(
+              core::log_level::WARN, "physics", "no shape", LOGGED_AT,
+              {core::uuid::parse(guid).value()}
+            );
+        };
+        console.clear();
+        push(first);
+        push(second);
+        search.advance(3);
+        const auto rows = [] { return items_of(kit::widget_kind::LOG_ROW).size(); };
+        REQUIRE(rows() == 1);
+        search.click_row(0, 2);
+        CHECK(rows() == 1);
+        // The headline stands for the latest copy.
+        CHECK(search.panel.take_goal().value_or(console_goal{}).object.to_string() == second);
+        search.pause();
+        search.click_row(0);
+        REQUIRE(rows() == 3);
+        search.pause();
+        search.click_row(2, 2);
+        CHECK(rows() == 3);
+        CHECK(search.panel.take_goal().value_or(console_goal{}).object.to_string() == first);
+        search.pause();
+        search.click_row(0, 2);
+        CHECK(rows() == 3);
+        CHECK(search.panel.take_goal().value_or(console_goal{}).object.to_string() == second);
+    }
+
+    TEST_CASE("console_panel - #554 over an open prefab a scene's object waits for Back") {
+        console_search search(900.0f);
+        console_buffer &console = search.editor.context().console();
+        const std::string sphere = search.editor.create_entity("Sphere");
+        const auto prefab = search.editor.ok("prefab.create", core::json::object({
+          {"entity", sphere}, {"path", "Sphere"},
+        }));
+        console.clear();
+        console.push(
+          core::log_level::WARN, "physics", "no shape", LOGGED_AT,
+          {core::uuid::parse(sphere).value()}
+        );
+        console.push(core::log_level::INFO, "scene", "Saved 'assets/scenes'");
+        std::filesystem::create_directories(search.editor.project_directory() / "assets" / "scenes");
+        CONJURE_REQUIRE_OK(search.editor.context().open_prefab(
+          core::uuid::parse(prefab.root()["uuid"].as_string()).value()
+        ));
+        search.advance(3);
+        search.click_row(0, 2);
+        CHECK_FALSE(search.panel.take_goal().has_value());
+        CHECK(record().text_of(items_of(kit::widget_kind::LOG_ROW)[0]).find("Choose Back to see it") !=
+          std::string_view::npos);
+        search.pause();
+        search.click_row(1, 2);
+        CHECK(search.panel.take_goal().value_or(console_goal{}).path == "assets/scenes");
     }
 
     TEST_CASE("console_panel - #276 expanding a long tail keeps the header and a scrolled timestamp in place") {

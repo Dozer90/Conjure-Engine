@@ -22,7 +22,9 @@ public static class Guard
     public static unsafe bool Report(ScriptBehaviour instance, ScriptCallback callback, Exception exception)
     {
         string className = instance.GetType().FullName ?? instance.GetType().Name;
-        NativeBridge.Log(LogLevel.Error, className + "." + callback + " threw: " + exception);
+        string name = NameOf(instance);
+        string place = name.Length == 0 ? "" : " on '" + name + "'";
+        NativeBridge.Log(LogLevel.Error, className + "." + callback + " threw" + place + ": " + exception);
 
         if (callback == ScriptCallback.Create || callback == ScriptCallback.Reload)
         {
@@ -43,14 +45,23 @@ public static class Guard
             return false;
         }
         instance.DisabledMask |= Bit(callback);
+        // The engine logs the warning, with the entity.
         MarkFaulted(instance, callback);
-        NativeBridge.Log(LogLevel.Warn, className + "." + callback + " disabled after " + count + " consecutive faults");
         return true;
     }
 
     public static void Succeeded(ScriptBehaviour instance, ScriptCallback callback)
     {
         instance.ConsecutiveFaults[(int)callback] = 0;
+    }
+
+    /// <summary>
+    /// The name of the instance's entity; "" when it has none, is dead, or the host offers no entity calls.
+    /// </summary>
+    private static unsafe string NameOf(ScriptBehaviour instance)
+    {
+        NativeApi* api = NativeBridge.Api;
+        return api != null && api->EntityGetName != null ? instance.Entity.Name : "";
     }
 
     private static unsafe void MarkFaulted(ScriptBehaviour instance, ScriptCallback callback)

@@ -68,12 +68,40 @@ enum class gizmo_space : u8 {
 enum class ring_handle : u8;
 ```
 
+### `ui::scale_handle` {#symbol-ui-scale-handle}
+
+```cpp
+enum class scale_handle : u8 {
+    X = 0,
+    Y,
+    Z,
+    YZ,
+    ZX,
+    XY,
+    ALL
+};
+```
+
+A handle of the Scale tool: a line scales its axis, a square its two axes, and <code>ALL</code> all three. <code>ALL</code> is the centre and, while the axes are locked together, the one line there is.
+
 ## Forward Declarations
+
+### `ui::handle_view` {#symbol-ui-handle-view}
+
+```cpp
+struct handle_view;
+```
 
 ### `ui::rotate_rings` {#symbol-ui-rotate-rings}
 
 ```cpp
 class rotate_rings;
+```
+
+### `ui::scale_handles` {#symbol-ui-scale-handles}
+
+```cpp
+class scale_handles;
 ```
 
 ## Constants

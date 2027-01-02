@@ -1250,6 +1250,24 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(current(next).is_null());
     }
 
+    TEST_CASE("bindings_managed - #554 a script's error names the object it happened on [dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        logs.allow_errors();
+        managed_fixture fixture = {};
+        const ecs::entity door = fixture.create("Door");
+        const ecs::entity nameless = fixture.create("");
+        (void) fixture.attach(door, "Conjure.TestScripts.Thrower");
+        (void) fixture.attach(nameless, "Conjure.TestScripts.CreateThrower");
+        fixture.step(4);
+        CHECK(logs.contains(core::log_level::ERR, "Conjure.TestScripts.Thrower.Update threw on 'Door': System."));
+        CHECK(logs.contains(core::log_level::ERR, "Conjure.TestScripts.CreateThrower.Create threw: System."));
+        // One warning says that the callback stopped, and it leads to the object.
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "Thrower.Update disabled"));
+        CHECK(logs.contains(core::log_level::WARN, std::format("on entity {} (Door) disabled after", door)));
+    }
+
     TEST_CASE("bindings_managed - #445 a failed material load leaves the previous bound material [dotnet]" *
               doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);

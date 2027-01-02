@@ -2487,7 +2487,9 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
                     item.kind == kit::widget_kind::SECTION) {
                     break;
                 }
-                const bool mark = item.kind == kit::widget_kind::DOT || item.kind == kit::widget_kind::PIN_TOGGLE;
+                // The lock of a scale stands beside the label.
+                const bool mark = item.kind == kit::widget_kind::DOT || item.kind == kit::widget_kind::PIN_TOGGLE ||
+                  record().key_of(item) == "lock";
                 const bool within = item.bounds.min.x >= row->bounds.min.x &&
                   item.bounds.max.x <= row->bounds.max.x + 0.5f &&
                   item.bounds.min.y >= row->bounds.min.y - 0.5f && item.bounds.max.y <= row->bounds.max.y + 0.5f;
@@ -10674,6 +10676,196 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         type("colour", 1, "50");
         check_colour(editor, last, field("colour"), math::vec3(0.25f, 0.5f, 0.25f));
         check_colour(editor, other, field("colour"), math::vec3(0.5f, 0.25f, 0.25f));
+    }
+
+    TEST_CASE("inspector_panel - a locked scale keeps its proportions when one number is typed (#553)") {
+        editor_test::headless_editor editor = {};
+        const std::vector<std::string> cells = {editor.create_entity("First"), editor.create_entity("Second")};
+        const auto set = [&](usize cell, const std::array<f32, 3> &scale) {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", cells[cell]}, {"scale", core::json::array({scale[0], scale[1], scale[2]})},
+            }));
+        };
+        const auto scale_of = [&](usize cell) {
+            const core::json::document value = value_of(editor, cells[cell], "transform.scale");
+            return std::array<f32, 3>{
+              value.root()[0].as_f32(), value.root()[1].as_f32(), value.root()[2].as_f32(),
+            };
+        };
+        using numbers = std::array<f32, 3>;
+        set(0, {2.0f, 3.0f, 1.0f});
+        set(1, {1.0f, 0.0f, 4.0f});
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        const auto lock = [&]() -> const kit::record_item & {
+            const auto &row = CONJURE_REQUIRE_NOT_NULL(row_in(TRANSFORM, "/scale"));
+            return CONJURE_REQUIRE_NOT_NULL(inside(kit::widget_kind::TOGGLE, row.bounds));
+        };
+        const auto type = [&](std::string_view row, usize axis, const char *text) {
+            type_into(editor, panel, scope, number_in(TRANSFORM, row, axis).id, text);
+        };
+        const undo_stack &undo = editor.context().undo();
+        SUBCASE("for one object, as one undo step") {
+            select(editor, cells[0]);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            // Off at first, and only the Scale row has one, beside its first number.
+            // Clear of the line between the columns: 10 pixels and the 15 of its tag lie before the first number.
+            CHECK(lock().bounds.max.x <= number_in(TRANSFORM, "/scale", 0).bounds.min.x - 26.0f);
+            CHECK(inside(kit::widget_kind::TOGGLE, row_in(TRANSFORM, "/position")->bounds) == nullptr);
+            type("/scale", 0, "4");
+            CHECK(scale_of(0) == numbers{4.0f, 3.0f, 1.0f});
+            (void) editor.ok("history.undo");
+            draw(editor, panel, scope);
+            editor.context().set_keeps_column_widths(true);
+            activate(editor, panel, scope, lock().id);
+            CHECK(editor.context().user_settings().scaleLock);
+            CHECK(load_user_settings(editor.user_config_directory()).settings.scaleLock);
+            draw(editor, panel, scope);
+            const usize entries = undo.cursor();
+            type("/scale", 0, "4");
+            CHECK(scale_of(0) == numbers{4.0f, 6.0f, 2.0f});
+            CHECK(undo.cursor() == entries + 1);
+            type("/scale", 1, "/ 4");
+            CHECK(scale_of(0) == numbers{4.0f, 6.0f, 2.0f});
+            type("/scale", 1, "1.5");
+            CHECK(scale_of(0) == numbers{1.0f, 1.5f, 0.5f});
+            type("/position", 0, "4");
+            CHECK(position_of(editor, cells[0]).root()[1].as_f32() == 0.0f);
+            activate(editor, panel, scope, lock().id);
+            CHECK_FALSE(editor.context().user_settings().scaleLock);
+            CHECK_FALSE(load_user_settings(editor.user_config_directory()).settings.scaleLock);
+        }
+        SUBCASE("for several objects, each with its own") {
+            editor.context().user_settings().scaleLock = true;
+            select_all(editor, cells);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            const usize entries = undo.size();
+            type("/scale", 0, "— * 2");
+            CHECK(scale_of(0) == numbers{4.0f, 6.0f, 2.0f});
+            CHECK(scale_of(1) == numbers{2.0f, 0.0f, 8.0f});
+            CHECK(undo.size() == entries + 1);
+            type("/scale", 0, "1");
+            CHECK(scale_of(0) == numbers{1.0f, 1.5f, 0.5f});
+            CHECK(scale_of(1) == numbers{1.0f, 0.0f, 4.0f});
+            // A number that was 0 has no proportion to the others.
+            type("/scale", 1, "3");
+            CHECK(scale_of(0) == numbers{2.0f, 3.0f, 1.0f});
+            CHECK(scale_of(1) == numbers{1.0f, 3.0f, 4.0f});
+        }
+    }
+
+    TEST_CASE("inspector_panel - dragging one number of a locked scale counts from where the drag began (#553)") {
+        editor_test::headless_editor editor = {};
+        const std::vector<std::string> cells = {editor.create_entity("First"), editor.create_entity("Second")};
+        for (const std::string &cell : cells) {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", cell}, {"scale", core::json::array({2.0f, 3.0f, cell == cells[0] ? 1.0f : 5.0f})},
+            }));
+        }
+        bool both = false;
+        SUBCASE("one object") {
+        }
+        SUBCASE("two objects") {
+            both = true;
+        }
+        select_all(editor, both ? cells : std::vector<std::string>{cells[0]});
+        editor.context().user_settings().scaleLock = true;
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto scale_of = [&](usize cell) {
+            const core::json::document value = value_of(editor, cells[cell], "transform.scale");
+            return math::vec3(value.root()[0].as_f32(), value.root()[1].as_f32(), value.root()[2].as_f32());
+        };
+        const usize entries = editor.context().undo().size();
+        ImGuiIO &io = ImGui::GetIO();
+        const math::vec2 from = centre_of(number_in(TRANSFORM, "/scale", 0));
+        io.AddMousePosEvent(from.x, from.y);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw(editor, panel, scope);
+        // Down through 0 and up again: a scale of 0 must not be where it ends.
+        bool wasBelow = false;
+        for (f32 moved = 0.0f; moved >= -400.0f; moved -= 20.0f) {
+            io.AddMousePosEvent(from.x + moved, from.y);
+            draw(editor, panel, scope);
+            wasBelow = wasBelow || scale_of(0).x < 0.0f;
+        }
+        CHECK((wasBelow || both));
+        for (f32 moved = -400.0f; moved <= 60.0f; moved += 20.0f) {
+            io.AddMousePosEvent(from.x + moved, from.y);
+            draw(editor, panel, scope);
+        }
+        if (!both) {
+            const math::vec3 held = scale_of(0);
+            CHECK(held.y == doctest::Approx(1.5f * held.x));
+            // The pointer rests while Alt goes down and up.
+            io.AddKeyEvent(ImGuiMod_Alt, true);
+            draw(editor, panel, scope);
+            CHECK(scale_of(0) == math::vec3(held.x, 3.0f, 1.0f));
+            io.AddKeyEvent(ImGuiMod_Alt, false);
+            draw(editor, panel, scope);
+            CHECK(scale_of(0) == held);
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        for (usize cell = 0; cell < (both ? 2u : 1u); ++cell) {
+            CAPTURE(cell);
+            const math::vec3 scale = scale_of(cell);
+            CHECK(scale.x > 2.0f);
+            CHECK(scale.y == doctest::Approx(1.5f * scale.x));
+            CHECK(scale.z == doctest::Approx((cell == 0 ? 0.5f : 2.5f) * scale.x));
+        }
+        CHECK(editor.context().undo().size() == entries + 1);
+    }
+
+    TEST_CASE("inspector_panel - Alt never brings the drag of one object's scale to the next one (#553)") {
+        editor_test::headless_editor editor = {};
+        const std::string dragged = editor.create_entity("Dragged");
+        const std::string next = editor.create_entity("Next");
+        for (const auto &[guid, size] : {std::pair(dragged, 2.0f), std::pair(next, 7.0f)}) {
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid}, {"scale", core::json::array({size, 1.0f, 1.0f})},
+            }));
+        }
+        select(editor, dragged);
+        editor.context().user_settings().scaleLock = true;
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        ImGuiIO &io = ImGui::GetIO();
+        const math::vec2 from = centre_of(number_in(TRANSFORM, "/scale", 0));
+        io.AddMousePosEvent(from.x, from.y);
+        draw(editor, panel, scope);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        draw(editor, panel, scope);
+        io.AddMousePosEvent(from.x + 40.0f, from.y);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(value_of(editor, dragged, "transform.scale").root()[1].as_f32() > 1.0f);
+        select(editor, next);
+        draw(editor, panel, scope);
+        const auto before = value_of(editor, next, "transform.scale");
+        for (const bool held : {true, false}) {
+            io.AddKeyEvent(ImGuiMod_Alt, held);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            CHECK(same_json_value(value_of(editor, next, "transform.scale").root(), before.root()));
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        draw(editor, panel, scope);
+        CHECK(same_json_value(value_of(editor, next, "transform.scale").root(), before.root()));
     }
 
     TEST_CASE("inspector_panel - a drag inside a transform of several objects moves that number alone, in one step") {
