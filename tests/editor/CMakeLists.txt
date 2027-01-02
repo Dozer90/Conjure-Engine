@@ -75,6 +75,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_headless_runner.cpp
     test_kit_panel_desc.cpp
     test_log_category.cpp
+    test_message_target.cpp
     test_object_shapes.cpp
     test_overlay_shapes.cpp
     test_panel_desc.cpp

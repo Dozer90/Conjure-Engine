@@ -165,6 +165,7 @@ namespace conjure::editor::kit {
         if (mFrame == nullptr || !mFrame->clipping || mProps.look != list_look::LOG || index >= mProps.rows) {
             return false;
         }
+        mLineActivated = false;
         kit_context &kit = *mFrame->kit;
         const rect bounds = detail::next_row(*mFrame);
         // A new line arriving during the press can move a different group under the pointer.
@@ -182,9 +183,13 @@ namespace conjure::editor::kit {
         const auto ink = [disabled](colour_token colour) {
             return disabled ? colour_token::DISABLED_TEXT : colour;
         };
-        const colour_token fill = line.pressable ? detail::look_of_row(line.selected, item.look(), disabled).fill :
-          colour_token::CLEAR;
-        const colour_token messageInk = ink(line.occurrence ? colour_token::MUTED : colours.message);
+        const detail::row_look look = detail::look_of_row(line.selected, item.look(), disabled);
+        const colour_token fill = line.pressable ? look.fill : colour_token::CLEAR;
+        // The colours of the levels and the quiet greys are hard to read on a selected row.
+        const auto rowInk = [&](colour_token colour) {
+            return line.pressable ? look.ink(colour) : ink(colour);
+        };
+        const colour_token messageInk = rowInk(line.occurrence ? colour_token::MUTED : colours.message);
         item.describe(fill, colour_token::CLEAR, messageInk, type_role::LOG);
         if (!item.visible()) {
             return item.pressed();
@@ -212,13 +217,13 @@ namespace conjure::editor::kit {
                 return area;
             };
             const auto severity = line.level == core::log_level::ERR ? "Error" : "Warning";
-            paint.text_in(type_role::BODY, column(52.0f * tokens.scale), ink(colours.level), severity);
+            paint.text_in(type_role::BODY, column(52.0f * tokens.scale), rowInk(colours.level), severity);
             if (paint.draw_list() != nullptr) {
                 const painter text(*paint.draw_list(), kit);
-                const auto locationInk = line.selected ? colour_token::STRONG : colour_token::MUTED;
-                text.text_in(type_role::LOG, column(170.0f * tokens.scale), ink(locationInk), line.category);
+                const f32 location = 170.0f * tokens.scale;
+                text.text_in(type_role::LOG, column(location), rowInk(colour_token::MUTED), line.category);
                 detail::log_line_buffer first = {};
-                text.text_in(type_role::BODY, column(bounds.width()), ink(colour_token::STRONG),
+                text.text_in(type_role::BODY, column(bounds.width()), rowInk(colour_token::STRONG),
                   detail::shown_log_message(line.message, first));
             }
             kit.record().append_text(item.record_index(), line.diagnostic);
@@ -226,19 +231,19 @@ namespace conjure::editor::kit {
             return line.pressable && item.pressed() && ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] == 1;
         }
         if (mProps.showTime) {
-            paint.text_in(type_role::LOG, moved(mColumns.time), ink(colour_token::FAINT), line.time);
+            paint.text_in(type_role::LOG, moved(mColumns.time), rowInk(colour_token::FAINT), line.time);
         }
         rect message = moved(mColumns.message);
         if (line.occurrence) {
             message.min.x = std::min(message.max.x, message.min.x + 26.0f * kit.tokens().scale);
         } else {
-            paint.text_in(type_role::LOG, moved(mColumns.level), ink(colours.level), core::to_string(line.level));
-            paint.text_in(type_role::LOG, moved(mColumns.category), ink(colour_token::MUTED), line.category);
+            paint.text_in(type_role::LOG, moved(mColumns.level), rowInk(colours.level), core::to_string(line.level));
+            paint.text_in(type_role::LOG, moved(mColumns.category), rowInk(colour_token::MUTED), line.category);
         }
         if (line.occurrences > 1) {
             const f32 size = kit.tokens().px(metric::ICON_TINY);
             const f32 scale = kit.tokens().scale;
-            const colour_token text = ink(colour_token::BODY_TEXT);
+            const colour_token text = rowInk(colour_token::BODY_TEXT);
             if (message.width() >= size) {
                 const math::vec2 at(message.min.x, centre_in(message.min.y, message.height(), size));
                 const icon_turn turn = line.expanded ? icon_turn::NONE : icon_turn::QUARTER;
@@ -252,6 +257,14 @@ namespace conjure::editor::kit {
             const f32 width = kit.metrics().measure(type_role::LOG, count).x;
             paint.text_in(type_role::LOG, message, text, count);
             message.min.x = std::min(message.max.x, message.min.x + width + 7.0f * scale);
+        }
+        if (!line.note.empty()) {
+            // Clear of the overlay scrollbar.
+            const f32 end = std::max(message.min.x, message.max.x - kit.tokens().px(metric::GAP_LOG));
+            const f32 width = std::min(kit.metrics().measure(type_role::BODY, line.note).x, end - message.min.x);
+            const rect area{math::vec2(end - width, message.min.y), math::vec2(end, message.max.y)};
+            paint.text_in(type_role::BODY, area, rowInk(colour_token::STRONG), line.note);
+            message.max.x = std::max(message.min.x, area.min.x - kit.tokens().px(metric::GAP_LOG));
         }
         // A log line is one line (the clipper's rows are even): a message of several shows its first, ending in an
         // ellipsis, drawn without recording it, so the record and the tooltip keep the message whole.
@@ -268,8 +281,11 @@ namespace conjure::editor::kit {
             (several || kit.metrics().measure(type_role::LOG, line.message).x > message.width() + CUT_TOLERANCE)) {
             (void) tooltip(line.message);
         }
-        // Once for a double click: its second release does not tell again.
-        return line.pressable && item.pressed() && ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] == 1;
+        // Once for a double click: its second release does not tell again, line_activated() does.
+        const bool pressed = line.pressable && item.pressed();
+        const int clicks = pressed ? ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] : 0;
+        mLineActivated = clicks == 2;
+        return clicks == 1;
     }
 
     bool list_view::entry(usize index, const history_entry &entry) {

@@ -239,7 +239,8 @@ TEST_SUITE("scripting/script_basics") {
         CHECK(logs.count(core::log_level::ERR) == 3);
         CHECK(logs.contains(core::log_level::ERR, "timer fault"));
         CHECK(logs.count(core::log_level::FATAL) == 0);
-        CHECK(logs.contains(core::log_level::WARN, "Timer disabled after 3"));
+        CHECK(logs.contains(core::log_level::WARN, "TIMER of 'Conjure.TestScripts.TimerProbe' on entity"));
+        CHECK(logs.contains(core::log_level::WARN, "disabled after three consecutive faults"));
         CHECK(callback_bit(script_callback::TIMER) == 0x4000);
     }
 

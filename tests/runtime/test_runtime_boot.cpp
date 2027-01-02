@@ -1038,6 +1038,10 @@ TEST_SUITE("runtime/runtime_boot") {
             script = "Conjure.TestScripts.CreateThrower";
             cause = "CreateThrower faults in OnCreate";
         }
+        SUBCASE("the first exception is the cause, not the third that stops the callback") {
+            script = "Conjure.TestScripts.Thrower";
+            cause = "Thrower faults on update 0";
+        }
         SUBCASE("a loaded assembly can still lack a class the scene needs") {
             script = "Conjure.TestScripts.UnavailableAtStartup";
             cause = "could not run";
