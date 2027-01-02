@@ -2270,6 +2270,7 @@ nav:
                   - "ui::property_row_reply": handbook/editor/editor/ui/property-drawer/ui-property-row-reply.md
                   - "ui::property_values": handbook/editor/editor/ui/property-drawer/ui-property-values.md
                   - "ui::property_walk": handbook/editor/editor/ui/property-drawer/ui-property-walk.md
+                  - "ui::proportion_lock": handbook/editor/editor/ui/property-drawer/ui-proportion-lock.md
                   - "ui::value_form": handbook/editor/editor/ui/property-drawer/ui-value-form.md
               - "screenshot_service.h":
                   - handbook/editor/editor/screenshot-service.md

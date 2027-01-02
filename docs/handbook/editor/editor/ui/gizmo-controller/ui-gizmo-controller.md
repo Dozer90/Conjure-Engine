@@ -54,12 +54,14 @@ class CONJURE_API gizmo_controller
 <tr><td>private</td><td><code class="signature">m<wbr>Drag<wbr>Operation</code></td><td><code class="signature"><a href="../gizmo-controller.html#symbol-ui-gizmo-operation">gizmo_operation</a></code></td><td><code class="signature">gizmo_<wbr>operation::<wbr>TRANSLATE</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDragSession</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLitAxis</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../gizmo-controller.html#symbol-ui-gizmo-axis">gizmo_<wbr>axis</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLitScale</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../gizmo-controller.html#symbol-ui-scale-handle">scale_<wbr>handle</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Manipulations</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOperation</code></td><td><code class="signature"><a href="../gizmo-controller.html#symbol-ui-gizmo-operation">gizmo_operation</a></code></td><td><code class="signature">gizmo_<wbr>operation::<wbr>TRANSLATE</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOverHandle</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOverRing</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPivot</code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-mat4">math::mat4</a></code></td><td><code class="signature"><a href="../../../../engine/core/math/glm-types.html#symbol-mat4">math::mat4</a>(<span class="mi">1.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRings</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../gizmo-controller.html">rotate_<wbr>rings</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mScales</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../gizmo-controller.html">scale_<wbr>handles</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Snap<wbr>Rotate<wbr>Degrees</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">15.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSnapScale</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.1</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Snap<wbr>Translate</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.5</span>f</code></td><td></td></tr>
@@ -126,6 +128,12 @@ class CONJURE_API gizmo_controller
 <div class="function-declaration" id="function-lit-axis-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::optional&lt;<a href="../gizmo-controller.html#symbol-ui-gizmo-axis">gizmo_axis</a>&gt; &amp;lit_axis() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The axis whose handle the last <code><a href="#function-draw-1">draw</a>()</code> lit in its hover colour (<code>gizmo_hover_colour</code>): in an edit, the axis handle (or the plane across that axis) ImGuizmo found under the pointer or dragged in its frame before. Nullopt when that was no axis handle, while playing or paused, and after a <code><a href="#function-draw-1">draw</a>()</code> that showed no gizmo.</p>
+
+#### `lit_scale` {#function-lit-scale}
+
+<div class="function-declaration" id="function-lit-scale-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::optional&lt;<a href="../gizmo-controller.html#symbol-ui-scale-handle">scale_handle</a>&gt; &amp;lit_scale() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The Scale tool&#x27;s handle under the pointer or held in the last <code><a href="#function-draw-1">draw</a>()</code>, in an edit and in play.</p>
 
 #### `manipulation_count` {#function-manipulation-count}
 
@@ -206,10 +214,28 @@ class CONJURE_API gizmo_controller
     <a href="../theme-applier.html#symbol-ui-gizmo-highlight">gizmo_highlight</a> highlight,
     std::optional&lt;<a href="../gizmo-controller.html#symbol-ui-ring-handle">ring_handle</a>&gt; over);</code></pre></div>
 
+#### `draw_scale_handles` {#function-draw-scale-handles}
+
+<div class="function-declaration" id="function-draw-scale-handles-1"><pre><code><span class="k">void</span> draw_scale_handles(
+    <span class="k">const</span> <a href="../gizmo-controller.html">handle_view</a> &amp;view,
+    <a href="../theme-applier.html#symbol-ui-gizmo-highlight">gizmo_highlight</a> highlight);</code></pre></div>
+
 #### `gather_selection` {#function-gather-selection}
 
 <div class="function-declaration" id="function-gather-selection-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> gather_selection(
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `use_scale_handles` {#function-use-scale-handles}
+
+<div class="function-declaration" id="function-use-scale-handles-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/math/glm-types.html#symbol-mat4">math::mat4</a> use_scale_handles(
+    <span class="k">const</span> <a href="../gizmo-controller.html">handle_view</a> &amp;view,
+    <a href="../theme-applier.html#symbol-ui-gizmo-highlight">gizmo_highlight</a> highlight,
+    <span class="k">bool</span> locked,
+    <span class="k">bool</span> snapping,
+    <span class="k">bool</span> reachable,
+    <span class="k">bool</span> pressed);</code></pre></div>
+
+<p>Finds, takes, and draws the Scale tool&#x27;s handles; returns what the drag scales the selection by since the last frame.</p>
 
 <!-- doc-content:notes:start -->
 

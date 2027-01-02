@@ -54,6 +54,7 @@ struct editor_user_settings
 <tr><td>public</td><td><code class="signature">recompile<wbr>Scripts<wbr>After<wbr>Ui</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">rotationForm</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"angles"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">same<wbr>Size<wbr>Icons</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">scaleLock</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">scene<wbr>Icon<wbr>Size</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">100</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">showOnPlay</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">smooth<wbr>View<wbr>Change</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
