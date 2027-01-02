@@ -112,9 +112,10 @@ class CONJURE_API particle_simulation
     <a href="../../core/types.html#symbol-u32">u32</a> owner,
     std::span&lt;<span class="k">const</span> <a href="particle-request.html">particle_request</a>&gt; calls = {},
     <a href="../../core/string-id/string-id.html">core::string_id</a> name = {},
-    <span class="k">bool</span> repeatingPreview = false);</code></pre></div>
+    <span class="k">bool</span> repeatingPreview = false,
+    <span class="k">const</span> <a href="../../core/uuid/uuid.html">core::uuid</a> &amp;object = {});</code></pre></div>
 
-<p>Save this tick&#x27;s pose. Admit requests first, then bursts, then births along the path.</p>
+<p>Save this tick&#x27;s pose. Admit requests first, then bursts, then births along the path. The warning about a full emitter names it with <code>name</code> and leads to <code>object</code>, its scene id.</p>
 
 #### `rewind` {#function-rewind}
 
