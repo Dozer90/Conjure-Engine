@@ -43,6 +43,7 @@ struct record_item
 <tr><td>public</td><td><code class="signature">text</code></td><td><code class="signature"><a href="../tokens.html#symbol-kit-colour-token">colour_token</a></code></td><td><code class="signature">colour_<wbr>token::<wbr>CLEAR</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">textLength</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">textOffset</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">textWhole</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
 </table>
 

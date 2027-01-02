@@ -61,6 +61,7 @@ class CONJURE_API modal_dialog final
 <tr><td>private</td><td><code class="signature">mOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPrompt</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPromptKey</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mTitle</code></td><td><code class="signature"><a href="../layout/kit-rect.html">rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Topmost<wbr>Before</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWarning</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 </tbody>
@@ -81,7 +82,7 @@ class CONJURE_API modal_dialog final
 <div class="function-declaration" id="function-buttons-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../popups.html#symbol-kit-dialog-choice">dialog_choice</a> buttons(
     <span class="k">const</span> <a href="kit-dialog-buttons.html">dialog_buttons</a> &amp;row);</code></pre></div>
 
-<p>The dialog&#x27;s note as the body&#x27;s last line, when it has one, and the button row, <code>DIALOG_PADDING</code> below the body: kit buttons keyed &quot;confirm&quot;, &quot;extra&quot;, &quot;alternative&quot;, and &quot;cancel&quot;. Returns the button pressed, or <code>CONFIRM</code> on Enter (when the default button is enabled and not destructive; <code>ALTERNATIVE</code> when that is the safe primary action beside a destructive one) and <code>CANCEL</code> on Escape, as long as the dialog has the keyboard and nothing was open above it when the frame began: Enter on another item the keyboard focused (a button of the row or of the body) presses that one instead, Enter or Escape that a field being edited takes ends the edit (Enter commits it and then confirms; Escape only cancels the edit), and the key that opened the dialog or closed a popup above it does nothing more. <code>NONE</code> when nothing happened. The dialog stays open: the caller closes it once it acted on the choice.</p>
+<p>The dialog&#x27;s note as the body&#x27;s last line, when it has one, and the button row, <code>DIALOG_PADDING</code> below the body: kit buttons keyed &quot;confirm&quot;, &quot;extra&quot;, &quot;alternative&quot;, and &quot;cancel&quot;. Returns the button pressed, or <code>CONFIRM</code> on Enter (when the default button is enabled and not destructive; <code>ALTERNATIVE</code> when that is the safe primary action beside a destructive one) and <code>CANCEL</code> on Escape, as long as the dialog has the keyboard and nothing was open above it when the frame began: Enter on another item the keyboard focused (a button of the row or of the body) presses that one instead, Enter or Escape that a field being edited takes ends the edit (Enter commits it and then confirms; Escape only cancels the edit), and the key that opened the dialog or closed a popup above it does nothing more. <code>NONE</code> when nothing happened. A row with a way out (its cancel button, or the only button it has) also puts a button with a cross at the right end of the title. It reports <code>CANCEL</code>, as Escape does. A dialog that needs one of several answers has none. The dialog stays open: the caller closes it once it acted on the choice.</p>
 
 #### `close` {#function-close}
 
@@ -111,6 +112,13 @@ class CONJURE_API modal_dialog final
     <span class="k">bool</span> guarded = false);</code></pre></div>
 
 <p>A prompt&#x27;s short name with an optional icon in its colour before it. <code>guarded</code> keeps Enter from pressing any button but the one that closes the dialog; Space and a click press the others.</p>
+
+#### `title_row` {#function-title-row}
+
+<div class="function-declaration" id="function-title-row-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../layout/kit-rect.html">rect</a> title_row(
+    <a href="../../../../engine/core/types.html#symbol-f32">f32</a> height);</code></pre></div>
+
+<p>A title row <code>height</code> tall that the caller fills itself, in place of <code><a href="#function-title-1">title</a>()</code>: its rectangle, up to the button that closes the dialog.</p>
 
 <!-- doc-content:notes:start -->
 

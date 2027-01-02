@@ -126,10 +126,10 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mSceneToken</code></td><td><code class="signature"><a href="../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">core::<wbr>uuid::<wbr>generate()</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScreenshots</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../screenshot-service/screenshot-service.html">screenshot_<wbr>service</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Compile<wbr>Token</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">void</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mScriptDrag</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../editor-context.html">ui::<wbr>script_<wbr>attachment</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mScriptDrag</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../editor-context.html">script_<wbr>attachment</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Prompt</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../editor-context.html">script_<wbr>move_<wbr>offer</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Move<wbr>Prompt<wbr>Enabled</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Request</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../editor-context.html">ui::<wbr>script_<wbr>attachment</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Request</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../editor-context.html">script_<wbr>attachment</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScripts</code></td><td><code class="signature"><a href="../editor-context.html">script_build</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSelection</code></td><td><code class="signature"><a href="../selection-set/selection-set.html">selection_set</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -858,7 +858,7 @@ class CONJURE_API editor_context
 
 #### `script_drag` {#function-script-drag}
 
-<div class="function-declaration" id="function-script-drag-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;<a href="../editor-context.html">ui::script_attachment</a>&gt; &amp;script_drag() <span class="k">noexcept</span>;</code></pre></div>
+<div class="function-declaration" id="function-script-drag-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;<a href="../editor-context.html">script_attachment</a>&gt; &amp;script_drag() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The document, selection and source at the start of a script drag.</p>
 
@@ -870,7 +870,7 @@ class CONJURE_API editor_context
 
 #### `script_request` {#function-script-request}
 
-<div class="function-declaration" id="function-script-request-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;<a href="../editor-context.html">ui::script_attachment</a>&gt; &amp;script_request() <span class="k">noexcept</span>;</code></pre></div>
+<div class="function-declaration" id="function-script-request-1"><pre><code>[[<span class="na">nodiscard</span>]] std::shared_ptr&lt;<a href="../editor-context.html">script_attachment</a>&gt; &amp;script_request() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>A script choice or refusal waiting for the workspace to show its prompt.</p>
 

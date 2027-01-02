@@ -298,7 +298,8 @@ class CONJURE_API painter final
 #### `record_text` {#function-record-text}
 
 <div class="function-declaration" id="function-record-text-1"><pre><code><span class="k">void</span> record_text(
-    std::string_view text) <span class="k">const</span>;</code></pre></div>
+    std::string_view text,
+    <span class="k">bool</span> whole) <span class="k">const</span>;</code></pre></div>
 
 #### `usable` {#function-usable}
 

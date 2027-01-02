@@ -120,10 +120,11 @@ The commands an inspect-only session runs (flag `read_only`):
 `asset.importers`, `asset.info`, `asset.list`, `component.expect`, `component.get`, `component.list`,
 `console.read`, `editor.schema`, `editor.state`, `editor.wait_frames`, `entity.bounds`, `entity.copy`,
 `entity.find`, `entity.get`, `history.list`, `module.list`, `physics.overlap_sphere`, `physics.raycast`,
-`play.state`, `profiler.frame_stats`, `project.info`, `project.list_scenes`, `project.trust_state`,
-`reflection.asset_types`, `reflection.components`, `reflection.type`, `render.resolved_settings`,
-`scene.get_hierarchy`, `scene.info`, `scene.query`, `script.list`, `script.read`, `selection.get`, `session.hello`,
-`session.ping`, `session.subscribe`, `ui.get`, `view.debug_view`, `view.get_camera`, `view.mode`, `view.pick`
+`play.state`, `prefab.changes`, `profiler.frame_stats`, `project.info`, `project.list_scenes`,
+`project.trust_state`, `reflection.asset_types`, `reflection.components`, `reflection.type`,
+`render.resolved_settings`, `scene.get_hierarchy`, `scene.info`, `scene.query`, `script.list`, `script.read`,
+`selection.get`, `session.hello`, `session.ping`, `session.subscribe`, `ui.get`, `view.debug_view`,
+`view.get_camera`, `view.mode`, `view.pick`
 <!-- END GENERATED read-only -->
 
 ### 1.2 Projects must be trusted before they open
@@ -378,7 +379,7 @@ The commands that change the project's files (flag `on_disk`):
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->
-## 5. Catalogue (148 commands)
+## 5. Catalogue (149 commands)
 
 | Group | Commands |
 |---|---|
@@ -392,7 +393,7 @@ The commands that change the project's files (flag `on_disk`):
 | module | `build`, `discover`, `list`, `load`, `reload`, `unload` |
 | physics | `overlap_sphere`, `raycast` |
 | play | `pause`, `persist`, `persisted`, `resume`, `start`, `state`, `step`, `stop`, `unpersist` |
-| prefab | `apply`, `close`, `create`, `instantiate`, `open`, `restore_files`, `revert`, `save`, `unpack` |
+| prefab | `apply`, `changes`, `close`, `create`, `instantiate`, `open`, `restore_files`, `revert`, `save`, `unpack` |
 | profiler | `frame_stats` |
 | project | `cancel_export`, `close`, `create`, `export`, `info`, `list_scenes`, `move_scripts`, `open`, `revoke_trust`, `save`, `set_settings`, `trust`, `trust_state` |
 | reflection | `asset_types`, `components`, `type` |

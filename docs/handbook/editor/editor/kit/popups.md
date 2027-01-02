@@ -168,7 +168,7 @@ class layout_host;
 
 <div class="function-declaration" id="function-kit-measure-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> measure( <span class="k">const</span> <a href="popups/kit-menu-item-props.html">menu_item_props</a> &amp;props, <span class="k">const</span> <a href="paint/kit-text-metrics.html">text_metrics</a> &amp;metrics, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens );</code></pre></div>
 
-<p>A menu item&#x27;s natural size: <code>menu_row_width</code> with its own columns (an icon column when it has an icon, a mark column when checked) and its shortcut, or its detail without one, by <code>CONTROL_TINY</code>. Pure.</p>
+<p>A menu item&#x27;s natural size: <code>menu_row_width</code> with its own columns (an icon column when it has an icon and is not nested, a mark column when checked) and its shortcut, or its detail without one, by <code>CONTROL_TINY</code>. Pure.</p>
 
 <div class="function-declaration" id="function-kit-measure-3"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> measure( <span class="k">const</span> <a href="popups/kit-list-row.html">list_row</a> &amp;row, <span class="k">const</span> <a href="paint/kit-text-metrics.html">text_metrics</a> &amp;metrics, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens );</code></pre></div>
 
@@ -244,6 +244,12 @@ class layout_host;
 
 <p>A popup constant (the values above, given at 100 %) in pixels at the tokens&#x27; scale, rounded to whole pixels.</p>
 
+#### `kit::prompt_close_room` {#function-kit-prompt-close-room}
+
+<div class="function-declaration" id="function-kit-prompt-close-room-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a> prompt_close_room(<span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens);</code></pre></div>
+
+<p>The room at the right end of a prompt&#x27;s title that the button which closes the prompt takes, with the gap before it, at the tokens&#x27; scale. What a prompt draws beside its title ends before it. Pure.</p>
+
 #### `kit::prompt_form_row` {#function-kit-prompt-form-row}
 
 <div class="function-declaration" id="function-kit-prompt-form-row-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> prompt_form_row(std::string_view name, <span class="k">bool</span> first);</code></pre></div>
@@ -252,9 +258,9 @@ class layout_host;
 
 #### `kit::prompt_heading` {#function-kit-prompt-heading}
 
-<div class="function-declaration" id="function-kit-prompt-heading-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> prompt_heading(std::string_view key, std::string_view text);</code></pre></div>
+<div class="function-declaration" id="function-kit-prompt-heading-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> prompt_heading(std::string_view key, std::string_view text, <span class="k">bool</span> closable);</code></pre></div>
 
-<p>A heading inside a prompt-style panel, drawn the same way as a prompt&#x27;s title.</p>
+<p>A heading inside a prompt-style panel, drawn the same way as a prompt&#x27;s title. <code>closable</code> puts the button that closes a prompt at its right end. Returns whether that was pressed.</p>
 
 #### `kit::prompt_size` {#function-kit-prompt-size}
 
@@ -282,7 +288,7 @@ class layout_host;
 
 <div class="function-declaration" id="function-kit-tooltip-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">bool</span> tooltip(std::string_view text);</code></pre></div>
 
-<p>Shows <code>text</code> in a tooltip while the pointer rests on the widget submitted last (ImGui&#x27;s last item), also when it is disabled: a <code>CAPTION</code> label on the <code>POPUP</code> surface inside a <code>POPUP_LINE</code> edge (<code>show_tooltip</code>). Nothing for an empty text, without a current kit context, or while the widget is not hovered. Returns whether the tooltip was shown this frame.</p>
+<p>Shows <code>text</code> in a tooltip while the pointer rests on the widget submitted last (ImGui&#x27;s last item), also when it is disabled: a <code>CAPTION</code> label on the <code>POPUP</code> surface inside a <code>POPUP_LINE</code> edge (<code>show_tooltip</code>). Nothing for an empty text, without a current kit context, or while the widget is not hovered. Nothing either for the very text the widget shows, unless that is cut: a tooltip adds something. Returns whether the tooltip was shown this frame.</p>
 
 #### `kit::tooltip_due` {#function-kit-tooltip-due}
 

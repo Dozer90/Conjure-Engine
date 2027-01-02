@@ -940,6 +940,7 @@ nav:
                   - "archive_component": handbook/engine/ecs/entity-archive/archive-component.md
                   - "archive_entry": handbook/engine/ecs/entity-archive/archive-entry.md
                   - "archive_options": handbook/engine/ecs/entity-archive/archive-options.md
+                  - "component_payload": handbook/engine/ecs/entity-archive/component-payload.md
                   - "entity_archive": handbook/engine/ecs/entity-archive/entity-archive.md
               - "entity_handle.h":
                   - handbook/engine/ecs/entity-handle.md
@@ -1570,6 +1571,7 @@ nav:
                   - "transform_dirty": handbook/engine/scene/components/transform-dirty.md
                   - "transform_state": handbook/engine/scene/components/transform-state.md
                   - "world_transform": handbook/engine/scene/components/world-transform.md
+              - "entity_label.h": handbook/engine/scene/entity-label.md
               - "guid_index.h":
                   - handbook/engine/scene/guid-index.md
                   - "guid_index": handbook/engine/scene/guid-index/guid-index.md
