@@ -1042,11 +1042,12 @@ script_entry_id script_runtime::add_entry(ecs::entity entity, script_entry entry
                 deferred_commands().add<script_component>(entity, script_component{pending});
                 mPendingLockedSets.insert_or_assign(entity, pending);
             }
-            return mStore.add_entry(pending, std::move(entryValue));
+            return mStore.add_entry(pending, std::move(entryValue), mWorld);
         }
         core::result<script_component *> added = mWorld->add<script_component>(entity);
         if (!added.has_value()) {
-            CONJURE_LOG_WARN(LOG_SCRIPTING, "add_script: no script_component on {}: {}", entity, added.get_error());
+            CONJURE_LOG_WARN(LOG_SCRIPTING, "add_script: no script_component on {}: {}",
+              ecs::message_label(*mWorld, entity), added.get_error());
             return {};
         }
         component = added.value();
@@ -1055,7 +1056,7 @@ script_entry_id script_runtime::add_entry(ecs::entity entity, script_entry entry
         component->setHandle = mStore.create_set(entity);
     }
 
-    const script_entry_id id = mStore.add_entry(component->setHandle, std::move(entryValue));
+    const script_entry_id id = mStore.add_entry(component->setHandle, std::move(entryValue), mWorld);
     if (!id.is_valid()) {
         return {};
     }
@@ -2730,21 +2731,25 @@ void script_runtime::settle_deferred_reservations() {
                 if (script_set::contains_class(existing->entries, entryValue.classHash)) {
                     const auto *type = mClasses.find(entryValue.classHash);
                     const auto name = entity_name(entity);
+                    core::log_label object = ecs::message_label(*mWorld, entity);
+                    if (!name.empty()) {
+                        object.text = name;
+                    }
                     const auto script = type != nullptr ? type->fullName : entryValue.className;
                     CONJURE_LOG_ERROR(
                       LOG_SCRIPTING,
                       "'{}' already has the script '{}'. The staged script was dropped.",
-                      name.empty() ? std::format("{}", entity) : std::string(name),
+                      object,
                       script.empty() ? std::format("{:#018x}", entryValue.classHash) : script
                     );
                     continue;
                 }
-                const script_entry_id id = mStore.add_entry(component->setHandle, std::move(entryValue));
+                const script_entry_id id = mStore.add_entry(component->setHandle, std::move(entryValue), mWorld);
                 if (!id.is_valid()) {
                     CONJURE_LOG_WARN(
                       LOG_SCRIPTING,
                       "add_script on {}: its set reached {} scripts at the flush; a staged script was dropped",
-                      entity,
+                      ecs::message_label(*mWorld, entity),
                       MAX_SCRIPTS_PER_ENTITY
                     );
                     continue;
@@ -2788,7 +2793,7 @@ script_entry_id script_runtime::stage_reserved_script(
             return {};
         }
     }
-    const script_entry_id id = mStore.add_entry(reservation.scriptSet, std::move(entryValue));
+    const script_entry_id id = mStore.add_entry(reservation.scriptSet, std::move(entryValue), mWorld);
     if (!id.is_valid()) {
         return {};
     }
@@ -2844,11 +2849,13 @@ void script_runtime::warn_missing_class_once(const script_entry &entryValue, ecs
         return;
     }
     mWarnedMissingClasses.push_back(entryValue.classHash);
-    const std::string_view object = entity_name(owner);
+    const std::string_view name = entity_name(owner);
+    core::log_label object = mWorld != nullptr ? ecs::message_label(*mWorld, owner) : core::log_label{};
+    object.text = name.empty() ? "unnamed object" : name;
     CONJURE_LOG_WARN(
       LOG_SCRIPTING,
       "On '{}', script class {} is not in the loaded assembly. Its saved values are kept until it returns.",
-      object.empty() ? "unnamed object" : object,
+      object,
       entryValue.className.empty() ? std::format("{:#018x}", entryValue.classHash)
                                    : std::format("'{}'", entryValue.className)
     );
@@ -2857,24 +2864,28 @@ void script_runtime::warn_missing_class_once(const script_entry &entryValue, ecs
 void script_runtime::log_faulted(i32 slot, script_callback callback, const script_entry &entryValue) const {
     const script_class_info *info = mClasses.find(entryValue.classHash);
     const std::string_view className = info == nullptr ? std::string_view("?") : std::string_view(info->fullName);
+    const std::optional<script_entry_id> id = mStore.resolve_slot(slot);
+    const script_set *set = id.has_value() ? mStore.find(id->setHandle) : nullptr;
+    const core::log_label owner = set != nullptr && mWorld != nullptr ? ecs::message_label(*mWorld, set->owner) :
+      core::log_label{.text = "?"};
     if (callback == script_callback::CREATE || callback == script_callback::RELOAD) {
         // The managed guard disables every callback of an instance whose OnCreate or OnReload threw, on the
         // first fault.
         CONJURE_LOG_WARN(
           LOG_SCRIPTING,
-          "{} of '{}' (slot {}) threw: every callback of the instance is disabled",
+          "{} of '{}' on entity {} threw: every callback of the instance is disabled",
           callback == script_callback::CREATE ? std::string_view("OnCreate") : std::string_view("OnReload"),
           className,
-          slot
+          owner
         );
         return;
     }
     CONJURE_LOG_WARN(
       LOG_SCRIPTING,
-      "{} of '{}' (slot {}) disabled after three consecutive faults",
+      "{} of '{}' on entity {} disabled after three consecutive faults",
       to_string(callback),
       className,
-      slot
+      owner
     );
 }
 
@@ -2992,13 +3003,18 @@ namespace {
             if (script_set::contains_class(parsed, classHash)) {
                 if (std::ranges::find(warned, classHash) == warned.end()) {
                     warned[warningCount++] = classHash;
-                    const auto owner = ecs::reading_archive_components()["conjure.scene.name"]["value"].as_string();
+                    const core::json::value &components = ecs::reading_archive_components();
+                    const auto owner = components["conjure.scene.name"]["value"].as_string();
+                    const auto id = core::uuid::parse(components["conjure.scene.guid"]["value"].as_string());
                     const auto &first = *std::ranges::find(parsed, classHash, &script_entry::classHash);
                     const auto name = nameHash == classHash ? className : std::string_view(first.className);
                     CONJURE_LOG_WARN(
                       LOG_SCRIPTING,
                       "'{}' has the script '{}' more than once. Only the first copy was loaded.",
-                      owner.empty() ? "<unnamed>" : owner,
+                      core::log_label{
+                        .text = std::string(owner.empty() ? "<unnamed>" : owner),
+                        .subject = {id.value_or(core::uuid{})},
+                      },
                       name.empty() ? std::format("{:#018x}", classHash) : std::string(name)
                     );
                 }

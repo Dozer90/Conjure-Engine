@@ -5,6 +5,7 @@
 #include "scene/scene_loader.h"
 
 #include "conjure/scene/components.h"
+#include "conjure/scene/entity_label.h"
 #include "conjure/scene/log_category.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/scene_serializer.h"
@@ -66,6 +67,7 @@ core::result<void> register_components(ecs::component_registry &registry) {
     constexpr component_flags TRANSIENT = component_flags::TRANSIENT;
     constexpr component_flags HIDDEN = component_flags::TRANSIENT | component_flags::EDITOR_HIDDEN;
 
+    registry.set_labels({.live = &label_of, .stored = &stored_label_of});
     CONJURE_TRY(registry.register_component<parent>());
     CONJURE_TRY(registry.register_component<children>(TRANSIENT));
     CONJURE_TRY(registry.register_component<local_transform>(ecs::component_flags::NONE, "Entity"));

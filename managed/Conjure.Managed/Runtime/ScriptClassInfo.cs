@@ -439,9 +439,10 @@ internal readonly ref struct ScriptCall
             return;
         }
         caller.ReportedParentWrite = true;
+        string name = entity.Name;
         NativeBridge.Log(
             LogLevel.Warn,
-            caller.FullName + " wrote the Parent component of entity " + entity
+            caller.FullName + " wrote the Parent component of entity " + entity + (name.Length == 0 ? "" : $" ({name})")
                 + ". To parent entities, use Transform.SetParent(parent, keepWorld, index)."
         );
     }

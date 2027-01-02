@@ -2425,6 +2425,51 @@ TEST_SUITE("editor/kit/views") {
         CHECK(items_of(frame, widget_kind::LOG_ROW)[1].fill == colour_token::CLEAR);
     }
 
+    TEST_CASE("list_view - #554 a selected log line reads in one ink, and its note stands at its end") {
+        kit_test::kit_test_frame frame;
+        // The bundled fonts, so the texts' glyphs are drawn.
+        const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
+        CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(kit_test::builtin("Midnight"), 1.0f, folders));
+        list_fixture list = resizable_log(600.0f);
+        constexpr std::string_view LONG = "a message that reaches far past the end of this row, whatever its font is";
+        list.lines.assign(2, log_line{"12:02:41.118", "physics", LONG, core::log_level::ERR});
+        list.lines[1].selected = true;
+        for (log_line &line : list.lines) {
+            line.pressable = true;
+        }
+        const std::function<void()> body = [&] {
+            list.draw();
+        };
+        frames(frame, body, 2);
+        std::vector<record_item> rows = items_of(frame, widget_kind::LOG_ROW);
+        REQUIRE(rows.size() == 2);
+        CHECK(rows[0].text == colour_token::ERR);
+        CHECK(rows[1].text == colour_token::ACCENT_TEXT);
+        CHECK(rows[1].fill == colour_token::ACCENT_SOFT);
+        const ImDrawList &drawn = *view_window(frame, "log")->DrawList;
+        for (const colour_token quiet : {colour_token::FAINT, colour_token::ERR, colour_token::MUTED}) {
+            CAPTURE(to_string(quiet));
+            CHECK(bounds_in(drawn, colour_of(frame, quiet), rows[0].bounds).has_value());
+            CHECK_FALSE(bounds_in(drawn, colour_of(frame, quiet), rows[1].bounds).has_value());
+        }
+        // The note takes its room from the message, at the row's end.
+        const auto message = bounds_in(drawn, colour_of(frame, colour_token::ERR), rows[0].bounds);
+        list.lines[0].note = "Not in this scene";
+        frames(frame, body, 2);
+        rows = items_of(frame, widget_kind::LOG_ROW);
+        CHECK(frame.kit().record().text_of(rows[0]).find("Not in this scene") != std::string_view::npos);
+        const ImDrawList &noted = *view_window(frame, "log")->DrawList;
+        const auto shorter = bounds_in(noted, colour_of(frame, colour_token::ERR), rows[0].bounds);
+        const auto note = bounds_in(noted, colour_of(frame, colour_token::STRONG), rows[0].bounds);
+        REQUIRE(message.has_value());
+        REQUIRE(shorter.has_value());
+        REQUIRE(note.has_value());
+        CHECK(shorter->max.x < note->min.x);
+        // Clear of the overlay scrollbar.
+        CHECK(note->max.x < rows[0].bounds.max.x - 18.0f);
+        CHECK(note->max.x > message->max.x - 24.0f);
+    }
+
     TEST_CASE("list_view - follow keeps the view at its bottom as lines are added, until the user scrolls up") {
         kit_test::kit_test_frame frame;
         list_fixture list;

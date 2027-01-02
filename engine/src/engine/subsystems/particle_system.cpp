@@ -191,10 +191,12 @@ void particle_system::step(ecs::system_context &context, const scene::scene &act
         }
         const auto pose = scene::compute_world_transform(active, entry->owner);
         const auto *named = world.get<scene::name>(entry->owner);
+        const auto *id = world.get<scene::guid>(entry->owner);
         // Include spare world slots so the warning distinguishes a local limit from a world limit.
         entry->simulation.emit(
           pose, entry->granted + available, entry->pending, entry->owner.index, entry->calls,
-          named != nullptr ? named->value : core::string_id{}
+          named != nullptr ? named->value : core::string_id{}, false,
+          id != nullptr ? id->value : core::uuid{}
         );
         entry->active = false;
         entry->pending = 0;

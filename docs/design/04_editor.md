@@ -311,7 +311,9 @@ above 4096 entities), then keeps rows with a matching descendant. `selection_set
 ### 2.6 Console buffer
 
 `console_buffer` is a fixed ring (65,536 entries, 16 MiB text) fed by a `core::log::sink` registered
-at startup. Entries: `{seq, frame, level, category string_id, text offset/length}`. Both the console
+at startup. Entries: `{seq, frame, level, category string_id, text offset/length, subject}`. The subject is the
+scene id of the object the message is about (`core::log_subject`, #554), which the log macros take from a
+`core::log_label` among the message's arguments; `scene::label_of` makes one. Both the console
 panel and the `log` event / `console.read` command read from it on the main thread. The sink is
 called from any thread, so the ring is guarded by a `std::mutex` (writes are a memcpy; the lock is
 never held across allocation).
@@ -1932,6 +1934,12 @@ As built (2026-12-28), what the first games asked for:
   Portrait and Landscape ticks. The full model and orientation identify each choice even when dimensions coincide.
 - **Console** (#489). Levels is a list of check boxes, Info and above at first. Group duplicates, on at first, shows
   equal lines as one with a count, at the place of the latest. Both are kept per user; the category filter is not.
+  A click selects a row and Ctrl+C copies its message. A double click leads to what the message is about (#554,
+  `core/message_target`): its subject first, then an object its text names by number and name ("entity 2:1
+  (Sphere)"), then a file or folder it names by path. An object is selected and framed in the Scene view, a file shown
+  in Assets, and neither is an Undo step. The number in a text is good until the scene is built anew; after that the
+  name finds the object if only one has it. A row whose object or file is gone says so at its end until the next
+  click. Over an open prefab, a scene's object waits for Back.
 - **AI Session** (#498; `panels/session_actions`). One row for each request with its time, what it does, to what, and
   how it ended. A row opens to the command and its reply as JSON, each with Copy, and a batch to its commands. The
   newest 500 are kept. The footer says whether the server runs, its port, and the number of agents.

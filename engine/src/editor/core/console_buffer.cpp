@@ -44,7 +44,7 @@ namespace conjure::editor {
             void write(const core::log_message &message) override {
                 const std::lock_guard<std::mutex> lock(mMutex);
                 if (mOwner != nullptr) {
-                    mOwner->push(message.level, message.category, message.text, message.timestamp);
+                    mOwner->push(message.level, message.category, message.text, message.timestamp, message.subject);
                 }
             }
 
@@ -74,10 +74,11 @@ namespace conjure::editor {
       core::log_level level,
       std::string_view category,
       std::string_view text,
-      std::chrono::system_clock::time_point time
+      std::chrono::system_clock::time_point time,
+      const core::log_subject &subject
     ) {
         const std::lock_guard<std::mutex> lock(mMutex);
-        push_locked(level, category, text, time);
+        push_locked(level, category, text, time, subject);
     }
 
     void console_buffer::install_sink() {
@@ -126,6 +127,7 @@ namespace conjure::editor {
             record.level = item.level;
             record.category = std::string(category);
             record.text = std::string(text_at(item.textOffset + item.categoryLength, item.textLength));
+            record.subject = item.subject;
             records.push_back(std::move(record));
         };
         if (!query.newest) {
@@ -180,6 +182,7 @@ namespace conjure::editor {
         out.level = item.level;
         out.category.assign(text_at(item.textOffset, item.categoryLength));
         out.text.assign(text_at(item.textOffset + item.categoryLength, item.textLength));
+        out.subject = item.subject;
         return true;
     }
 
@@ -215,7 +218,8 @@ namespace conjure::editor {
       core::log_level level,
       std::string_view category,
       std::string_view text,
-      std::chrono::system_clock::time_point time
+      std::chrono::system_clock::time_point time,
+      const core::log_subject &subject
     ) {
         if (level == core::log_level::WARN || level == core::log_level::ERR || level == core::log_level::FATAL) {
             ++mWarnings;
@@ -279,6 +283,7 @@ namespace conjure::editor {
         added.textLength = static_cast<u32>(text.size());
         added.categoryLength = static_cast<u32>(category.size());
         added.level = level;
+        added.subject = subject;
         mEntries[mEntryHead] = added;
         mEntryHead = (mEntryHead + 1) % entryCapacity;
         if (mEntryCount < entryCapacity) {

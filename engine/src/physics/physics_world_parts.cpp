@@ -626,7 +626,8 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
         return {.hasCollider = true, .pendingAsset = true};
     }
     if (!queryOnly && group.load.failed != 0 && group.failedWarning != group.load.failed) {
-        CONJURE_LOG_WARN(LOG_PHYSICS, "body {}: skipped unavailable collision asset", input.entity);
+        CONJURE_LOG_WARN(LOG_PHYSICS, "body {}: skipped unavailable collision asset",
+          scene::label_of(*world, input.entity));
     }
     group.failedWarning = group.load.failed;
     auto result = build_piece(available(input, group.load), group.geometry, shapes);
@@ -676,7 +677,8 @@ shape_build_result physics_world::state::body_shape(const shape_build_input &inp
         part.shearWarning = plan.unscaled;
         part.invalidWarning = plan.invalid;
         if (!queryOnly && part.load.failed != 0 && part.failedWarning != part.load.failed) {
-            CONJURE_LOG_WARN(LOG_PHYSICS, "body {}: child {} skipped unavailable collision asset", plan.owner, entity);
+            CONJURE_LOG_WARN(LOG_PHYSICS, "body {}: child {} skipped unavailable collision asset",
+              scene::label_of(*world, plan.owner), scene::label_of(*world, entity));
         }
         part.failedWarning = part.load.failed;
         if (plan.invalid) {
