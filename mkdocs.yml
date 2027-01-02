@@ -1588,6 +1588,10 @@ nav:
               - "prefab_nested.h":
                   - handbook/engine/scene/prefab-nested.md
                   - "brought_scene": handbook/engine/scene/prefab-nested/brought-scene.md
+                  - "compared_part": handbook/engine/scene/prefab-nested/compared-part.md
+                  - "comparison_link": handbook/engine/scene/prefab-nested/comparison-link.md
+                  - "copy_change": handbook/engine/scene/prefab-nested/copy-change.md
+                  - "copy_comparison": handbook/engine/scene/prefab-nested/copy-comparison.md
                   - "file_change": handbook/engine/scene/prefab-nested/file-change.md
                   - "file_entity": handbook/engine/scene/prefab-nested/file-entity.md
                   - "file_instance": handbook/engine/scene/prefab-nested/file-instance.md
@@ -1602,6 +1606,7 @@ nav:
                   - "numbered_reference": handbook/engine/scene/prefab-nested/numbered-reference.md
                   - "old_name": handbook/engine/scene/prefab-nested/old-name.md
                   - "older_match": handbook/engine/scene/prefab-nested/older-match.md
+                  - "part_difference": handbook/engine/scene/prefab-nested/part-difference.md
                   - "part_place": handbook/engine/scene/prefab-nested/part-place.md
                   - "planned_prefab": handbook/engine/scene/prefab-nested/planned-prefab.md
                   - "prefab_draft": handbook/engine/scene/prefab-nested/prefab-draft.md
@@ -2151,7 +2156,6 @@ nav:
               - "editor_workspace.h":
                   - handbook/editor/editor/ui/editor-workspace.md
                   - "ui::editor_workspace": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace.md
-                  - "ui::editor_workspace::attach_target": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-attach-target.md
                   - "ui::editor_workspace::panel_instance": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-panel-instance.md
                   - "ui::editor_workspace::pending_action": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-pending-action.md
                   - "ui::editor_workspace::play_front": handbook/editor/editor/ui/editor-workspace/ui-editor-workspace-play-front.md

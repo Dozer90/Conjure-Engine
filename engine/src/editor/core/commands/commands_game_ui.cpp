@@ -84,9 +84,9 @@ namespace conjure::editor::support {
         [[nodiscard]] core::result<std::string> document_path_argument(const core::json::value &args) {
             CONJURE_TRY_ASSIGN(const std::string_view text, require_string(args, "path"));
             CONJURE_TRY_ASSIGN(const std::string path, checked_asset_path(text));
-            if (!core::str::ends_with(path, ui::UI_DOCUMENT_EXTENSION)) {
+            if (!core::str::ends_with(path, conjure::ui::UI_DOCUMENT_EXTENSION)) {
                 return invalid_args(
-                  std::format("args.path: '{}' is not a UI document ({})", text, ui::UI_DOCUMENT_EXTENSION)
+                  std::format("args.path: '{}' is not a UI document ({})", text, conjure::ui::UI_DOCUMENT_EXTENSION)
                 );
             }
             return path;
@@ -100,9 +100,9 @@ namespace conjure::editor::support {
             };
         }
 
-        [[nodiscard]] core::json::document diagnostics_json(std::span<const ui::ui_diagnostic> diagnostics) {
+        [[nodiscard]] core::json::document diagnostics_json(std::span<const conjure::ui::ui_diagnostic> diagnostics) {
             core::json::document list = core::json::document::array();
-            for (const ui::ui_diagnostic &diagnostic : diagnostics) {
+            for (const conjure::ui::ui_diagnostic &diagnostic : diagnostics) {
                 list.push_back(core::json::object({
                   {"code", std::string_view(diagnostic.code)},
                   {"file", std::string_view(diagnostic.file)},
@@ -122,10 +122,10 @@ namespace conjure::editor::support {
         [[nodiscard]] core::error diagnostics_error(
           command_invocation &invocation,
           const core::error &failure,
-          std::span<const ui::ui_diagnostic> diagnostics
+          std::span<const conjure::ui::ui_diagnostic> diagnostics
         ) {
             invocation.errorDetails.set("diagnostics", diagnostics_json(diagnostics));
-            const bool taken = std::any_of(diagnostics.begin(), diagnostics.end(), [](const ui::ui_diagnostic &item) {
+            const bool taken = std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto &item) {
                 return item.code == editor::game_ui::CONTRACT_NAME_TAKEN;
             });
             const protocol_error_code code = taken ? CONTRACT_NAME_TAKEN_CODE : protocol_error_code::INVALID_ARGS;
@@ -175,7 +175,7 @@ namespace conjure::editor::support {
         /// </summary>
         [[nodiscard]] std::string pascal_case_stem(std::string_view assetPath) {
             std::string_view stem = core::vfs::path_utils::filename(assetPath);
-            stem = stem.substr(0, stem.size() - ui::UI_DOCUMENT_EXTENSION.size());
+            stem = stem.substr(0, stem.size() - conjure::ui::UI_DOCUMENT_EXTENSION.size());
             std::string name = {};
             bool upper = true;
             for (const char character : stem) {
@@ -202,7 +202,7 @@ namespace conjure::editor::support {
             for (const assets::asset_record &record : database.records()) {
                 const bool document = !record.is_sub_asset() && record.mountIndex < mounts.size() &&
                   mounts[record.mountIndex].name == UI_DOCUMENTS_MOUNT &&
-                  core::str::ends_with(record.relativePath, ui::UI_DOCUMENT_EXTENSION);
+                  core::str::ends_with(record.relativePath, conjure::ui::UI_DOCUMENT_EXTENSION);
                 if (!document) {
                     continue;
                 }
@@ -227,8 +227,8 @@ namespace conjure::editor::support {
 
         [[nodiscard]] std::string new_document_text(std::string_view kind, std::string_view contract) {
             const core::json::document document = core::json::object({
-              {"format", ui::UI_DOCUMENT_FORMAT},
-              {"version", ui::UI_DOCUMENT_VERSION},
+              {"format", conjure::ui::UI_DOCUMENT_FORMAT},
+              {"version", conjure::ui::UI_DOCUMENT_VERSION},
               {"kind", kind},
               {"nextNodeId", 2},
               {"nextMemberId", 1},
@@ -313,13 +313,13 @@ namespace conjure::editor::support {
             return std::string(reinterpret_cast<const char *>(bytes->data()), bytes->size());
         }
 
-        [[nodiscard]] core::result<ui::registry_document> check_registry(
+        [[nodiscard]] core::result<conjure::ui::registry_document> check_registry(
           command_invocation &invocation,
           std::string_view path,
           std::string_view text
         ) {
-            std::vector<ui::ui_diagnostic> diagnostics = {};
-            auto parsed = ui::parse_registry_document(text, diagnostics, path);
+            std::vector<conjure::ui::ui_diagnostic> diagnostics = {};
+            auto parsed = conjure::ui::parse_registry_document(text, diagnostics, path);
             if (!parsed.has_value()) {
                 return diagnostics_error(invocation, parsed.get_error(), diagnostics);
             }
@@ -418,7 +418,7 @@ namespace conjure::editor::support {
                     return invalid_args(std::format("'{}' must be a screen to open when the game starts.", start));
                 }
             }
-            std::vector<ui::ui_diagnostic> missing = {};
+            std::vector<conjure::ui::ui_diagnostic> missing = {};
             for (usize position = 0; position < after.instances.size(); ++position) {
                 const auto &asset = after.instances[position].asset;
                 if (entry.newScreen && asset == entry.asset) {
@@ -426,9 +426,9 @@ namespace conjure::editor::support {
                 }
                 const auto id = database.find_by_path(asset);
                 const auto record = id ? database.find(*id) : std::nullopt;
-                if (!record || record->importerId != ui::UI_DOCUMENT_IMPORTER_ID ||
+                if (!record || record->importerId != conjure::ui::UI_DOCUMENT_IMPORTER_ID ||
                   record->status == assets::asset_record_status::MISSING_SOURCE) {
-                    missing.push_back(ui::ui_diagnostic{
+                    missing.push_back(conjure::ui::ui_diagnostic{
                       .code = "UI_ASSET_NOT_FOUND",
                       .file = registry.path,
                       .pointer = std::format("/instances/{}/asset", position),
@@ -464,7 +464,7 @@ namespace conjure::editor::support {
                 return registry;
             }
             CONJURE_TRY(prepare_asset_write(context, registry.path));
-            if (!core::str::ends_with(registry.path, ui::UI_REGISTRY_EXTENSION)) {
+            if (!core::str::ends_with(registry.path, conjure::ui::UI_REGISTRY_EXTENSION)) {
                 return invalid_args("The UI registry needs a .uiregistry.json file.");
             }
             CONJURE_TRY_ASSIGN(const bool blocked, model_path_blocked(context, registry.path));
@@ -477,7 +477,7 @@ namespace conjure::editor::support {
                     return read_failure(registry.path, status.get_error());
                 }
                 CONJURE_TRY(prepare_asset_write(context, registry.path, asset_write_target::NEW_SOURCE));
-                registry.text = ui::write_registry_document(ui::registry_document{});
+                registry.text = conjure::ui::write_registry_document(conjure::ui::registry_document{});
                 registry.write = true;
             } else if (entry) {
                 CONJURE_TRY_ASSIGN(registry.text, ui_source_bytes(context, registry.path));
@@ -490,7 +490,8 @@ namespace conjure::editor::support {
             if (registry.previous) {
                 const auto id = session.database->find_by_path(registry.path);
                 const auto meta = assets::read_asset_meta(context.filesystem(), assets::meta_path_of(registry.path));
-                if (!id || !meta.has_value() || meta->id != *id || meta->importerId != ui::UI_REGISTRY_IMPORTER_ID) {
+                if (!id || !meta.has_value() || meta->id != *id ||
+                    meta->importerId != conjure::ui::UI_REGISTRY_IMPORTER_ID) {
                     return io_error(std::format("Reimport '{}' before editing its registrations.", registry.path));
                 }
                 registry.id = *id;
@@ -715,8 +716,8 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const open_project session, require_open_project(context));
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
             CONJURE_TRY_ASSIGN(std::string path, checked_asset_path(pathText));
-            if (!core::str::ends_with(path, ui::UI_DOCUMENT_EXTENSION)) {
-                path += ui::UI_DOCUMENT_EXTENSION;
+            if (!core::str::ends_with(path, conjure::ui::UI_DOCUMENT_EXTENSION)) {
+                path += conjure::ui::UI_DOCUMENT_EXTENSION;
             }
             CONJURE_TRY(prepare_asset_write(context, path, asset_write_target::NEW_SOURCE));
             CONJURE_TRY_ASSIGN(const std::string_view kind, require_string(invocation.args, "kind"));
@@ -729,8 +730,8 @@ namespace conjure::editor::support {
             const std::string stemName = pascal_case_stem(path);
             const std::string contract = std::string(string_or(invocation.args, "contract", stemName));
             const std::string text = new_document_text(kind, contract);
-            std::vector<ui::ui_diagnostic> diagnostics = {};
-            const core::result<ui::contract> checked = ui::parse_ui_contract(text, path, diagnostics);
+            std::vector<conjure::ui::ui_diagnostic> diagnostics = {};
+            const core::result<conjure::ui::contract> checked = conjure::ui::parse_ui_contract(text, path, diagnostics);
             if (!checked.has_value()) {
                 return diagnostics_error(invocation, checked.get_error(), diagnostics);
             }
@@ -1219,15 +1220,15 @@ namespace conjure::editor::support {
                 }
             }
             const std::string edited = document.to_string(true) + "\n";
-            std::vector<ui::ui_diagnostic> diagnostics = {};
-            const ui::ui_source_reader bases = editor::game_ui::document_reader(*session.database);
-            const core::result<ui::contract> contract =
-              ui::parse_ui_contract(edited, path, diagnostics, document_resolver(*session.database), bases);
+            std::vector<conjure::ui::ui_diagnostic> diagnostics = {};
+            const conjure::ui::ui_source_reader bases = editor::game_ui::document_reader(*session.database);
+            const core::result<conjure::ui::contract> contract =
+              conjure::ui::parse_ui_contract(edited, path, diagnostics, document_resolver(*session.database), bases);
             if (!contract.has_value()) {
                 return diagnostics_error(invocation, contract.get_error(), diagnostics);
             }
-            std::vector<ui::ui_diagnostic> ignored = {};
-            const core::result<ui::contract> before = ui::parse_ui_contract(text, path, ignored, {}, bases);
+            std::vector<conjure::ui::ui_diagnostic> ignored = {};
+            const auto before = conjure::ui::parse_ui_contract(text, path, ignored, {}, bases);
             const bool contractChanged = !before.has_value() || before.value().hash != contract.value().hash;
 
             CONJURE_TRY_ASSIGN(command_inverse undo, restore_request(context, path, text));
@@ -1543,7 +1544,7 @@ namespace conjure::editor::support {
               const generated_folder folder,
               find_generated_folder(project, std::string(editor::game_ui::GENERATED_UI_FOLDER))
             );
-            std::vector<ui::ui_diagnostic> diagnostics = {};
+            std::vector<conjure::ui::ui_diagnostic> diagnostics = {};
             const core::result<editor::game_ui::codegen_input> input =
               editor::game_ui::collect_project_sources(*project.database, *project.project, diagnostics);
             if (!input.has_value()) {
@@ -1627,8 +1628,8 @@ namespace conjure::editor::support {
             return view;
         }
         CONJURE_TRY_ASSIGN(const auto text, ui_source_bytes(context, path));
-        std::vector<ui::ui_diagnostic> diagnostics = {};
-        CONJURE_TRY_ASSIGN(const auto registry, ui::parse_registry_document(text, diagnostics, path));
+        std::vector<conjure::ui::ui_diagnostic> diagnostics = {};
+        CONJURE_TRY_ASSIGN(const auto registry, conjure::ui::parse_registry_document(text, diagnostics, path));
         view.revision = revision_of(text);
         view.startScreen = registry.startScreen;
         for (const auto &entry : registry.instances) {
@@ -1639,7 +1640,7 @@ namespace conjure::editor::support {
                 if (view.missing.empty()) {
                     view.missing = entry.name;
                 }
-            } else if (record->importerId == ui::UI_DOCUMENT_IMPORTER_ID &&
+            } else if (record->importerId == conjure::ui::UI_DOCUMENT_IMPORTER_ID &&
               is_ui_screen(context, entry.asset)) {
                 view.screens.push_back(entry.name);
             }
@@ -1655,7 +1656,7 @@ namespace conjure::editor::support {
             return false;
         }
         const auto folder = find_generated_folder(*project, std::string(game_ui::GENERATED_UI_FOLDER));
-        std::vector<ui::ui_diagnostic> diagnostics = {};
+        std::vector<conjure::ui::ui_diagnostic> diagnostics = {};
         const auto input = game_ui::collect_project_sources(*project->database, *project->project, diagnostics);
         if (!folder.has_value() || !input.has_value()) {
             return false;

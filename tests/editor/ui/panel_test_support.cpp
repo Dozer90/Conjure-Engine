@@ -111,7 +111,8 @@ namespace editor_ui_test {
       conjure::editor::ui::imgui_frame_scope &scope,
       std::string_view uuid,
       const conjure::math::vec2 &point,
-      const conjure::math::vec2 &size
+      const conjure::math::vec2 &size,
+      const std::function<void(bool held)> &observe
     ) {
         namespace kit = conjure::editor::kit;
         const auto draw = [&](const conjure::math::vec2 &at, bool held) {
@@ -154,7 +155,13 @@ namespace editor_ui_test {
         draw(point, true);
         draw(point, true);
         REQUIRE(kit::dragged_tile() == uuid);
+        if (observe) {
+            observe(true);
+        }
         draw(point, false);
+        if (observe) {
+            observe(false);
+        }
         draw(point, false);
         draw(point, false);
         CHECK_FALSE(kit::dragged_tile().has_value());

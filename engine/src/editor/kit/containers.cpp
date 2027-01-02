@@ -787,7 +787,10 @@ namespace conjure::editor::kit {
             f32 x = left;
             if (!decoration.icon.empty()) {
                 const f32 icon = tokens.px(metric::ICON_SMALL);
-                paint.icon(decoration.icon, math::vec2(x, centre_in(bar.min.y, bar.height(), icon)), icon, colour);
+                paint.icon(
+                  decoration.icon, math::vec2(x, centre_in(bar.min.y, bar.height(), icon)), icon,
+                  decoration.iconColour.value_or(colour)
+                );
                 x += icon + gap;
             }
             const f32 trailing = trailing_width(decoration, gap, metrics, tokens);
@@ -1231,6 +1234,7 @@ namespace conjure::editor::kit {
         // Each frame publishes its own decoration (the strings keep their memory).
         tab_decoration &decoration = chrome.mDecoration;
         decoration.icon.clear();
+        decoration.iconColour.reset();
         decoration.badge.clear();
         decoration.badgeTone = tone::PERSIST;
         decoration.statusDot = false;
@@ -1277,11 +1281,12 @@ namespace conjure::editor::kit {
         }
     }
 
-    void panel_shell::set_icon(std::string_view icon) {
+    void panel_shell::set_icon(std::string_view icon, std::optional<colour_token> colour) {
         if (!decorating()) {
             return;
         }
         mChrome->mDecoration.icon.assign(icon);
+        mChrome->mDecoration.iconColour = colour;
     }
 
     void panel_shell::set_badge(std::string_view text, tone emphasis) {

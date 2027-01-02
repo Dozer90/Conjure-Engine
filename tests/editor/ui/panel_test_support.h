@@ -95,7 +95,8 @@ namespace editor_ui_test {
       conjure::editor::ui::imgui_frame_scope &scope,
       std::string_view uuid,
       const conjure::math::vec2 &point,
-      const conjure::math::vec2 &size = conjure::math::vec2(800.0f, 600.0f)
+      const conjure::math::vec2 &size = conjure::math::vec2(800.0f, 600.0f),
+      const std::function<void(bool held)> &observe = {}
     );
 
     /// <summary>

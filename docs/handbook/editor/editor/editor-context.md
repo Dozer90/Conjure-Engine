@@ -224,6 +224,12 @@ The scripts an old project has outside its assets folder (editor/core/script_mov
 class script_runtime;
 ```
 
+### `ui::script_attachment` {#symbol-ui-script-attachment}
+
+```cpp
+struct script_attachment;
+```
+
 ### `undo_payload_store` {#symbol-undo-payload-store}
 
 ```cpp

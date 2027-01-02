@@ -716,6 +716,47 @@ TEST_SUITE("engine/renderer_subsystem") {
         app.shutdown();
     }
 
+    TEST_CASE("renderer_subsystem - a model preview cannot rearm the scene warning about a second sun") {
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        config.editor = true;
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_UNUSED(create_camera(app));
+        auto &active = app.context().scenes->active();
+        auto &world = *app.context().world;
+        const auto sky = active.create_entity(core::string_id("Sky"));
+        const auto lamp = active.create_entity(core::string_id("Sun"));
+        CONJURE_REQUIRE_OK(sky);
+        CONJURE_REQUIRE_OK(lamp);
+        CONJURE_REQUIRE_OK(world.add<renderer::skylight_component>(sky.value()));
+        renderer::light_component sun = {};
+        sun.lightData.type = renderer::light_type::DIRECTIONAL;
+        CONJURE_REQUIRE_OK(world.add(lamp.value(), sun));
+        auto isolated = std::make_shared<ecs::world>(*app.context().components);
+        const auto light = isolated->create_entity();
+        CONJURE_REQUIRE_OK(light);
+        CONJURE_REQUIRE_OK(isolated->add<scene::render_world_transform>(light.value()));
+        CONJURE_REQUIRE_OK(isolated->add(light.value(), sun));
+        constexpr std::string_view EXTRA_SUN_WARNING = "both light this scene";
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(count_warnings(logs, EXTRA_SUN_WARNING) == 1);
+        app.preview_world(isolated);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(count_warnings(logs, EXTRA_SUN_WARNING) == 1);
+        // Removing the extra light in the actual scene still resets the warning.
+        CONJURE_REQUIRE_OK(world.remove<renderer::light_component>(lamp.value()));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(world.add(lamp.value(), sun));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(count_warnings(logs, EXTRA_SUN_WARNING) == 2);
+        isolated.reset();
+        app.shutdown();
+    }
+
     TEST_CASE("renderer_subsystem - the editor's extraction counts its cameras and submits none") {
         REQUIRE_FALSE(engine_test::shader_directory().empty());
         log_capture logs = {};

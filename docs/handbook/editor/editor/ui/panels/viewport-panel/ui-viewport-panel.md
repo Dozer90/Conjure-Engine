@@ -76,7 +76,9 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mGameKeys</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGizmo</code></td><td><code class="signature"><a href="../../gizmo-controller/ui-gizmo-controller.html">gizmo_controller</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGridLines</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mHoldPicture</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHulls</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">convex_<wbr>hull_<wbr>cache</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mIconScale</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mItems</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">scene_<wbr>view_<wbr>items</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Light<wbr>Handles</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">light_<wbr>handles</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMenuAnchor</code></td><td><code class="signature"><a href="../../../kit/layout/kit-rect.html">kit::rect</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -103,6 +105,7 @@ class CONJURE_API viewport_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mRightPress</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="ui-viewport-panel-right-press.html">right_<wbr>press</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRinged</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSceneKeys</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mScriptHit</code></td><td><code class="signature"><a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selected<wbr>Marks</code></td><td><code class="signature">std::vector&lt;<a href="../../../../../engine/core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSelection</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../viewport-panel.html">viewport_<wbr>outlines</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mShown</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
@@ -394,6 +397,11 @@ class CONJURE_API viewport_panel final : public editor_panel
     <span class="k">const</span> <a href="../../../kit/layout/kit-rect.html">kit::rect</a> &amp;disc,
     <span class="k">bool</span> twoD);</code></pre></div>
 
+#### `find_script_target` {#function-find-script-target}
+
+<div class="function-declaration" id="function-find-script-target-1"><pre><code><span class="k">void</span> find_script_target(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `finish_box` {#function-finish-box}
 
 <div class="function-declaration" id="function-finish-box-1"><pre><code><span class="k">void</span> finish_box(
@@ -414,13 +422,19 @@ class CONJURE_API viewport_panel final : public editor_panel
 
 <div class="function-declaration" id="function-pick-target-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../../../../../engine/core/uuid/uuid.html">core::uuid</a>&gt; pick_target(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    <span class="k">const</span> <a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;uv);</code></pre></div>
+    <span class="k">const</span> <a href="../../../../../engine/core/math/glm-types.html#symbol-vec2">math::vec2</a> &amp;uv,
+    <span class="k">bool</span> projected = false);</code></pre></div>
 
 #### `prepare_outline` {#function-prepare-outline}
 
 <div class="function-declaration" id="function-prepare-outline-1"><pre><code><span class="k">void</span> prepare_outline(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../../../engine/renderer/render-scene/render-view.html">renderer::render_view</a> &amp;view);</code></pre></div>
+
+#### `project_marks` {#function-project-marks}
+
+<div class="function-declaration" id="function-project-marks-1"><pre><code><span class="k">void</span> project_marks(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `shows_light_handles` {#function-shows-light-handles}
 

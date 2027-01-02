@@ -30,6 +30,7 @@ namespace conjure::physics {
     /// The colliders of one entity (null when absent) and the context the build needs.
     /// </summary>
     struct shape_build_input {
+        const ecs::world *world = nullptr;      // names the entity in messages
         ecs::entity entity = {};
         motion_type motion = motion_type::STATIC;
         math::vec3 scale = math::vec3(1.0f);

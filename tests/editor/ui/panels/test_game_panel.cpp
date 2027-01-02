@@ -692,6 +692,13 @@ TEST_SUITE("editor/ui/panels/game_panel") {
           .label = "Add", .icon = "action.add", .height = kit::control_height::TINY,
         };
         CHECK(add.bounds.width() >= kit::measure(whole, uiKit.kit().metrics(), uiKit.kit().tokens()).x);
+
+        // Its title is a prompt's, in the body, and its content ends where its buttons do.
+        const kit::record_item &title = CONJURE_REQUIRE_NOT_NULL(record.find("customise_previews"));
+        const ImGuiWindow &window = CONJURE_REQUIRE_NOT_NULL(ImGui::GetTopMostPopupModal());
+        CHECK((window.Flags & ImGuiWindowFlags_NoTitleBar) != 0);
+        CHECK(title.bounds.min.y > window.Pos.y);
+        CHECK(add.bounds.max.x == CONJURE_REQUIRE_NOT_NULL(record.find("cancel")).bounds.max.x);
     }
 
     TEST_CASE("regression - #306 the first press over the Game picture reaches the HUD once at the pointer") {

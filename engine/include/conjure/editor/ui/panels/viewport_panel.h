@@ -168,6 +168,8 @@ namespace conjure::editor::ui {
             std::unique_ptr<box_drag> mBox{};
             u64 mBoxGathers = 0;
             u64 mPicturesDrawn = 0;
+            core::uuid mScriptHit = {};
+            f32 mIconScale = 1.0f;
             math::vec2 mRectMin = math::vec2(0.0f);
             math::vec2 mRectSize = math::vec2(1.0f);
             u32 mPicks = 0;
@@ -203,6 +205,9 @@ namespace conjure::editor::ui {
             usize mCameraLabelLength = 0;
             std::array<math::vec2, 4> mCameraFrameCorners = {};
             bool mCameraFrame = false;          // the game camera's frame was drawn in the last frame
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+            bool mHoldPicture = false;          // a Model tab owns extraction this frame
+#endif
             bool mDrawnSinceUpdate = false;     // draw_contents ran since the last update()
             bool mShown = false;                // the window was visible in the last frame (decided in update())
             bool mSurfaceActive = false;        // the input surface held the mouse in the last frame
@@ -362,6 +367,8 @@ namespace conjure::editor::ui {
             void pick_at(editor_context &context, const math::vec2 &viewportUv, bool additive);
 
         private:
+            void project_marks(editor_context &context);
+            void find_script_target(editor_context &context);
             void draw_scene_tools(editor_context &context, const kit::rect &picture);
             void clear_picture_input(editor_context &context);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -397,7 +404,9 @@ namespace conjure::editor::ui {
             void draw_camera_label(const kit::rect &picture, std::span<const kit::rect> taken);
             void draw_overlays(editor_context &context, const kit::rect &picture, bool hovered);
             void draw_view_axes(editor_context &context, const kit::rect &picture);
-            [[nodiscard]] std::optional<core::uuid> pick_target(editor_context &context, const math::vec2 &uv);
+            [[nodiscard]] std::optional<core::uuid> pick_target(
+              editor_context &context, const math::vec2 &uv, bool projected = false
+            );
             [[nodiscard]] std::optional<math::vec2> context_click(editor_context &context, bool hovered);
             void update_context_menu(editor_context &context, bool hovered);
             void handle_tool_shortcuts();

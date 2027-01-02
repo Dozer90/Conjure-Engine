@@ -940,7 +940,7 @@ namespace conjure::editor::kit {
         }
         const math::vec2 origin(std::round(position.x), std::round(position.y));
         mKit->type().draw(mDrawList, role, origin, packed(colour), text);
-        record_text(text);
+        record_text(text, true);
         return mKit->metrics().measure(role, text);
     }
 
@@ -975,7 +975,7 @@ namespace conjure::editor::kit {
         }
         const math::vec2 origin(std::round(x), centre_in(area.min.y, area.height(), size.y));
         mKit->type().draw(mDrawList, role, origin, packed(colour), text, clipWidth, cut);
-        record_text(text);
+        record_text(text, clipWidth == 0.0f);
     }
 
     void painter::shadow(const rect &area, f32 radius, f32 size) const {
@@ -1002,10 +1002,10 @@ namespace conjure::editor::kit {
         }
     }
 
-    void painter::record_text(std::string_view text) const {
+    void painter::record_text(std::string_view text, bool whole) const {
         // The source text, never the private glyphs a ligature draws. typography::draw has already handed it to
         // ImGui's log (when logging is on), so it is not logged again here.
-        mKit->record().append_text(mRecordItem, text);
+        mKit->record().append_text(mRecordItem, text, whole);
     }
 
     /*===========================================================================*/

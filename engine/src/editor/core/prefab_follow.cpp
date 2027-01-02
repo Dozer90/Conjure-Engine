@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <set>
 #include <utility>
 
 namespace conjure::editor {
@@ -377,20 +378,26 @@ namespace conjure::editor {
         });
         std::shared_ptr<carried_scene_text> carried = std::make_shared<carried_scene_text>();
         carried->bytes = text_bytes(said);
+        std::set<const scene::joined_tree *> charged = {};
+        bool indexed = false;
         for (const scene::joined_version &version : said.joinedWith) {
             // The version the prefab is published with lives without this step. An older one lives for the steps
             // that hold it, and counts for the first of them.
             if (version.tree == nullptr || version.tree == published(version.prefab)) {
                 continue;
             }
-            const bool counted = std::ranges::any_of(mCarried, [&](const std::weak_ptr<carried_scene_text> &kept) {
-                const std::shared_ptr<carried_scene_text> other = kept.lock();
-                return other != nullptr && other->said != nullptr &&
-                  std::ranges::any_of(other->said->joinedWith, [&](const scene::joined_version &theirs) {
-                      return theirs.tree == version.tree;
-                  });
-            });
-            if (!counted) {
+            if (!indexed) {
+                for (const auto &kept : mCarried) {
+                    const auto other = kept.lock();
+                    if (other != nullptr && other->said != nullptr) {
+                        for (const scene::joined_version &theirs : other->said->joinedWith) {
+                            charged.insert(theirs.tree.get());
+                        }
+                    }
+                }
+                indexed = true;
+            }
+            if (!charged.contains(version.tree.get())) {
                 carried->bytes += tree_bytes(*version.tree);
             }
         }

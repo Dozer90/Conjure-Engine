@@ -847,6 +847,9 @@ TEST_SUITE("editor/editor_module_consumer") {
         CHECK_FALSE(editor.context().scene_dirty());
         (void) editor.ok("plugin.scene_edit", core::json::object({{"x", 4}}));
         CHECK(editor.context().scene_dirty());
+        (void) editor.create_entity("Later");
+        (void) editor.ok("history.undo");
+        CHECK(editor.context().scene_dirty());  // the module command has no inverse
         consumer.detach(id, nullptr);
     }
 

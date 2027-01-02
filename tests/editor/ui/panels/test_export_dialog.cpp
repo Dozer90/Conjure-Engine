@@ -1693,6 +1693,8 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(record().text_of(recorded(export_dialog::KEEP_KEY)) == "Keep");
         CHECK(record().text_of(recorded(export_dialog::DISCARD_KEY)) == "Discard");
         CHECK(record().find(export_dialog::CANCEL_KEY) == nullptr);
+        // It wants one of the two answers, so no cross leads around it.
+        CHECK(record().find("prompt_close") == nullptr);
         // Only a kept export that takes the place of an earlier one loses something.
         CHECK((recorded(export_dialog::KEEP_KEY).text == kit::colour_token::ERR) == (replacing != nullptr));
         CHECK((recorded(export_dialog::KEEP_KEY).fill == kit::colour_token::ACCENT_FILL) == (replacing == nullptr));
@@ -3364,20 +3366,36 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         }
     }
 
-    TEST_CASE("export_dialog - Escape closes the window of an export that has ended, and the form comes next") {
+    TEST_CASE("export_dialog - Escape or the cross closes the window of an ended export, and the form comes next") {
+        bool works = false;
+        bool cross = false;
+        SUBCASE("it worked, and Escape") {
+            works = true;
+        }
+        SUBCASE("it worked, and the cross") {
+            works = true;
+            cross = true;
+        }
+        SUBCASE("it failed, and Escape") {}
+        SUBCASE("it failed, and the cross") {
+            cross = true;
+        }
         const testing::temp_directory package = {};
         shown_export shown(package);
         shown.start();
         shown.tell("cook_assets");
-        SUBCASE("it worked") {
+        if (works) {
             shown.tell("done");
             shown.works();
-        }
-        SUBCASE("it failed") {
+        } else {
             shown.fails("export step 'cook_assets' failed: The disk is full.");
         }
         CHECK(record().find(export_dialog::CLOSE_KEY) != nullptr);
-        press_escape(shown.editor, shown.dialog, shown.scope);
+        if (cross) {
+            shown.press("prompt_close");
+        } else {
+            press_escape(shown.editor, shown.dialog, shown.scope);
+        }
         CHECK_FALSE(shown.dialog.is_open());
         CHECK_FALSE(shown.dialog.failed());
         shown.dialog.set_open(true);
@@ -3385,5 +3403,7 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK(heading() == "Export Your Game");
         CHECK(record().text_of(recorded(export_dialog::BACKEND_KEY)) == VULKAN_TARGET);
         CHECK_FALSE(recorded(export_dialog::EXPORT_KEY).has(kit::item_state_flags::DISABLED));
+        shown.press("prompt_close");
+        CHECK_FALSE(shown.dialog.is_open());
     }
 }

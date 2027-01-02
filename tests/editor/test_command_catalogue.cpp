@@ -409,7 +409,8 @@ TEST_SUITE("editor/command_catalogue") {
             "editor.schema",
             "editor.state", "editor.wait_frames", "entity.bounds", "entity.copy", "entity.find", "entity.get",
             "history.list",
-            "module.list", "physics.overlap_sphere", "physics.raycast", "play.state", "profiler.frame_stats",
+            "module.list", "physics.overlap_sphere", "physics.raycast", "play.state", "prefab.changes",
+            "profiler.frame_stats",
             "project.info", "project.list_scenes", "project.trust_state", "reflection.asset_types",
             "reflection.components", "reflection.type", "render.resolved_settings", "scene.get_hierarchy",
             "scene.info", "scene.query", "script.list", "script.read", "selection.get", "session.hello",
@@ -471,7 +472,7 @@ TEST_SUITE("editor/command_catalogue") {
             CHECK(response.errorMessage.find(descriptor->name) != std::string::npos);
             ++refused;
         }
-        CHECK(allowed == 41);
+        CHECK(allowed == 42);
         CHECK(refused == editor.context().registry().size() - allowed);
 
         // Nothing happened: editor.quit, play.start, scene.close, entity.destroy_many and the rest never ran.
