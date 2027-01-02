@@ -27,6 +27,14 @@
 
 namespace conjure::editor::ui {
 
+    /// <summary>
+    /// What a double click on a message leads to: an object of the open scene, or a file or folder from "assets".
+    /// </summary>
+    struct console_goal {
+        core::uuid object = {};
+        std::string path = "";
+    };
+
     class CONJURE_API console_panel final : public editor_panel {
         public:
             /// <summary>
@@ -52,6 +60,16 @@ namespace conjure::editor::ui {
         private:
             struct groups;
 
+            /// <summary>
+            /// A row of the list: a message's own, or one occurrence under a group's headline.
+            /// </summary>
+            struct row_id {
+                u64 sequence = 0;                       // kit::log_line::sequence; 0 is no row
+                bool occurrence = false;
+
+                [[nodiscard]] bool operator==(const row_id &) const = default;
+            };
+
             std::unique_ptr<groups> mGroups{};
             u32 mLevels = DEFAULT_CONSOLE_LEVELS;
             u32 mMatchedLevels = 0;
@@ -76,6 +94,10 @@ namespace conjure::editor::ui {
             bool mWide = true;                          // start wide if the fields fit on the first draw
             bool mFocusSearch = false;                  // the message field takes the focus when it is drawn next
             bool mAutoScroll = true;
+            row_id mSelected = {};
+            std::string mSelectedText = "";             // what Ctrl+C copies
+            std::string_view mNote = {};                // why the selected row leads nowhere
+            std::optional<console_goal> mGoal = std::nullopt;       // what take_goal() hands out
 
         public:
             console_panel();
@@ -152,6 +174,14 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
+            /// What the last double click leads to, once. The workspace takes it after its panels drew and shows it in
+            /// the Scene view and the Inspector, or in Assets.
+            /// </summary>
+            [[nodiscard]] std::optional<console_goal> take_goal() noexcept {
+                return std::exchange(mGoal, std::nullopt);
+            }
+
+            /// <summary>
             /// True while the list keeps to its newest line (Auto-scroll).
             /// </summary>
             [[nodiscard]] bool auto_scroll() const noexcept {
@@ -164,5 +194,6 @@ namespace conjure::editor::ui {
             void open_search(bool open);
             void save_choice(editor_context &context, u32 levelBit);
             void refresh_matches(const console_buffer &console);
+            void follow_line(editor_context &context);
     };
 }

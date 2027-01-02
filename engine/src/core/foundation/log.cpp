@@ -533,7 +533,14 @@ bool log::is_enabled(const log_category &category, log_level level) noexcept {
     return category.is_enabled(level);
 }
 
-void log::write(const log_category &category, log_level level, const char *file, int line, std::string_view text) {
+void log::write(
+  const log_category &category,
+  log_level level,
+  const char *file,
+  int line,
+  std::string_view text,
+  const log_subject &subject
+) {
     log_message message = {};
     message.level = level;
     message.category = category.name();
@@ -542,6 +549,7 @@ void log::write(const log_category &category, log_level level, const char *file,
     message.threadId = std::this_thread::get_id();
     message.file = file;
     message.line = line;
+    message.subject = subject;
 
     const sink_snapshot sinks = snapshot_sinks(state());
     if (sinks.console) {

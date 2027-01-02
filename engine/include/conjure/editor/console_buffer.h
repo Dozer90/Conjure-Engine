@@ -29,6 +29,7 @@ namespace conjure::editor {
         core::log_level level = core::log_level::INFO;
         std::string category = "";
         std::string text = "";
+        core::log_subject subject = {};                     // what the line is about (log_message::subject)
     };
 
     /// <summary>
@@ -66,6 +67,7 @@ namespace conjure::editor {
                 u32 textLength = 0;
                 u32 categoryLength = 0;
                 core::log_level level = core::log_level::INFO;
+                core::log_subject subject = {};
             };
 
             class sink;
@@ -105,13 +107,15 @@ namespace conjure::editor {
 
             /// <summary>
             /// Appends one line stamped with 'time', when it was logged: the log sink passes the message's own
-            /// timestamp, so a line keeps the time it was logged at, not the time the ring took it. Thread-safe.
+            /// timestamp, so a line keeps the time it was logged at, not the time the ring took it, and what the
+            /// message is about. Thread-safe.
             /// </summary>
             void push(
               core::log_level level,
               std::string_view category,
               std::string_view text,
-              std::chrono::system_clock::time_point time
+              std::chrono::system_clock::time_point time,
+              const core::log_subject &subject = {}
             );
 
             /// <summary>
@@ -194,7 +198,8 @@ namespace conjure::editor {
               core::log_level level,
               std::string_view category,
               std::string_view text,
-              std::chrono::system_clock::time_point time
+              std::chrono::system_clock::time_point time,
+              const core::log_subject &subject
             );
             [[nodiscard]] std::string_view text_at(usize offset, u32 length) const noexcept;
     };

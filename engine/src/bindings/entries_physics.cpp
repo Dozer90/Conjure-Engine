@@ -14,6 +14,7 @@
 #include "conjure/physics/physics_world.h"
 #include "conjure/physics/queries.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/entity_label.h"
 
 #include <algorithm>
 #include <array>
@@ -213,7 +214,8 @@ namespace {
         }
         const ecs::world &entities = *active_world();
         const scene::name *named = entities.get<scene::name>(target);
-        const std::string name = named != nullptr ? named->value.to_string() : std::string();
+        core::log_label name = scene::label_of(entities, target);
+        name.text = named != nullptr ? named->value.to_string() : std::string();
         if (entityOff) {
             CONJURE_LOG_WARN(
               LOG_BINDINGS,

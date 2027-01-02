@@ -20,6 +20,7 @@
 #include "conjure/ecs/view.h"
 #include "conjure/ecs/world.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/entity_label.h"
 
 #include <algorithm>
 #include <cmath>
@@ -60,17 +61,6 @@ namespace {
         const math::vec3 rotated = math::vec3(matrix * math::vec4(local, 0.0f));
         const f32 length = glm::length(rotated);
         return length > 1.0e-6f ? rotated / length : local;
-    }
-
-    /// <summary>
-    /// How a WARN names an entity: the name it has in its scene, "entity 12" (its index) without one.
-    /// </summary>
-    [[nodiscard]] std::string name_of(const ecs::world &world, ecs::entity entity) {
-        const scene::name *named = world.get<scene::name>(entity);
-        if (named == nullptr || named->value.is_null()) {
-            return std::format("entity {}", entity.index);
-        }
-        return named->value.to_string();
     }
 
     /// <summary>
@@ -532,7 +522,7 @@ void audio_subsystem::rest_source(ecs::entity entity, audio::audio_source &sourc
             CONJURE_LOG_WARN(
               LOG_ENGINE,
               "audio: '{}' is asked to play, but {} is switched off. This is said once until it is on again.",
-              name_of(*mServices->world, entity),
+              scene::name_label_of(*mServices->world, entity),
               entityOff ? "its entity or a parent of it" : "its audio_source"
             );
         }

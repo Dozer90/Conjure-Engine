@@ -6,6 +6,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/string_id.h"
 #include "conjure/scene/components.h"
+#include "conjure/scene/entity_label.h"
 #include "conjure/scene/hierarchy.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scripting/script_runtime.h"
@@ -156,7 +157,8 @@ namespace {
                 const core::result<void> named = write_live_name(*active, entity, value);
                 if (!named.has_value()) {
                     CONJURE_LOG_WARN(
-                      LOG_BINDINGS, "the name '{}' of entity {} was not stored: {}", name, entity, named.get_error()
+                      LOG_BINDINGS, "the name '{}' of entity {} was not stored: {}", name,
+                      scene::label_of(active->world(), entity), named.get_error()
                     );
                 }
             }

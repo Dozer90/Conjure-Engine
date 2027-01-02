@@ -118,9 +118,10 @@ class CONJURE_API console_buffer
     <a href="../../../engine/core/log.html#symbol-log-level">core::log_level</a> level,
     std::string_view category,
     std::string_view text,
-    std::chrono::system_clock::time_point time);</code></pre></div>
+    std::chrono::system_clock::time_point time,
+    <span class="k">const</span> <a href="../../../engine/core/log/log-subject.html">core::log_subject</a> &amp;subject = {});</code></pre></div>
 
-<p>Appends one line stamped with <code>time</code>, when it was logged: the log sink passes the message&#x27;s own timestamp, so a line keeps the time it was logged at, not the time the ring took it. Thread-safe.</p>
+<p>Appends one line stamped with <code>time</code>, when it was logged: the log sink passes the message&#x27;s own timestamp, so a line keeps the time it was logged at, not the time the ring took it, and what the message is about. Thread-safe.</p>
 
 #### `read` {#function-read}
 
@@ -174,7 +175,8 @@ class CONJURE_API console_buffer
     <a href="../../../engine/core/log.html#symbol-log-level">core::log_level</a> level,
     std::string_view category,
     std::string_view text,
-    std::chrono::system_clock::time_point time);</code></pre></div>
+    std::chrono::system_clock::time_point time,
+    <span class="k">const</span> <a href="../../../engine/core/log/log-subject.html">core::log_subject</a> &amp;subject);</code></pre></div>
 
 #### `text_at` {#function-text-at}
 
