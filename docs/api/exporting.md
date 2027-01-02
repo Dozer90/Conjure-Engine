@@ -125,7 +125,7 @@ export by an agent or from the command line doesn't ask: it fails, and the earli
 
 | The log says | What happened |
 |---|---|
-| `... threw: ...` | a script stopped with an exception. The line names the script and the exception |
+| `... threw on '...': ...` | a script stopped with an exception. The line names the script, its object, and the exception |
 | `... Script '...' could not run.` | the script's class is missing from your compiled scripts, or it failed as it started |
 | `... Game quit after ... of 60 frames.` | the game ended itself, for example with a script that quits as soon as it starts |
 | `The game made no progress for 30 seconds.` | the game hangs as it starts, for example in a loop that never ends |

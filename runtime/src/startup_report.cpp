@@ -45,8 +45,10 @@ core::status startup_report::attach(const std::filesystem::path &file, engine::a
     // alone would miss it because most callbacks are disabled only on their third fault.
     mFault = std::make_shared<fault>();
     mSink = std::make_shared<core::callback_log_sink>([first = mFault](const core::log_message &message) {
+        // "Game.Mover.Start threw on 'Player': ...", without the name of an entity that has none.
         const bool exception = message.level >= core::log_level::ERR
-          && message.text.find(" threw: ") != std::string_view::npos;
+          && (message.text.find(" threw: ") != std::string_view::npos
+            || message.text.find(" threw on '") != std::string_view::npos);
         const bool rejected = message.level == core::log_level::WARN && message.text.starts_with("run_phase(");
         if (message.category == "scripting" && (exception || rejected)) {
             const std::scoped_lock lock(first->mutex);

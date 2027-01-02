@@ -134,6 +134,19 @@ core::result<void> set_game_log_level(std::string_view text) {
 > `OFF` parses like any other level. Where it makes no sense (the minimum level of a filter over existing lines,
 > for instance), reject it yourself after the parse: `!level.has_value() || *level == core::log_level::OFF`.
 
+## What a message is about
+
+Pass a `log_label` as an argument to name an object in a message. It formats as its text and gives the sinks its
+`log_subject` (`log_message::subject`), the object's scene id. The editor's Console uses it to go to the object when
+somebody double-clicks the line. `scene::label_of` (`conjure/scene/entity_label.h`) makes the label for an entity:
+
+```cpp
+CONJURE_LOG_WARN(LOG_GAME, "entity {} has no spawn point", scene::label_of(world, entity));
+// entity 2:1 (Sphere) has no spawn point
+```
+
+A message with several labels is about the first one.
+
 ## Sinks
 
 Every delivered message goes to every registered `log_sink`. Three are built in:

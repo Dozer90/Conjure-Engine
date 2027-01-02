@@ -22,6 +22,10 @@
 using namespace conjure;
 using namespace conjure::editor;
 
+namespace {
+    constexpr std::chrono::system_clock::time_point LOGGED_AT(std::chrono::milliseconds(1'700'000'000'118));
+}
+
 TEST_SUITE("editor/console_buffer") {
 
     TEST_CASE("console_buffer - push assigns increasing sequence numbers and read returns them in order") {
@@ -39,6 +43,22 @@ TEST_SUITE("editor/console_buffer") {
         CHECK(records[0].text == "one");
         CHECK(records[1].level == core::log_level::WARN);
         CHECK(records[1].category == "scene");
+    }
+
+    TEST_CASE("console_buffer - a line keeps what it is about") {
+        console_buffer buffer(16, 1024);
+        const core::log_subject subject = {core::uuid::generate()};
+        buffer.push(core::log_level::INFO, "scene", "about", LOGGED_AT, subject);
+        buffer.push(core::log_level::INFO, "scene", "alone");
+        const std::vector<console_record> records = buffer.read({});
+        REQUIRE(records.size() == 2);
+        CHECK(records[0].subject == subject);
+        CHECK(records[1].subject.object.is_null());
+        console_record one = {};
+        REQUIRE(buffer.read_one(1, one));
+        CHECK(one.subject == subject);
+        REQUIRE(buffer.read_one(2, one));
+        CHECK(one.subject.object.is_null());
     }
 
     TEST_CASE("console_buffer - the entry ring wraps and keeps the newest entries") {
