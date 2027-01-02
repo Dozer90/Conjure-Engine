@@ -17,7 +17,10 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`log_label`](log/log-label.md) | How a message names its subject, with the subject itself. Formats as its text. |
 | [`log_message`](log/log-message.md) | A formatted message delivered to sinks. Views are valid only during the write call. |
+| [`log_subject`](log/log-subject.md) | What a message is about, so that whoever shows it can lead there (the editor&#x27;s Console). A message about a file has none: its text names the path. |
+| [`std::formatter<conjure::core::log_label>`](log/std-formatter-conjure-core-log-label.md) |  |
 
 ## Classes
 
@@ -164,11 +167,23 @@ struct state;
 
 <p>Messages below this level are dropped regardless of category.</p>
 
+#### `log::subject_among` {#function-log-subject-among}
+
+<div class="function-declaration" id="function-log-subject-among-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span>... Args&gt; [[<span class="na">nodiscard</span>]] <a href="log/log-subject.html">log_subject</a> subject_among(<span class="k">const</span> Args &amp;...args) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The subject of the first <code><a href="log/log-label.html">log_label</a></code> among the arguments of a message; none without one.</p>
+
 #### `log::write` {#function-log-write}
 
-<div class="function-declaration" id="function-log-write-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> write( <span class="k">const</span> <a href="log/log-category.html">log_category</a> &amp;category, <a href="log.html#symbol-log-level">log_level</a> level, <span class="k">const</span> <span class="k">char</span> *file, <span class="k">int</span> line, std::string_view text );</code></pre></div>
+<div class="function-declaration" id="function-log-write-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> write( <span class="k">const</span> <a href="log/log-category.html">log_category</a> &amp;category, <a href="log.html#symbol-log-level">log_level</a> level, <span class="k">const</span> <span class="k">char</span> *file, <span class="k">int</span> line, std::string_view text, <span class="k">const</span> <a href="log/log-subject.html">log_subject</a> &amp;subject = {} );</code></pre></div>
 
 <p>Delivers an already formatted message to every sink.</p>
+
+#### `log::write_formatted` {#function-log-write-formatted}
+
+<div class="function-declaration" id="function-log-write-formatted-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span>... Args&gt; <span class="k">void</span> write_formatted( <span class="k">const</span> <a href="log/log-category.html">log_category</a> &amp;category, <a href="log.html#symbol-log-level">log_level</a> level, <span class="k">const</span> <span class="k">char</span> *file, <span class="k">int</span> line, std::format_string&lt;Args...&gt; text, Args &amp;&amp;...args );</code></pre></div>
+
+<p>Formats a message and delivers it with the subject its arguments name (<code>CONJURE_LOG</code>).</p>
 
 #### `parse_log_level` {#function-parse-log-level}
 

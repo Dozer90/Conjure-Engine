@@ -51,6 +51,7 @@ class CONJURE_API component_registry
 <tr><td>private</td><td><code class="signature">mCount</code></td><td><code class="signature">std::atomic&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dynamic<wbr>Enums</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../../core/reflect/field-info/reflect-enum-info.html">core::<wbr>reflect::<wbr>enum_<wbr>info</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dynamic<wbr>Types</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../../core/reflect/type-info/reflect-type-info.html">core::<wbr>reflect::<wbr>type_<wbr>info</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mLabels</code></td><td><code class="signature"><a href="../entity-labels/entity-labels.html">entity_labels</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMutex</code></td><td><code class="signature"><span class="k">mutable</span> std::mutex</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mOnRedefined</code></td><td><code class="signature"><a href="../../core/event/event.html">core::<wbr>event</a>&lt;<wbr><span class="k">const</span> <a href="../component/component-info.html">component_<wbr>info</a> &amp;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>On<wbr>Registered</code></td><td><code class="signature"><a href="../../core/event/event.html">core::<wbr>event</a>&lt;<wbr><span class="k">const</span> <a href="../component/component-info.html">component_<wbr>info</a> &amp;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -155,6 +156,10 @@ class CONJURE_API component_registry
 
 <p>True when <code>id</code> names a registered type. Lock-free.</p>
 
+#### `labels` {#function-labels}
+
+<div class="function-declaration" id="function-labels-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../entity-labels/entity-labels.html">entity_labels</a> &amp;labels() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 #### `on_redefined` {#function-on-redefined}
 
 <div class="function-declaration" id="function-on-redefined-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/event/event.html">core::event</a>&lt;<span class="k">const</span> <a href="../component/component-info.html">component_info</a> &amp;&gt; &amp;on_redefined() <span class="k">noexcept</span>;</code></pre></div>
@@ -218,6 +223,13 @@ class CONJURE_API component_registry
 <div class="function-declaration" id="function-serial-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> serial() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The process-unique serial of this registry (never 0).</p>
+
+#### `set_labels` {#function-set-labels}
+
+<div class="function-declaration" id="function-set-labels-1"><pre><code><span class="k">void</span> set_labels(
+    <span class="k">const</span> <a href="../entity-labels/entity-labels.html">entity_labels</a> &amp;labels) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>How messages name the entities of the worlds with these components. Set while the components are registered, before a world uses them.</p>
 
 #### `tidied` {#function-tidied}
 

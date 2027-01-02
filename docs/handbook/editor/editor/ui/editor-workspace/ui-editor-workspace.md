@@ -968,6 +968,11 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">const</span> <a href="../../protocol/protocol-message/protocol-response.html">protocol_response</a> &amp;answer);</code></pre></div>
 
+#### `take_console_goal` {#function-take-console-goal}
+
+<div class="function-declaration" id="function-take-console-goal-1"><pre><code><span class="k">void</span> take_console_goal(
+    <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
 #### `take_persist_go_to` {#function-take-persist-go-to}
 
 <div class="function-declaration" id="function-take-persist-go-to-1"><pre><code><span class="k">void</span> take_persist_go_to();</code></pre></div>
