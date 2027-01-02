@@ -168,7 +168,7 @@ namespace conjure::editor::ui {
             std::unique_ptr<box_drag> mBox{};
             u64 mBoxGathers = 0;
             u64 mPicturesDrawn = 0;
-            core::uuid mScriptHit = {};
+            core::uuid mDropHit = {};
             f32 mIconScale = 1.0f;
             math::vec2 mRectMin = math::vec2(0.0f);
             math::vec2 mRectSize = math::vec2(1.0f);
@@ -368,7 +368,7 @@ namespace conjure::editor::ui {
 
         private:
             void project_marks(editor_context &context);
-            void find_script_target(editor_context &context);
+            void find_drop_target(editor_context &context);
             void draw_scene_tools(editor_context &context, const kit::rect &picture);
             void clear_picture_input(editor_context &context);
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER

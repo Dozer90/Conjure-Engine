@@ -16,6 +16,7 @@
 #include "editor/ui/light_handles.h"
 #include "editor/ui/object_clipboard.h"
 #include "editor/ui/panels/asset_placement.h"
+#include "editor/ui/material_drop.h"
 #include "editor/ui/script_attachment.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/prefab_screen.h"
@@ -359,12 +360,12 @@ namespace conjure::editor::ui {
 
             void prepare(
               editor_context &context, renderer::render_view &view, bool preview,
-              std::span<const volume_target> volumes, const core::uuid &scriptHit
+              std::span<const volume_target> volumes, const core::uuid &dropHit
             ) {
                 mMarked.clear();
                 renderer::renderer *instance = context.renderer();
-                const bool single = !scriptHit.is_null() && !context.selection().contains(scriptHit);
-                const auto roots = single ? std::span<const core::uuid>(&scriptHit, 1) : context.selection().guids();
+                const bool single = !dropHit.is_null() && !context.selection().contains(dropHit);
+                const auto roots = single ? std::span<const core::uuid>(&dropHit, 1) : context.selection().guids();
                 if (preview || mWidth == 0.0f || roots.empty() || !context.has_scene() ||
                     instance == nullptr || instance->imgui() == nullptr) {
                     mRequest.reset();
@@ -402,7 +403,7 @@ namespace conjure::editor::ui {
                 }
                 mVolumes.clear();
                 for (const auto &volume : volumes) {
-                    const bool target = single ? volume.guid == scriptHit : context.selection().contains(volume.guid);
+                    const bool target = single ? volume.guid == dropHit : context.selection().contains(volume.guid);
                     if (target && (volume.sphere ? volume.shape.radius > 0.0f :
                       glm::all(glm::greaterThan(volume.shape.halfSize, math::vec3(0.0f))))) {
                         mVolumes.push_back(volume.shape);
@@ -417,7 +418,7 @@ namespace conjure::editor::ui {
                 }
                 // The kit applies the shown theme, including a live preview, after update(). Use the same
                 // accent it will give the boxes on this frame, even on the first picture after a switch.
-                const theme_colour &tone = scriptHit.is_null() ? support::theme_roles(context).accent : mDropTone;
+                const theme_colour &tone = dropHit.is_null() ? support::theme_roles(context).accent : mDropTone;
                 const core::rgba8 colour{tone.r, tone.g, tone.b, 255};
                 // The members trigger a pipeline retry. Even if it succeeds, the boxes have already been
                 // drawn by then. Leave the stroke off until the next picture can omit the boxes.
@@ -1291,13 +1292,13 @@ namespace conjure::editor::ui {
             const std::optional<math::vec2> mouse = kit::mouse_position();
             preview = mouse.has_value() && mBox->past_threshold(*mouse, mRectMin, mRectSize);
         }
-        find_script_target(context);
-        mSelection->prepare(context, view, preview, mItems->volumes(), mScriptHit);
+        find_drop_target(context);
+        mSelection->prepare(context, view, preview, mItems->volumes(), mDropHit);
     }
 #endif
 
     void viewport_panel::clear_picture_input(editor_context &context) {
-        mScriptHit = {};
+        mDropHit = {};
         end_navigation(context);
         mBox.reset();
         mRightPress.reset();
@@ -1318,10 +1319,10 @@ namespace conjure::editor::ui {
         );
     }
 
-    void viewport_panel::find_script_target(editor_context &context) {
+    void viewport_panel::find_drop_target(editor_context &context) {
         // Resolve in time for the renderer's mask. On release draw the usual selection and pick again
         // against the actual drop rectangle in draw_scene_tools, without changing the selection.
-        mScriptHit = {};
+        mDropHit = {};
         const auto tile = kit::dragged_tile();
         if (!tile || !kit::mouse_down(kit::mouse_button::LEFT) || !context.has_scene() ||
           !context.play().is_editing() || mBox || mNavigationKeys || (mLightHandles && mLightHandles->is_dragging())) {
@@ -1333,9 +1334,14 @@ namespace conjure::editor::ui {
             return;
         }
         const auto file = core::uuid::parse(*tile);
-        if (file && dragging_script(context, *file)) {
+        if (file && is_material(context, *file)) {
+            const math::vec2 uv = (*mouse - mRectMin) / mRectSize;
+            const core::uuid object =
+              material_target_at(context, uv, mRectSize.x / std::max(mRectSize.y, 1.0f)).object;
+            mDropHit = takes_material(context, object) ? object : core::uuid{};
+        } else if (file && dragging_script(context, *file)) {
             project_marks(context);
-            mScriptHit = pick_target(context, (*mouse - mRectMin) / mRectSize, true).value_or(core::uuid{});
+            mDropHit = pick_target(context, (*mouse - mRectMin) / mRectSize, true).value_or(core::uuid{});
         }
     }
 
@@ -1349,7 +1355,7 @@ namespace conjure::editor::ui {
         const bool dragging = mBox != nullptr || mGizmo.is_dragging() || lightDrag;
         mIconScale = tokens.scale;
 #if !defined(CONJURE_WITH_RENDERER) || !CONJURE_WITH_RENDERER
-        find_script_target(context);
+        find_drop_target(context);
 #endif
         project_marks(context);
         const std::optional<math::vec2> click = update_box(context, picture);
@@ -1459,6 +1465,13 @@ namespace conjure::editor::ui {
                         kit::focus_window();
                         drop_script(context, *asset, *hit);
                     }
+                }
+            } else if (is_material(context, *asset)) {
+                if (context.has_scene() && kit::mouse_released(kit::mouse_button::LEFT)) {
+                    kit::focus_window();        // from Assets, whose Del would delete the material just dropped
+                    drop_material(context, *asset, material_target_at(
+                      context, (*mouse - picture.min) / mRectSize, mRectSize.x / std::max(mRectSize.y, 1.0f)
+                    ));
                 }
             } else {
                 outline.stroke(picture.inset(width, width), kit::colour_token::DROP_LINE, 0.0f, width);
@@ -2012,11 +2025,11 @@ namespace conjure::editor::ui {
         const kit::clip_scope clip(paint, picture.inset(border));
         draw_editor_overlays(context, picture);
         draw_object_shapes(context, picture);
-        const bool single = !mScriptHit.is_null() && !context.selection().contains(mScriptHit);
+        const bool single = !mDropHit.is_null() && !context.selection().contains(mDropHit);
         const auto placements = mItems->placements();
         for (usize mark = 0; mark < placements.size(); ++mark) {
             const auto &place = placements[mark];
-            if (single ? place.guid == mScriptHit : shows_selected(context, place.guid)) {
+            if (single ? place.guid == mDropHit : shows_selected(context, place.guid)) {
                 mSelectedMarks.push_back(mark);
                 mRinged.push_back(place.guid);
             } else if (mark < mItems->marks().size()) {
@@ -2033,7 +2046,7 @@ namespace conjure::editor::ui {
 
         // A ring follows the icon, including during a box preview. Mesh and sprite silhouettes still draw.
         // The metre-wide pick targets are never outlines. Undrawn meshes and sprites keep their box.
-        const std::span<const core::uuid> outlined = single ? std::span<const core::uuid>(&mScriptHit, 1) :
+        const std::span<const core::uuid> outlined = single ? std::span<const core::uuid>(&mDropHit, 1) :
           is_drawing_box() ? std::span<const core::uuid>(mBox->selection) : context.selection().guids();
         if (outlined.empty()) {
             return;
@@ -2068,7 +2081,7 @@ namespace conjure::editor::ui {
                 continue;
             }
             const selection_outline outline = outline_around(*covered, tokens);
-            const auto ink = mScriptHit.is_null() ? kit::colour_token::ACCENT : kit::colour_token::DROP_LINE;
+            const auto ink = mDropHit.is_null() ? kit::colour_token::ACCENT : kit::colour_token::DROP_LINE;
             paint.stroke(outline.area, ink, outline.radius, outline.thickness);
             ++mOutlines;
         }
@@ -2115,7 +2128,7 @@ namespace conjure::editor::ui {
             // The middle of the gizmo lies under it and would show between the icon's lines.
             const f32 disc = size * SELECTED_ICON_DISC;
             const f32 width = paint.tokens().px(kit::metric::OVERLINE);
-            const auto ink = mScriptHit.is_null() ? kit::colour_token::ACCENT : kit::colour_token::DROP_LINE;
+            const auto ink = mDropHit.is_null() ? kit::colour_token::ACCENT : kit::colour_token::DROP_LINE;
             paint.circle(centre, disc + 2.0f * width, ink, width);
             if (!show) {
                 return;

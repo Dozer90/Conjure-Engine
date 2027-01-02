@@ -20,6 +20,7 @@
 #endif
 
 #include <cmath>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -124,6 +125,30 @@ TEST_SUITE("editor/picker") {
         const auto beside = forward_ray(math::vec3(0.5f, 0.5f, 10.0f));
         CHECK(pick(beside, candidates, pick_mode::BOUNDS, context).hit);
         CHECK_FALSE(pick(beside, candidates, pick_mode::MESH, context).hit);
+    }
+
+    TEST_CASE("pick - a hit on a mesh names the material slot of the part it met") {
+        editor_test::headless_editor editor = {};
+        const auto sign = editor.create_entity("Sign");
+        auto mesh = testing::sign_mesh();
+        assets::asset_slot slot = {};
+        testing::show_mesh(editor, sign, slot, mesh);
+        pick_context context = {};
+        context.scene = &editor.scene();
+        const auto candidates = gather_pick_candidates(editor.scene());
+        const auto at = [&](f32 x, pick_mode mode) {
+            return pick(forward_ray(math::vec3(x, 0.3f, 10.0f)), candidates, mode, context);
+        };
+        // Both triangles of each part, either side of its diagonal.
+        for (const f32 x : {0.2f, 1.9f}) {
+            CAPTURE(x);
+            CHECK(at(x, pick_mode::MESH).materialSlot == std::optional<u32>(0));
+            CHECK(at(x - 2.0f, pick_mode::MESH).materialSlot == std::optional<u32>(2));
+        }
+        const auto boxed = at(1.0f, pick_mode::BOUNDS);
+        CHECK(boxed.hit);
+        CHECK_FALSE(boxed.materialSlot.has_value());
+        CHECK_FALSE(at(5.0f, pick_mode::MESH).materialSlot.has_value());
     }
 
     TEST_CASE("pick - a tilted reflected mesh gives the drawn depth and inverse transpose normal") {

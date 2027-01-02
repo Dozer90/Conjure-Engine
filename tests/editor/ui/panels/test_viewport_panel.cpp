@@ -2844,6 +2844,90 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     }
 #endif
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - a material goes on the part of the model under the pointer (#548)") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto wide = testing::sign_mesh();
+        auto narrow = testing::sign_mesh(false);
+        assets::asset_slot wideSlot = {};
+        assets::asset_slot narrowSlot = {};
+        const auto add = [&](const char *name, f32 height, assets::asset_slot &slot, renderer::mesh_asset &mesh) {
+            const auto guid = editor.create_entity(name);
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid}, {"position", core::json::array({0.0f, height, 0.0f})},
+            }));
+            testing::show_mesh(editor, guid, slot, mesh);
+            return guid;
+        };
+        const auto sign = add("Sign", 0.0f, wideSlot, wide);
+        const auto twin = add("Twin", 30.0f, wideSlot, wide);
+        const auto plate = add("Plate", 60.0f, narrowSlot, narrow);
+        // A lamp before the sign has a mark and a box to click, and no surface.
+        const auto lamp = editor.create_entity("Lamp");
+        (void) editor.ok("component.add", core::json::object({{"entity", lamp}, {"type", "light"}}));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", lamp}, {"position", core::json::array({-1.0f, 0.0f, 2.0f})},
+        }));
+        const auto stone = editor.ok("asset.create_material", core::json::object({{"path", "materials/stone"}}));
+        const std::string id(stone.root()["uuid"].as_string());
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+        }));
+        editor.pump(2);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100, 650));
+        editor_test::ui_kit uiKit;
+        bool together = false;
+        SUBCASE("something else is selected") {
+            context.selection().set(guids_of(plate));
+        }
+        SUBCASE("the object is one of the selected ones") {
+            together = true;
+            (void) editor.ok("selection.set", core::json::object({
+              {"entities", core::json::array({plate, sign, twin})},
+            }));
+        }
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const auto selected = context.selection().primary();
+        const auto steps = context.undo().size();
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto entities = context.world().entity_count();
+        const auto centre = picture_of(panel).centre();
+        const f32 metre = 1.0f / context.camera().world_units_per_pixel(panel.rect_size().y);
+        const auto drop = [&](math::vec2 metres) {
+            editor_ui_test::drop_asset(editor, panel, scope, id, centre + metre * math::vec2(metres.x, -metres.y));
+        };
+        const auto holds = [&](const std::string &guid, u32 slot) {
+            return testing::held_by(editor, guid, std::format("mesh_renderer.materials[{}]", slot)) == id;
+        };
+        const editor_test::info_log_scope lines;
+        drop({0.0f, 2.5f});                         // nothing there, and nothing to place
+        CHECK(context.undo().size() == steps);
+        CHECK(editor.log().count(core::log_level::WARN) == 0);
+        drop({-1.0f, 0.0f});                        // the left part, through the lamp's mark
+        CHECK(holds(sign, 2));
+        CHECK_FALSE(holds(sign, 0));
+        CHECK(holds(twin, 2) == together);
+        CHECK_FALSE(holds(plate, 0));
+        CHECK(context.undo().size() == steps + 1);
+        CHECK(editor.log().contains("is on 2 of the 3 selected objects") == together);
+        drop({1.0f, 0.0f});
+        CHECK(holds(sign, 0));
+        CHECK(holds(twin, 0) == together);
+        CHECK(holds(plate, 0) == together);
+        CHECK(context.undo().size() == steps + 2);
+        drop({1.0f, 0.0f});                         // it has it already
+        CHECK(context.undo().size() == steps + 2);
+        CHECK(context.selection().primary() == selected);
+        CHECK(context.world().entity_count() == entities);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::capture_snapshot(editor) == before);
+    }
+#endif
+
     TEST_CASE("viewport_panel - a screen sprite is never a surface for a prefab drop") {
         editor_test::headless_editor editor = {};
         const std::string prefab = placement_prefab(editor);

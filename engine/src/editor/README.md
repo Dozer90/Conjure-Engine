@@ -89,7 +89,8 @@ ui/                    editor_layer, editor_workspace (+ editor_workspace_layout
                        question; editor_workspace_script_menus.cpp: Assets' Compile scripts, the New Script dialog,
                        Entity's Attach Script... and Create Prefab..., their dialogs, and the answers they wait
                        for through support::tracked_command), script_attachment (the same Attach Script checks
-                       for Add Component and .cs drops on the Hierarchy, Scene and Inspector), editor_panel,
+                       for Add Component and .cs drops on the Hierarchy, Scene and Inspector), material_drop
+                       (a material dropped on an object in the Scene or the Hierarchy), editor_panel,
                        hierarchy_cache,
                        property_drawer, skylight_rows (Planet radius shown and stored in km),
                        gizmo_controller, imgui_frame_scope, start_screen, status_bar,

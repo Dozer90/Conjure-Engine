@@ -773,6 +773,8 @@ set(CONJURE_EDITOR_UI_SOURCES
     ui/new_project_form.h
     ui/editor_workspace_script_menus.cpp
     ui/script_attachment.h
+    ui/material_drop.cpp
+    ui/material_drop.h
     ui/gizmo_controller.cpp
     ui/rotate_rings.cpp
     ui/rotate_rings.h

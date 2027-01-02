@@ -700,6 +700,7 @@ content, such as the engine font, is not listed: you name it by its `engine://` 
   open in their own tabs. A script opens in the program your system uses for `.cs` files.
   For a file's settings, right-click it and choose **Properties**.
 - To attach a script, drag its `.cs` file onto an object or the [Inspector](#inspector).
+- To change how an object looks, [drag a material onto it](#dropping-a-material).
 - To give the tree more room, drag the line beside it; a double click on that line gives the tree its width back. To
   resize **Type** or **Status** in the list, drag the line just before its name. In a narrow panel the tree is hidden.
 
@@ -821,6 +822,17 @@ It is one step to undo. The Game panel takes no assets.
 A texture can be placed like this too: it becomes a new entity with a **Sprite** ([Sprite Sheets And
 Clips](sprite-sheets.md)). Other files, such as a sound, cannot. Nothing happens to your scene then, and the
 Console says why. It also does when a file is missing or could not be imported, and when no scene is open.
+
+#### Dropping a material
+
+Drag a material from the list or the tiles onto an object. It is one step to undo.
+
+- **In the Scene view,** it goes on the part of the model under the pointer. The object is outlined while you can let
+  go.
+- **In the Hierarchy,** it goes on every part of the object whose row you drop it on.
+
+If you drop it on one of several selected objects, the others get it on the same part too. An object without a model
+can't take a material, unless it has a **Line** or a **Trail**: then the line or the trail gets it.
 
 While the game plays, you can place a prefab in the running game; Stop takes it away again. A model works too if it has
 a prefab already, because the editor makes no new prefab during play.
@@ -1165,7 +1177,7 @@ Linear** corrects the texture's setting for everything that uses it.
 
 A model brings its own materials, which come from its file. Properties lists them for the model, and **View Material**
 shows one. To change it, press **Make a Copy to Change**: that puts a material of your own beside the model, which you
-drag onto a material slot in the Inspector.
+[drag onto the object](#dropping-a-material) or onto a material slot in the Inspector.
 
 ### Console
 

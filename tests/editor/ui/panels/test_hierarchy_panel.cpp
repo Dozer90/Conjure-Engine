@@ -49,6 +49,7 @@
 #include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "box_test_support.h"
     #include "conjure/renderer/components.h"
 #endif
 
@@ -977,6 +978,51 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
 #endif
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("hierarchy_panel - a material on a row goes on every part, and only on what can hold one (#548)") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto mesh = testing::sign_mesh();
+        assets::asset_slot slot = {};
+        const auto sign = editor.create_entity("Sign");
+        testing::show_mesh(editor, sign, slot, mesh);
+        const auto rope = editor.create_entity("Rope");
+        (void) editor.ok("component.add", core::json::object({{"entity", rope}, {"type", "line"}}));
+        (void) editor.create_entity("Empty");
+        const auto stone = editor.ok("asset.create_material", core::json::object({{"path", "materials/stone"}}));
+        const std::string id(stone.root()["uuid"].as_string());
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100, 650));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto steps = context.undo().size();
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto entities = context.world().entity_count();
+        const auto drop = [&](math::vec2 point) {
+            editor_ui_test::drop_asset(editor, panel, scope, id, point, math::vec2(400, 600));
+        };
+        drop(row_point("Sign"));
+        for (u32 index = 0; index < 4; ++index) {
+            CAPTURE(index);
+            // The sign draws with the slots 0 and 2.
+            const auto path = std::format("mesh_renderer.materials[{}]", index);
+            CHECK((testing::held_by(editor, sign, path) == id) == (index % 2 == 0));
+        }
+        CHECK(context.undo().size() == steps + 1);
+        drop(row_point("Rope"));
+        CHECK(testing::held_by(editor, rope, "line.material") == id);
+        CHECK(context.undo().size() == steps + 2);
+        // No model: the Console says why nothing happened. Below the rows there is nothing to say.
+        drop(row_point("Empty"));
+        CHECK(editor.log().contains("'Empty' has no model of its own"));
+        const auto &tree = CONJURE_REQUIRE_NOT_NULL(tree_window());
+        drop(math::vec2(row_point("Sign").x, tree.Pos.y + tree.Size.y - 20.0f));
+        CHECK(context.undo().size() == steps + 2);
+        CHECK(context.world().entity_count() == entities);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::capture_snapshot(editor) == before);
+    }
+
     TEST_CASE("hierarchy_panel - a sheet on a row selects one natural first cell in Edit or Play") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();

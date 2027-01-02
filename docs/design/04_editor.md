@@ -1562,6 +1562,9 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   offers Scripts for one object in Edit. Dropping a script file onto a selected object or the
   Inspector targets the selection. Dropping it on another object targets only that object.
   One attachable class attaches directly. Several bring up a chooser for the file.
+  A dropped material (`ui/material_drop.h`, #548) goes on an object in the same way, through `component.set_many`:
+  on the slot of the part under the pointer in the Scene view, and on every slot the model uses from a Hierarchy row.
+  The other selected objects get it in the same slot, as an edit of several objects in the Inspector does.
   The answers of `script.compile` and `prefab.create` come frames
   later, through `support::tracked_command` (`ui/ui_common.h`: id `ui-<command>-<n>`, one request at a time, no
   logging of its own), taken once per frame before the dialogs draw. Compile scripts: a `COMPILE_FAILED` whose
