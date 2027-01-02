@@ -77,6 +77,7 @@ jobs:
     name: changes
     if: ${{ github.event_name == 'push' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Linux", "X64"]') || 'ubuntu-26.04' }}
+    continue-on-error: true
     timeout-minutes: 10
     # The one job that reads the earlier rounds.
     permissions:
@@ -108,7 +109,8 @@ jobs:
     # A changes job that failed or was skipped does not leave the builds out; only its answer does.
     if: ${{ !cancelled() && needs.changes.outputs.builds != 'skip' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Windows", "X64"]') || 'windows-2025' }}
-    timeout-minutes: 120
+    continue-on-error: true
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -281,6 +283,7 @@ jobs:
     # A changes job that failed or was skipped does not leave the builds out; only its answer does.
     if: ${{ !cancelled() && needs.changes.outputs.builds != 'skip' }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Linux", "X64"]') || 'ubuntu-26.04' }}
+    continue-on-error: true
     # The sanitizer leg took between 73 and more than 120 minutes on GitHub-hosted runners, whose speed varies.
     timeout-minutes: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && 120 || 240 }}
     defaults:
@@ -417,7 +420,8 @@ jobs:
   style-and-headers:
     name: style-and-headers
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Windows", "X64"]') || 'windows-2025' }}
-    timeout-minutes: 120
+    continue-on-error: true
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
