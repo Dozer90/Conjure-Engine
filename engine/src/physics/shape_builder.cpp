@@ -9,6 +9,7 @@
 #include "conjure/core/hash.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math/math_utils.h"
+#include "conjure/scene/entity_label.h"
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -21,6 +22,8 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <format>
+#include <string>
 #include <utility>
 
 namespace conjure::physics {
@@ -118,6 +121,10 @@ namespace {
         return std::min(value.x, std::min(value.y, value.z));
     }
 
+    [[nodiscard]] std::string label_of(const shape_build_input &input) {
+        return input.world != nullptr ? scene::label_of(*input.world, input.entity) : std::format("{}", input.entity);
+    }
+
     /// <summary>
     /// Finds or creates a leaf shape through the cache.
     /// </summary>
@@ -139,7 +146,7 @@ namespace {
                 CONJURE_LOG_WARN(
                   LOG_PHYSICS,
                   "entity {}: {} shape failed (SHAPE_CREATE_FAILED): {}",
-                  input.entity,
+                  label_of(input),
                   what,
                   created.GetError().c_str()
                 );
@@ -263,7 +270,7 @@ namespace {
                 if (!input.queryOnly) {
                     CONJURE_LOG_WARN(
                       LOG_PHYSICS, "entity {}, mesh {}: {}. For a thin piece try a Box Collider.",
-                      input.entity, convex.mesh.id().to_string(), built.get_error().to_string()
+                      label_of(input), convex.mesh.id().to_string(), built.get_error().to_string()
                     );
                 }
                 return;
@@ -297,7 +304,7 @@ namespace {
                   "entity {}: mesh_collider on a DYNAMIC body is ignored (UNSUPPORTED_SHAPE_FOR_MOTION). "
                   "Add a Convex Collider or a box, sphere, or capsule to this object, or set Collision to Simplified, "
                   "click Apply, and place the model again.",
-                  input.entity
+                  label_of(input)
                 );
             }
             return;
@@ -560,7 +567,7 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
         CONJURE_LOG_WARN(
           LOG_PHYSICS,
           "entity {}: colliders disagree on isTrigger (MIXED_TRIGGER_FLAGS); the body is not a trigger",
-          input.entity
+          label_of(input)
         );
     }
 
@@ -595,7 +602,7 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
     }
     if (kept != leafCount) {
         if (!input.queryOnly) {
-            CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: collider placement ignored (INVALID_ROTATION)", input.entity);
+            CONJURE_LOG_WARN(LOG_PHYSICS, "entity {}: collider placement ignored (INVALID_ROTATION)", label_of(input));
         }
         leafCount = kept;
     }
@@ -624,7 +631,7 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
                 CONJURE_LOG_WARN(
                   LOG_PHYSICS,
                   "entity {}: compound shape failed (SHAPE_CREATE_FAILED): {}",
-                  input.entity,
+                  label_of(input),
                   created.GetError().c_str()
                 );
             }
@@ -642,7 +649,7 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
                 CONJURE_LOG_WARN(
                   LOG_PHYSICS,
                   "entity {}: scale {} cannot be applied to its shape (INVALID_SHAPE_SCALE); built unscaled",
-                  input.entity,
+                  label_of(input),
                   input.scale
                 );
             }
@@ -653,7 +660,7 @@ shape_build_result build_shape(const shape_build_input &input, shape_cache &cach
                     CONJURE_LOG_WARN(
                       LOG_PHYSICS,
                       "entity {}: scaled shape failed (INVALID_SHAPE_SCALE): {}; built unscaled",
-                      input.entity,
+                      label_of(input),
                       scaled.GetError().c_str()
                     );
                 }

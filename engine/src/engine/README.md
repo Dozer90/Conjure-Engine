@@ -184,6 +184,8 @@ The first active Skylight by saved guid supplies the sun before the ordinary dir
 without a guid follow in entity order. The extractor keeps the Environment picture available for when the
 Skylight switches off, and skips the Skylight query while the switch count is zero. The directional
 light uses the renderer's atmospheric transmission and the same 40-degree white balance as the sky.
+The scene and editor previews remember their extra directional light warnings separately. Viewing a
+model between two scene frames no longer repeats the scene warning.
 
 Scripts can edit `Conjure.Components.Skylight` and rotate the object in one update. The extractor sees
 the switches after the script phase has closed its queries. It limits a copy of the winning settings

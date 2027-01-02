@@ -62,6 +62,9 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<script_project> require_script_project(editor_context &context);
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    /// <summary>Whether the project sources alone identify this class as a script.</summary>
+    [[nodiscard]] bool declares_script(editor_context &context, std::string_view name);
+
     /// <summary>
     /// Connects every entry of the lost class in the open scene to the chosen script. 'from' may be empty for
     /// an old, hash-only entry. After a confirmed copy, pass the absolute source and target too. Importing

@@ -8,7 +8,9 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
+#include <array>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -24,6 +26,106 @@ namespace conjure::ecs {
     class world;
 
     /// <summary>
+    /// The bytes of one archived component. A small plain value lies in the payload itself, so an archive of many
+    /// entities has no allocation of its own for each of their components. Any other object has storage at an address
+    /// that never changes, also when its payload is moved: it may hold pointers into itself. The payload never runs
+    /// the object's destructor; whoever owns it does (entity_archive).
+    /// </summary>
+    class CONJURE_API component_payload final {
+        private:
+            static constexpr usize PLACE_SIZE = 40;             // a local_transform
+            static constexpr usize PLACE_ALIGNMENT = 8;
+
+            alignas(PLACE_ALIGNMENT) std::array<std::byte, PLACE_SIZE> mPlace = {};
+            std::unique_ptr<std::byte[]> mOutside = {};         // null while the bytes lie in mPlace
+            u32 mSize = 0;
+
+        public:
+            component_payload() noexcept;
+
+            ~component_payload();
+
+            component_payload(const component_payload &) = delete;
+            component_payload &operator=(const component_payload &) = delete;
+
+            component_payload(component_payload &&other) noexcept;
+            component_payload &operator=(component_payload &&other) noexcept;
+
+        public:
+            /// <summary>
+            /// Zeroed storage for one object of the type 'info'.
+            /// </summary>
+            [[nodiscard]] static component_payload zeroed(const component_info &info);
+
+            /// <summary>
+            /// A copy of 'object', one of the type 'info', made by ops.copy, or memcpy for a type without it.
+            /// </summary>
+            [[nodiscard]] static component_payload copy_of(const component_info &info, const void *object);
+
+            /// <summary>
+            /// The bytes of a plain value aligned to 'alignment'.
+            /// </summary>
+            [[nodiscard]] static component_payload plain(std::span<const std::byte> value, usize alignment);
+
+            /// <summary>
+            /// A byte by byte copy. Only for plain data, as a C# struct is.
+            /// </summary>
+            [[nodiscard]] component_payload plain_copy() const;
+
+            /// <summary>
+            /// 'size' zeroed bytes in place of what it held, at an address that never changes.
+            /// </summary>
+            void resize(usize size);
+
+            /// <summary>
+            /// Holds nothing from now on.
+            /// </summary>
+            void clear() noexcept;
+
+            [[nodiscard]] std::byte *data() noexcept {
+                return mOutside != nullptr ? mOutside.get() : mPlace.data();
+            }
+
+            [[nodiscard]] const std::byte *data() const noexcept {
+                return mOutside != nullptr ? mOutside.get() : mPlace.data();
+            }
+
+            [[nodiscard]] usize size() const noexcept {
+                return mSize;
+            }
+
+            [[nodiscard]] bool empty() const noexcept {
+                return mSize == 0;
+            }
+
+            /// <summary>
+            /// The bytes it holds outside itself.
+            /// </summary>
+            [[nodiscard]] usize outside_size() const noexcept {
+                return mOutside != nullptr ? mSize : 0;
+            }
+
+            [[nodiscard]] std::byte *begin() noexcept {
+                return data();
+            }
+
+            [[nodiscard]] std::byte *end() noexcept {
+                return data() + mSize;
+            }
+
+            [[nodiscard]] const std::byte *begin() const noexcept {
+                return data();
+            }
+
+            [[nodiscard]] const std::byte *end() const noexcept {
+                return data() + mSize;
+            }
+
+        private:
+            [[nodiscard]] static component_payload storage(usize size, usize alignment, bool isPlain);
+    };
+
+    /// <summary>
     /// One component of one archived entity. The bytes are an object image produced by ops.copy (or
     /// memcpy) and destroyed by the archive; tags have no bytes. A runtime-described (C#) type may be redefined
     /// while the archive exists, so its component keeps the description the bytes were written with
@@ -31,7 +133,7 @@ namespace conjure::ecs {
     /// </summary>
     struct archive_component {
         component_id id = {};
-        std::vector<std::byte> bytes = {};
+        component_payload bytes = {};
         const core::reflect::type_info *layout = nullptr;   // null for a type that is not DYNAMIC
     };
 
@@ -60,6 +162,7 @@ namespace conjure::ecs {
     struct archive_options {
         bool keepExternalReferences = false;
         bool keepSerializerReferences = false;  // session copies that still detach the root and reflected links
+        const component_mask *only = nullptr;   // the types to capture; null for every one
     };
 
     /// <summary>
@@ -141,6 +244,11 @@ namespace conjure::ecs {
             /// Payload bytes must be object images owned by the caller until this call.
             /// </summary>
             void push_entry(archive_entry entry);
+
+            /// <summary>
+            /// Makes room for 'count' entries in all.
+            /// </summary>
+            void reserve(usize count);
 
             /// <summary>
             /// The component payload of one entry as it was written, or an empty span when absent (or a tag). For

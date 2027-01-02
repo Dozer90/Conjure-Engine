@@ -92,7 +92,7 @@ namespace conjure::editor::game_ui {
         std::vector<ui_document_source> documents = {};
         // The text of a document that a project's widget extends and 'documents' does not hold, one of the engine's; no
         // facade is made of it.
-        ui::ui_source_reader bases = {};
+        conjure::ui::ui_source_reader bases = {};
         std::optional<ui_registry_source> registry = std::nullopt;     // none: UiInstances.g.cs lists nothing
     };
 
@@ -150,7 +150,7 @@ namespace conjure::editor::game_ui {
     /// </summary>
     [[nodiscard]] core::result<std::vector<generated_file>> generate_game_ui(
       const codegen_input &input,
-      std::vector<ui::ui_diagnostic> &diagnostics,
+      std::vector<conjure::ui::ui_diagnostic> &diagnostics,
       const assets::asset_path_resolver &resolver = {}
     );
 
@@ -158,7 +158,7 @@ namespace conjure::editor::game_ui {
     /// Reads the UI document at an asset path from any mount of the project (ui::parse_ui_contract's 'bases'):
     /// NOT_FOUND when no asset has exactly that path. 'database' must outlive the reader.
     /// </summary>
-    [[nodiscard]] ui::ui_source_reader document_reader(const assets::asset_database &database);
+    [[nodiscard]] conjure::ui::ui_source_reader document_reader(const assets::asset_database &database);
 
     /// <summary>
     /// The generation input of an open project: every UI document of the "assets" mount (a primary record whose path
@@ -170,7 +170,7 @@ namespace conjure::editor::game_ui {
     [[nodiscard]] core::result<codegen_input> collect_project_sources(
       const assets::asset_database &database,
       const engine::project &project,
-      std::vector<ui::ui_diagnostic> &diagnostics
+      std::vector<conjure::ui::ui_diagnostic> &diagnostics
     );
 
     /// <summary>

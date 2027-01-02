@@ -83,6 +83,8 @@ namespace conjure::editor::ui {
     [[nodiscard]] CONJURE_API std::string_view to_string(game_view_status status) noexcept;
 
     class CONJURE_API game_panel final : public editor_panel {
+        friend class editor_workspace;
+
         private:
             // The off-screen picture (engine/src/editor/ui/scene_picture.h); it dies with the panel, which the
             // editor layer destroys before the renderer goes.
@@ -95,6 +97,7 @@ namespace conjure::editor::ui {
             bool mMouseToGame = false;      // the last frame asked ImGui to leave the mouse to the engine
             bool mKeyboardToGame = false;   // the last frame asked ImGui to leave the keyboard to the engine
             bool mFocusTaken = false;       // the last frame lost the focus while the game held the cursor
+            bool mHoldPicture = false;   // a Model tab owns extraction this frame
             bool mDrawnSinceUpdate = false; // draw_contents ran since the last update()
             bool mGameHadInput = false;     // update() found that the game had the panel's input
             bool mShowSaveWarned = false;

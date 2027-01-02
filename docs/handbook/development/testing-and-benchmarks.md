@@ -1152,6 +1152,27 @@ When comparing physics timings, keep the job count and build configuration the s
   `push_transforms` after warmup. Each body has four child colliders. The step and pull happen
   between samples.
 
+### Measure Prefab Changes Across Many Copies
+
+Run `conjure_benchmarks --filter "scene.prefab_*"` to compare the cost of publishing a change
+with the cost of following a published prefab. The four scenarios in `bench_prefab.cpp` run
+in memory. Each copy of the four-part prefab has a distinct position. Starting with the first,
+every tenth copy overrides a child's name.
+
+| Scenarios | Timed Work |
+|---|---|
+| `scene.prefab_apply_1k` and `scene.prefab_apply_10k` | Plan Apply from the first copy, join the new definition, and bring the scene to the resulting text. |
+| `scene.prefab_follow_1k` and `scene.prefab_follow_10k` | Run `follow_scene` with an already published replacement. |
+
+Each scenario runs one untimed warm-up and three measured iterations. Outside the timer,
+it checks the entity count, the last position, and samples of inherited and overridden names,
+then restores the starting scene.
+
+Each 10,000-copy run first measures 1,000 copies of the same operation in the same process.
+Look for that baseline in the `1k` phase. The scenario fails if the larger median exceeds
+**15 times** the baseline median, even without `--enforce`. The absolute limits of all four
+scenarios are in `thresholds.json`.
+
 ### Editor frame budgets
 
 `bench_editor.cpp` holds the widget kit's frame budgets. It is compiled and its scenarios registered only when

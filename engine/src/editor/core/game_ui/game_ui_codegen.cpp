@@ -167,7 +167,7 @@ namespace conjure::editor::game_ui {
             }
             while (true) {
                 const usize dot = text.find('.');
-                if (!ui::is_registration_name(text.substr(0, dot))) {
+                if (!conjure::ui::is_registration_name(text.substr(0, dot))) {
                     return false;
                 }
                 if (dot == std::string_view::npos) {
@@ -227,13 +227,13 @@ namespace conjure::editor::game_ui {
             return text.starts_with('\n') && text.substr(1).starts_with(SECOND);
         }
 
-        ui::ui_diagnostic make_diagnostic(
+        conjure::ui::ui_diagnostic make_diagnostic(
           std::string_view code,
           std::string_view file,
           std::string pointer,
           std::string message
         ) {
-            ui::ui_diagnostic diagnostic = {};
+            conjure::ui::ui_diagnostic diagnostic = {};
             diagnostic.code = std::string(code);
             diagnostic.file = std::string(file);
             diagnostic.pointer = std::move(pointer);
@@ -241,9 +241,9 @@ namespace conjure::editor::game_ui {
             return diagnostic;
         }
 
-        core::error diagnostics_error(const std::vector<ui::ui_diagnostic> &diagnostics) {
+        core::error diagnostics_error(const std::vector<conjure::ui::ui_diagnostic> &diagnostics) {
             std::string text = {};
-            for (const ui::ui_diagnostic &diagnostic : diagnostics) {
+            for (const conjure::ui::ui_diagnostic &diagnostic : diagnostics) {
                 if (!text.empty()) {
                     text += '\n';
                 }
@@ -258,12 +258,12 @@ namespace conjure::editor::game_ui {
                   diagnostic.message
                 );
             }
-            return core::make_error(ui::ui_error::DOCUMENT_INVALID, "{}", text);
+            return core::make_error(conjure::ui::ui_error::DOCUMENT_INVALID, "{}", text);
         }
 
         struct codegen_contract {
             const ui_document_source *source = nullptr;
-            ui::contract contract = {};
+            conjure::ui::contract contract = {};
         };
 
         /// <summary>
@@ -276,40 +276,40 @@ namespace conjure::editor::game_ui {
             std::string_view accessor = {};
         };
 
-        std::optional<codegen_kind> kind_of(ui::value_kind kind) {
+        std::optional<codegen_kind> kind_of(conjure::ui::value_kind kind) {
             switch (kind) {
-                case ui::value_kind::BOOL:
+                case conjure::ui::value_kind::BOOL:
                     return codegen_kind{"bool", "Boolean"};
-                case ui::value_kind::INT:
+                case conjure::ui::value_kind::INT:
                     return codegen_kind{"int", "Int32"};
-                case ui::value_kind::FLOAT:
+                case conjure::ui::value_kind::FLOAT:
                     return codegen_kind{"float", "Single"};
-                case ui::value_kind::COLOUR:
+                case conjure::ui::value_kind::COLOUR:
                     return codegen_kind{"global::Conjure.Color", "Color"};
-                case ui::value_kind::STRING:
+                case conjure::ui::value_kind::STRING:
                     return codegen_kind{"string", "String"};
-                case ui::value_kind::ASSET:
+                case conjure::ui::value_kind::ASSET:
                     return codegen_kind{"global::Conjure.AssetId", "Asset"};
-                case ui::value_kind::ENUM:
-                case ui::value_kind::LOCALISED_TEXT:
-                case ui::value_kind::ID:
-                case ui::value_kind::DATETIME:
-                case ui::value_kind::ANCHOR:
-                case ui::value_kind::RECORD:
-                case ui::value_kind::LIST:
-                case ui::value_kind::DURATION:
+                case conjure::ui::value_kind::ENUM:
+                case conjure::ui::value_kind::LOCALISED_TEXT:
+                case conjure::ui::value_kind::ID:
+                case conjure::ui::value_kind::DATETIME:
+                case conjure::ui::value_kind::ANCHOR:
+                case conjure::ui::value_kind::RECORD:
+                case conjure::ui::value_kind::LIST:
+                case conjure::ui::value_kind::DURATION:
                     break;
             }
             return std::nullopt;
         }
 
-        std::string_view direction_summary(ui::member_direction direction) {
+        std::string_view direction_summary(conjure::ui::member_direction direction) {
             switch (direction) {
-                case ui::member_direction::INPUT:
+                case conjure::ui::member_direction::INPUT:
                     return "Written by Game code; the UI only reads it.";
-                case ui::member_direction::OUTPUT:
+                case conjure::ui::member_direction::OUTPUT:
                     return "Written by the UI; Game code only reads it.";
-                case ui::member_direction::SHARED:
+                case conjure::ui::member_direction::SHARED:
                     break;
             }
             return "Read and written by Game code and the UI.";
@@ -335,10 +335,10 @@ namespace conjure::editor::game_ui {
         // one of its members alone was said of it; a clash with a member or the name of this contract is this one's.
         void check_member_names(
           const codegen_contract &entry,
-          const ui::contract *base,
-          std::vector<ui::ui_diagnostic> &diagnostics
+          const conjure::ui::contract *base,
+          std::vector<conjure::ui::ui_diagnostic> &diagnostics
         ) {
-            const ui::contract &contract = entry.contract;
+            const conjure::ui::contract &contract = entry.contract;
             // A base's members come first among those of their sort.
             const usize baseProperties = base != nullptr ? base->properties.size() : 0;
             const usize baseEvents = base != nullptr ? base->events.size() : 0;
@@ -357,7 +357,7 @@ namespace conjure::editor::game_ui {
             };
             std::vector<std::string> argumentTypes = {};
             for (usize index = 0; index < contract.events.size(); ++index) {
-                const ui::contract_event &event = contract.events[index];
+                const conjure::ui::contract_event &event = contract.events[index];
                 std::string argumentType = event.name + "Args";
                 if (argumentType == contract.name) {
                     report_at(
@@ -438,7 +438,7 @@ namespace conjure::editor::game_ui {
                 }
             };
             for (usize index = 0; index < contract.properties.size(); ++index) {
-                const ui::contract_property &property = contract.properties[index];
+                const conjure::ui::contract_property &property = contract.properties[index];
                 const bool inherited = index < baseProperties;
                 check(property.name, "properties", inherited);
                 if (!inherited && !kind_of(property.kind).has_value()) {
@@ -455,7 +455,7 @@ namespace conjure::editor::game_ui {
                 check(contract.events[index].name, "events", index < baseEvents);
             }
             for (usize index = baseElements; index < contract.elements.size(); ++index) {
-                const ui::contract_element &element = contract.elements[index];
+                const conjure::ui::contract_element &element = contract.elements[index];
                 diagnostics.push_back(make_diagnostic(
                   "UI_SCHEMA",
                   source.assetPath,
@@ -469,14 +469,18 @@ namespace conjure::editor::game_ui {
             return std::format("0x{:016X}", hash);
         }
 
-        void append_property(std::string &out, const ui::contract_property &property, const codegen_kind &kind) {
+        void append_property(
+          std::string &out,
+          const conjure::ui::contract_property &property,
+          const codegen_kind &kind
+        ) {
             out += std::format(
               "    /// <summary>\n"
               "    /// {}\n"
               "    /// </summary>\n",
               direction_summary(property.direction)
             );
-            if (property.direction == ui::member_direction::OUTPUT) {
+            if (property.direction == conjure::ui::member_direction::OUTPUT) {
                 out += std::format(
                   "    public {} {} => _instance.Get{}(ContractHash, {});\n\n",
                   kind.type,
@@ -500,7 +504,7 @@ namespace conjure::editor::game_ui {
             );
         }
 
-        void append_float_change(std::string &out, const ui::contract_property &property) {
+        void append_float_change(std::string &out, const conjure::ui::contract_property &property) {
             out += std::format(
               "    /// <summary>\n"
               "    /// Raised once when {0} publishes a new value.\n"
@@ -542,7 +546,7 @@ namespace conjure::editor::game_ui {
             );
         }
 
-        void append_event_arguments(std::string &out, const ui::contract_event &event) {
+        void append_event_arguments(std::string &out, const conjure::ui::contract_event &event) {
             const std::string type = event.name + "Args";
             out += std::format(
               "\n"
@@ -569,7 +573,7 @@ namespace conjure::editor::game_ui {
         }
 
         std::string facade_text(const codegen_contract &entry, std::string_view rootNamespace) {
-            const ui::contract &contract = entry.contract;
+            const conjure::ui::contract &contract = entry.contract;
             const std::string &name = contract.name;
             std::string out = std::format(
               "// <auto-generated/>\n"
@@ -615,17 +619,17 @@ namespace conjure::editor::game_ui {
               hash_literal(contract.hash),
               xml_escape(entry.source->assetPath)
             );
-            for (const ui::contract_property &property : contract.properties) {
+            for (const conjure::ui::contract_property &property : contract.properties) {
                 // check_member_names refused every kind without a C# type, so none is skipped here.
                 const std::optional<codegen_kind> kind = kind_of(property.kind);
                 if (kind.has_value()) {
                     append_property(out, property, *kind);
-                    if (property.kind == ui::value_kind::FLOAT) {
+                    if (property.kind == conjure::ui::value_kind::FLOAT) {
                         append_float_change(out, property);
                     }
                 }
             }
-            for (const ui::contract_event &event : contract.events) {
+            for (const conjure::ui::contract_event &event : contract.events) {
                 out += std::format(
                   "    /// <summary>\n"
                   "    /// Raised when the UI emits {0}.\n"
@@ -638,7 +642,7 @@ namespace conjure::editor::game_ui {
             }
             // The blank line after the last member goes; the argument types follow, each after a blank line.
             out.pop_back();
-            for (const ui::contract_event &event : contract.events) {
+            for (const conjure::ui::contract_event &event : contract.events) {
                 append_event_arguments(out, event);
             }
             out += "}\n";
@@ -647,7 +651,7 @@ namespace conjure::editor::game_ui {
 
         std::string instances_text(
           const std::optional<ui_registry_source> &registry,
-          const ui::registry_document &document,
+          const conjure::ui::registry_document &document,
           const std::map<std::string, const codegen_contract *> &byPath,
           std::string_view rootNamespace
         ) {
@@ -675,7 +679,7 @@ namespace conjure::editor::game_ui {
             if (!document.instances.empty()) {
                 out += std::format("    extension(global::Conjure.UiInstances {})\n    {{\n", INSTANCES_RECEIVER);
                 bool first = true;
-                for (const ui::registry_entry &entry : document.instances) {
+                for (const conjure::ui::registry_entry &entry : document.instances) {
                     const std::string &contract = byPath.at(entry.asset)->contract.name;
                     out += std::format(
                       "{0}"
@@ -908,7 +912,7 @@ namespace conjure::editor::game_ui {
 
     core::result<std::vector<generated_file>> generate_game_ui(
       const codegen_input &input,
-      std::vector<ui::ui_diagnostic> &diagnostics,
+      std::vector<conjure::ui::ui_diagnostic> &diagnostics,
       const assets::asset_path_resolver &resolver
     ) {
         diagnostics.clear();
@@ -935,7 +939,8 @@ namespace conjure::editor::game_ui {
         std::vector<codegen_contract> contracts = {};
         std::vector<std::string> failedPaths = {};
         std::map<std::string, const ui_document_source *> nameOwners = {};
-        const ui::ui_source_reader bases = [&sources, &input](std::string_view path) -> core::result<std::string> {
+        const conjure::ui::ui_source_reader bases =
+          [&sources, &input](std::string_view path) -> core::result<std::string> {
             const auto named = [path](const ui_document_source *source) { return source->assetPath == path; };
             const auto found = std::find_if(sources.begin(), sources.end(), named);
             if (found != sources.end()) {
@@ -944,22 +949,22 @@ namespace conjure::editor::game_ui {
             if (input.bases) {
                 return input.bases(path);
             }
-            return core::make_error(ui::ui_error::DOCUMENT_INVALID, "the project has no such UI document");
+            return core::make_error(conjure::ui::ui_error::DOCUMENT_INVALID, "the project has no such UI document");
         };
         // All of them first: what is wrong with a base's own members is said of the base alone.
         struct read_document {
             const ui_document_source *source = nullptr;
-            std::vector<ui::ui_diagnostic> diagnostics = {};
-            core::result<ui::contract> contract;
+            std::vector<conjure::ui::ui_diagnostic> diagnostics = {};
+            core::result<conjure::ui::contract> contract;
         };
         std::vector<read_document> read = {};
         for (const ui_document_source *source : sources) {
-            std::vector<ui::ui_diagnostic> found = {};
-            core::result<ui::contract> contract =
-              ui::parse_ui_contract(source->text, source->assetPath, found, resolver, bases);
+            std::vector<conjure::ui::ui_diagnostic> found = {};
+            core::result<conjure::ui::contract> contract =
+              conjure::ui::parse_ui_contract(source->text, source->assetPath, found, resolver, bases);
             read.push_back(read_document{source, std::move(found), std::move(contract)});
         }
-        const auto base_of = [&read](const ui::contract &derived) -> const ui::contract * {
+        const auto base_of = [&read](const conjure::ui::contract &derived) -> const conjure::ui::contract * {
             const auto extended = [&derived](const read_document &each) {
                 return each.contract.has_value() && each.contract.value().hash == derived.ancestors.front().hash;
             };
@@ -969,8 +974,8 @@ namespace conjure::editor::game_ui {
         };
         for (read_document &document : read) {
             const ui_document_source *source = document.source;
-            std::vector<ui::ui_diagnostic> &documentDiagnostics = document.diagnostics;
-            const core::result<ui::contract> &contract = document.contract;
+            std::vector<conjure::ui::ui_diagnostic> &documentDiagnostics = document.diagnostics;
+            const core::result<conjure::ui::contract> &contract = document.contract;
             if (!contract.has_value()) {
                 if (documentDiagnostics.empty()) {
                     documentDiagnostics.push_back(make_diagnostic(
@@ -1020,18 +1025,20 @@ namespace conjure::editor::game_ui {
             byPath.emplace(entry.source->assetPath, &entry);
         }
 
-        ui::registry_document registry = {};
+        conjure::ui::registry_document registry = {};
         if (input.registry.has_value()) {
-            std::vector<ui::ui_diagnostic> registryDiagnostics = {};
-            core::result<ui::registry_document> parsed =
-              ui::parse_registry_document(input.registry->text, registryDiagnostics, input.registry->assetPath);
+            std::vector<conjure::ui::ui_diagnostic> registryDiagnostics = {};
+            core::result<conjure::ui::registry_document> parsed =
+              conjure::ui::parse_registry_document(
+                input.registry->text, registryDiagnostics, input.registry->assetPath
+              );
             if (parsed.has_value()) {
                 registry = std::move(parsed).value();
             } else {
                 std::move(registryDiagnostics.begin(), registryDiagnostics.end(), std::back_inserter(diagnostics));
             }
             for (usize index = 0; index < registry.instances.size(); ++index) {
-                const ui::registry_entry &entry = registry.instances[index];
+                const conjure::ui::registry_entry &entry = registry.instances[index];
                 if (std::find(INSTANCES_MEMBER_NAMES.begin(), INSTANCES_MEMBER_NAMES.end(), entry.name) !=
                     INSTANCES_MEMBER_NAMES.end()) {
                     diagnostics.push_back(make_diagnostic(
@@ -1090,7 +1097,7 @@ namespace conjure::editor::game_ui {
         return files;
     }
 
-    ui::ui_source_reader document_reader(const assets::asset_database &database) {
+    conjure::ui::ui_source_reader document_reader(const assets::asset_database &database) {
         return [&database](std::string_view path) -> core::result<std::string> {
             const std::optional<assets::asset_id> id = database.find_by_path(path);
             const std::optional<assets::asset_record> record = id.has_value() ? database.find(*id) : std::nullopt;
@@ -1106,7 +1113,7 @@ namespace conjure::editor::game_ui {
     core::result<codegen_input> collect_project_sources(
       const assets::asset_database &database,
       const engine::project &project,
-      std::vector<ui::ui_diagnostic> &diagnostics
+      std::vector<conjure::ui::ui_diagnostic> &diagnostics
     ) {
         diagnostics.clear();
         codegen_input input = {};
@@ -1118,7 +1125,7 @@ namespace conjure::editor::game_ui {
                 continue;
             }
             const bool document = mounts[record.mountIndex].name == ASSETS_MOUNT_NAME &&
-                                  ends_with(record.relativePath, ui::UI_DOCUMENT_EXTENSION);
+                                  ends_with(record.relativePath, conjure::ui::UI_DOCUMENT_EXTENSION);
             if (!document) {
                 continue;
             }

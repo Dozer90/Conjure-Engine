@@ -649,11 +649,11 @@ namespace conjure::editor::moving {
             scene_autosave::set_loaded_path(context, plan.scene);
             if (dirty) {
                 context.set_scene_dirty(true);
-                // Only Undo and Redo get here with unsaved changes. Their copy on disk still names the file as it was
-                // called before, and after a crash it would not find it.
-                if (auto *autosave = scene_autosave::get(context); autosave != nullptr) {
-                    autosave->tick(context, true);
-                }
+            }
+            // Undo and Redo can get here with a copy on disk. It still names the file as it was called before, and
+            // after a crash it would not find it. A scene without unsaved changes needs none.
+            if (auto *autosave = scene_autosave::get(context); autosave != nullptr) {
+                autosave->tick(context, true);
             }
         }
         context.note_asset_folders_changed();

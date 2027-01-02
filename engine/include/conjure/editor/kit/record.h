@@ -106,6 +106,7 @@ namespace conjure::editor::kit {
         u32 keyLength = 0;
         u32 textOffset = 0;
         u32 textLength = 0;
+        bool textWhole = false;                     // it shows every one of its texts, none cut with an ellipsis
 
         /// <summary>
         /// True when 'state' holds every bit of 'flag'.
@@ -152,9 +153,10 @@ namespace conjure::editor::kit {
 
             /// <summary>
             /// Appends a text the widget at 'index' drew; a second text is joined to the first with one space
-            /// ("Snap 0.5"). Nothing for NO_RECORD_ITEM or an index past the end.
+            /// ("Snap 0.5"). 'whole' says that a person can read all of it: false for a cut text and for a name that is
+            /// only recorded. Nothing for NO_RECORD_ITEM or an index past the end.
             /// </summary>
-            void append_text(u32 index, std::string_view text);
+            void append_text(u32 index, std::string_view text, bool whole = false);
 
             /// <summary>
             /// Replaces the item's state and drawing tokens (the widget knows them only after it ran its behaviour).

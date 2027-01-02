@@ -72,9 +72,10 @@ class CONJURE_API frame_record
 
 <div class="function-declaration" id="function-append-text-1"><pre><code><span class="k">void</span> append_text(
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> index,
-    std::string_view text);</code></pre></div>
+    std::string_view text,
+    <span class="k">bool</span> whole = false);</code></pre></div>
 
-<p>Appends a text the widget at <code>index</code> drew; a second text is joined to the first with one space (&quot;Snap 0.5&quot;). Nothing for <code>NO_RECORD_ITEM</code> or an index past the end.</p>
+<p>Appends a text the widget at <code>index</code> drew; a second text is joined to the first with one space (&quot;Snap 0.5&quot;). <code>whole</code> says that a person can read all of it: <code>false</code> for a cut text and for a name that is only recorded. Nothing for <code>NO_RECORD_ITEM</code> or an index past the end.</p>
 
 #### `begin_frame` {#function-begin-frame}
 

@@ -113,8 +113,8 @@ namespace conjure::scene::detail {
     template <typename ComponentType>
     void set_entry_component(ecs::archive_entry &entry, ecs::component_id id, const ComponentType &value) {
         static_assert(std::is_trivially_copyable_v<ComponentType>, "set_entry_component copies bytes");
-        std::vector<std::byte> bytes(sizeof(ComponentType));
-        std::memcpy(bytes.data(), &value, sizeof(ComponentType));
+        const std::span<const std::byte> object = std::as_bytes(std::span<const ComponentType>(&value, 1));
+        ecs::component_payload bytes = ecs::component_payload::plain(object, alignof(ComponentType));
         for (ecs::archive_component &component : entry.components) {
             if (component.id == id) {
                 component.bytes = std::move(bytes);

@@ -282,6 +282,7 @@ namespace conjure::editor {
         // Before the scripts start, so a time scale their OnCreate sets wins: each session starts at the project's
         // scale whatever the last one left (19_ui_system.md 4.6).
         mContext->engine().restore_configured_time_scale();
+        mContext->on_end_listening().emit();
         remember_mix_groups();
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         // As in a fresh game, the first sync must show the first frame even if Edit already drew it.

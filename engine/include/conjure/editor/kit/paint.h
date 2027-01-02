@@ -448,7 +448,7 @@ namespace conjure::editor::kit {
                 return mDrawList != nullptr && mKit != nullptr;
             }
 
-            void record_text(std::string_view text) const;
+            void record_text(std::string_view text, bool whole) const;
     };
 
     /// <summary>

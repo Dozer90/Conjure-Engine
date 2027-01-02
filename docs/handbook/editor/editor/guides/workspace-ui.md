@@ -272,6 +272,12 @@ in the source or the running game. A class already on all the objects is disable
 the selection's original objects and the class declaration again, then sends `script.attach` only
 for objects missing that class. The Console reports how many it skipped in a mixed selection.
 
+In Edit, Add Component offers **Scripts** for a single object. A `.cs` file dropped on the Inspector
+uses the selection. A drop in the Hierarchy or Scene uses the selection if it contains the target,
+otherwise just that target. These shortcuts use project declarations. Dropping a file with several
+script classes opens the chooser for that file. A changed selection, document, or script during
+a drag invalidates the drop. A mixed selection gets one Undo step for the new attachments.
+
 Create Prefab remembers the primary object, suggests a name from it, and starts in `prefabs`.
 Create checks that the object still exists before sending `prefab.create`. The button stays
 disabled while the request runs. Success closes the dialog. A refusal leaves the reason in it.
@@ -281,9 +287,9 @@ as a message.
 <a id="the-title-area-and-unsaved-changes"></a>
 ### Unsaved changes
 
-The first row of the Hierarchy names the open scene. While the scene has unsaved changes
-(`editor_context::scene_dirty()`), a dot stands beside the name, and the row's tooltip says "Unsaved changes" above the
-scene's path (`hierarchy_panel::UNSAVED_KEY`, `UNSAVED_TIP`). No other place shows it.
+The first row of the Hierarchy names the open scene. While `editor_context::scene_dirty()` is true,
+`hierarchy_panel` sets the name dot (`UNSAVED_KEY`) and adds “Unsaved changes” (`UNSAVED_TIP`) to
+the tooltip. Undo and Redo clear the mark on returning to the [saved step](../../commands-and-undo.md#saved-steps).
 
 Opening a project (`request_open_project`, `request_create_project`), opening a scene (`request_open_scene`, also a
 scene the Assets panel opens), New scene (`request_new_scene`), Quit (`request_quit`) and closing the window (its
@@ -400,7 +406,7 @@ its window; a panel drawn on its own (a test) keeps its title. The built-in pane
 | `viewport_panel` (`conjure/editor/ui/panels/viewport_panel.h`) | Scene | the scene through the editor camera, with picking, camera navigation, the gizmo and the editor's overlays ([below](#the-scene-and-game-panels)) |
 | `game_panel` (`conjure/editor/ui/panels/game_panel.h`) | Game | what the player sees, through the game camera; while playing it hands the mouse and the keyboard to the game, and playing or paused it is the game UI's surface ([below](#the-scene-and-game-panels)) |
 | `hierarchy_panel` (`conjure/editor/ui/panels/hierarchy_panel.h`) | Hierarchy | the scene tree from `hierarchy_cache`; click, Ctrl+click, and Shift+click (range) selection; drag onto a row to reparent, drop before or after a row to reorder among its siblings, or drop on the scene's row or below the rows to move to the root; an asset dragged from the Assets panel is placed there ([below](#placing-an-asset)); a row menu with Create (a parent, a child, or a ready-made object), Duplicate, Rename, Focus, Move to root, and Delete; inline rename with F2 or that menu (`begin_rename`, `is_renaming`), committed by Enter or a click elsewhere and cancelled by Escape; a filter. A selection made elsewhere expands its ancestors and scrolls to its row. The first row is the scene, with a dot while it has [unsaved changes](#the-title-area-and-unsaved-changes); a click on it shows the scene's settings in the Inspector (`selection_set::select_scene()`). During play, a pin column and a change-dot column at each row's right edge |
-| `inspector_panel` (`conjure/editor/ui/panels/inspector_panel.h`) | Inspector | the entity block (enabled, name, and the settings button, whose Advanced is off at every launch; a prefab instance's root adds the prefab banner with the override count, Revert, and Apply, and below them, in the error colour, why `prefab.apply` was refused, until the next press, a change of the scene, another scene, the start or stop of play, or another selection; while the prefab's payload lacks values a module change took out, during the new read and after a failed one, the count is hidden and both buttons are disabled with a tooltip that says so, also when the asset's version has not changed), the Entity section (Layer; in Advanced the guid, the parent link, and the prefab markers), then one `component.get` document per component of the primary selection, drawn through the property drawers; edits go back through `component.set` with one coalesce key per drag, so a drag is one undo entry and every other edit one of its own. The checkbox in a component's header switches it off and on (`component.set_enabled`). A row's menu resets, copies, and pastes its value ([Value forms](#value-forms)). Add Component groups the types by the menu group each was registered with and finds them as you type. While the scene itself is selected, the panel shows the scene's settings: its sky, and the gravity of its physics. During play, the pins and change dots, and Alt+click pins a row |
+| `inspector_panel` (`conjure/editor/ui/panels/inspector_panel.h`) | Inspector | the entity block (enabled, name, and the settings button, whose Advanced is off at every launch; a prefab root adds the [copy controls](#compare-prefab-copies)), the Entity section (Layer; in Advanced the guid, the parent link, and the prefab markers), then one `component.get` document per component of the primary selection, drawn through the property drawers; edits go back through `component.set` with one coalesce key per drag, so a drag is one undo entry and every other edit one of its own. The checkbox in a component's header switches it off and on (`component.set_enabled`). A row's menu resets, copies, and pastes its value ([Value forms](#value-forms)). Add Component groups the types by the menu group each was registered with and finds them as you type. While the scene itself is selected, the panel shows the scene's settings: its sky, and the gravity of its physics. During play, the pins and change dots, and Alt+click pins a row |
 | `asset_properties_panel` (`conjure/editor/ui/panels/asset_properties_panel.h`) | Properties | the file selected in the Assets panel: its import settings, its last import's messages, and what was cooked from it, or a material's values. An edit of an import setting waits until Apply sends it in one `asset.import`; Revert drops what waits, and while the panel has the focus, Ctrl+Z takes back the last waiting edit first. A material's value is saved at once (`asset.set`). The lock keeps the shown file while another is selected. Closed by default |
 | `project_settings_panel` (`conjure/editor/ui/panels/project_settings_panel.h`) | Project Settings | the open project's settings on pages, each member edited through `project.set_settings` ([below](#the-project-settings-window)). Closed by default |
 | `preferences_panel` (`conjure/editor/ui/panels/preferences_panel.h`) | Preferences | what one person chose for the editor, whatever project is open, on the pages Graphics, Scene View, Inspector, Undo History, Themes, and Code Font, saved through `editor.preferences.set` and `editor.theme.set`. Edit > Preferences... opens it, on the start screen too. Closed by default |
@@ -455,8 +461,16 @@ In the project's Assets panel, double-click a row or tile, or select it and pres
 - A folder shows its contents. The workspace asks about unsaved changes before switching scenes.
 - A prefab opens in its own workspace. Choose **Instantiate** from the file's menu to place a copy
   in the scene instead.
-- With the renderer, a picture or environment opens a [picture tab](../../user-interface.md#picture-tabs).
+- With the renderer, a picture or environment opens a [picture tab](../../user-interface.md#picture-tabs),
+  and a glTF model opens a Model tab. With audio, a sound or music file opens a Sound tab.
 - A script opens through `script.open` with the file's path. Other files open in Properties.
+
+The workspace brings an existing tab for the file to the front. Each preview shares pending
+import settings and their local Undo with Properties. With a picture or model tab focused,
+**F** fits that preview before the workspace can send `view.focus`.
+A Sound tab plays the imported clip and can keep playing behind another tab. Starting Play stops
+all such previews. After Stop, `play_controller::can_listen()` waits for the game mixer settings
+to return before another preview can start.
 
 A file's menu starts with Properties. The move actions include Rename (F2), Cut, and Duplicate.
 A folder offers Paste after Cut. File actions depend on the type. Scripts have Open script, audio
@@ -902,7 +916,8 @@ tooltip names them.
   `inspector_panel::OVERRIDE_RECOUNT_FRAMES` simulated frames, twice as many with 250 entities, three times as many with
   500, and so on. They are compared at once after a command, and after each step of a paused game.
 - **Component values.** Copy Component Values and Copy as JSON need a single object, as do pins,
-  Add Component, and the prefab buttons. Paste Component Values can replace a shared component or
+  Add Component, and the banner's Revert and Apply shortcuts. Changes can compare selected copies
+  one at a time. Paste Component Values can replace a shared component or
   script class across the selection. Paste Component Values as New skips objects that already
   have it. It cannot add a second Transform.
 
@@ -950,6 +965,22 @@ it, and a number typed or dragged over it replaces it. The inspector never adds 
 writes nothing, so set an infinity with `component.set` and the string `"inf"`. A colour with such a channel is edited
 as numbers instead of a swatch until every channel is a number again, and a rotation with such a component shows `nan`
 for its three angles; typing one angle repairs it, with the angles that are still not numbers taken as 0.
+
+### Compare Prefab Copies
+
+Open **Changes...** on a prefab root in Edit. The Inspector passes the selection to
+`copy_changes_window`. The picker switches between selected roots without altering the
+selection. Identical paths get numbers. Both row and whole-copy actions target the displayed
+copy. Enter confirms **Apply All** when enabled. Escape closes the window.
+
+The banner hides the override count and blocks its Revert and Apply shortcuts while the
+prefab lacks component values after a module change. With a known count of zero, Revert
+is disabled. A different root name, rotation, or scale still enables Apply on a single
+scene copy. Moving it alone does not.
+
+The window and [`prefab.changes`](ai-protocol.md#compare-and-change-one-copy) use the same
+comparison. The window checks the displayed copy and source again before dispatch.
+In a prefab draft it passes the document number and shows a reminder to go Back after Apply.
 
 ### Script sections
 

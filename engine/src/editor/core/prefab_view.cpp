@@ -72,14 +72,7 @@ namespace conjure::editor {
     void prefab_view::mark_saved() {
         dirty = false;
         humanEdits = false;
-        atStart = !history.can_undo();
-        floor = history.mFloor;
-        saved.reset();
-        if (!atStart) {
-            const auto &row = history.mEntries[history.cursor() - 1];
-            row->coalesceKey = 0;   // never merge the next drag across the saved position
-            saved = row;
-        }
+        history.mark_saved();
         text = std::make_shared<const scene::scene_text>(draft.kept);
     }
 
@@ -126,9 +119,7 @@ namespace conjure::editor {
     }
 
     void prefab_view::update_mark() {
-        // A new branch can have the same cursor as Save. Compare the actual retained entry.
-        dirty = history.can_undo() ? saved.lock() != history.mEntries[history.cursor() - 1] :
-          !atStart || floor != history.mFloor;
+        dirty = !history.at_save_point();
     }
 
     bool support::draft_command(std::string_view name) {
@@ -136,7 +127,7 @@ namespace conjure::editor {
         // and the recorded requests of History pass the same check as individual commands.
         static constexpr std::string_view ALLOWED[] = {
           "editor.batch", "editor.begin_transaction", "editor.end_transaction", "history.undo", "history.redo",
-          "prefab.instantiate", "entity.copy", "entity.paste", "scene.restore_text",
+          "prefab.changes", "prefab.instantiate", "entity.copy", "entity.paste", "scene.restore_text",
           "script.attach", "script.list", "script.open", "script.relink",
           "view.focus", "view.pick",
           "selection.set", "selection.get", "selection.box", "selection.clear",

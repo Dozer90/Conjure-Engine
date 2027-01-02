@@ -1,5 +1,7 @@
 #include "editor/ui/volume_rows.h"
 
+#include "editor/core/property_display.h"
+
 #include "editor/core/property_help.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/copy_name_menu.h"
@@ -42,42 +44,7 @@ namespace conjure::editor::ui {
         using core::reflect::field_kind;
         using kit::pin_state;
 
-        // Keep the real pointers for marks, Persist and edits. Only the left-hand labels are abbreviated.
-        struct volume_row {
-            std::string_view label = {};
-            std::string_view value = {};
-            std::string_view tick = {};
-            std::string_view heading = {};
-        };
-
-        constexpr volume_row VOLUME_ROWS[] = {
-            {"Shape", "/shape"},
-            {"Size", "/size"},
-            {"Radius", "/radius"},
-            {"Offset", "/offset"},
-            {"Fade", "/fadeDistance"},
-            {"Priority", "/priority"},
-
-            {"Mode", "/exposure", "/overrideExposure", "Exposure"},
-            {"EV100", "/manualEv100", "/overrideManualEv100"},
-            {"Compensation", "/exposureCompensation", "/overrideExposureCompensation"},
-            {"Minimum", "/minEv100", "/overrideMinEv100"},
-            {"Maximum", "/maxEv100", "/overrideMaxEv100"},
-            {"Speed up", "/adaptationSpeedUp", "/overrideAdaptationSpeedUp"},
-            {"Speed down", "/adaptationSpeedDown", "/overrideAdaptationSpeedDown"},
-
-            {"Curve", "/tonemap", "/overrideTonemap", "Tone Mapping"},
-            {"Look", "/agxLook", "/overrideAgxLook"},
-            {"White point", "/reinhardWhitePoint", "/overrideReinhardWhitePoint"},
-
-            {"Enabled", "/bloomEnabled", "/overrideBloomEnabled", "Bloom"},
-            {"Intensity", "/bloomIntensity", "/overrideBloomIntensity"},
-
-            {"Enabled", "/ssaoEnabled", "/overrideSsaoEnabled", "Ambient Occlusion"},
-            {"Radius", "/ssaoRadius", "/overrideSsaoRadius"},
-            {"Intensity", "/ssaoIntensity", "/overrideSsaoIntensity"},
-            {"Thickness", "/ssaoThickness", "/overrideSsaoThickness"},
-        };
+        using display::VOLUME_ROWS;
 
         // A box has no radius, and a sphere no size.
         [[nodiscard]] bool volume_row_applies(std::string_view pointer, const core::json::value &volume) {

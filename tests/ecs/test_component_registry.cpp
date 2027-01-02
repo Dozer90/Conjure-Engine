@@ -375,7 +375,7 @@ TEST_SUITE("ecs/component_registry") {
         const std::array fields = {dynamic_field_desc{core::string_id("hits"), core::reflect::type_id_of<i32>(), 0}};
         const auto script = registry.register_dynamic(make_dynamic("game.Health", fields, 4, 4));
         CONJURE_REQUIRE_OK(script);
-        CHECK(registry.info(script.value()).menuGroup.view() == "Script");
+        CHECK(registry.info(script.value()).menuGroup.view() == "C# Components");
     }
 
     TEST_CASE("component_registry - register trivial non trivial and tag") {

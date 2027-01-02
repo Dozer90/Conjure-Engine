@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <format>
 #include <optional>
+#include <set>
 #include <span>
 #include <utility>
 
@@ -284,11 +285,12 @@ namespace conjure::editor::filing {
                   ids.size()
                 ));
             }
+            const std::set<assets::asset_id> written(ids.begin(), ids.end());
             for (const assets::asset_id &id : ids) {
                 support::refresh_imported_asset(context, id);
             }
             for (const assets::asset_id &changed : imported.value().changed) {
-                if (std::ranges::find(ids, changed) == ids.end()) {
+                if (!written.contains(changed)) {
                     support::refresh_imported_asset(context, changed);
                 }
             }
@@ -369,7 +371,8 @@ namespace conjure::editor::filing {
           history &saved,
           bool undo,
           bool first,
-          std::shared_ptr<entity_links> *links
+          std::shared_ptr<entity_links> *links,
+          const draft_rejoin &rejoin
         ) {
             editor_context &context = invocation.context;
             assets::asset_database *database = context.asset_database();
@@ -509,6 +512,10 @@ namespace conjure::editor::filing {
                 // The file was read a while ago: other files were read and written since. One that another program
                 // wrote meanwhile is not written over, and what this run wrote so far is taken back.
                 const core::result<core::vfs::file_stat> still = database->vfs().stat(item.onDisk);
+                if (first && item.entry->is == role::APPLIED &&
+                    (!moved_to(*database, *item.entry).empty() || is_replaced(*database, *item.entry, item.onDisk))) {
+                    return fail(changed_since(item.entry->path));
+                }
                 if (!still.has_value() || still.value().size != item.size ||
                     still.value().writeTimeNanoseconds != item.writeTime) {
                     return fail(changed_since(item.entry->path));
@@ -528,6 +535,11 @@ namespace conjure::editor::filing {
             const std::vector<assets::asset_id> ids = written_ids(writes);
             if (const core::result<void> done = import_written(context, *database, ids); !done.has_value()) {
                 return fail(done.get_error());
+            }
+            if (rejoin) {
+                if (const auto joined = rejoin(); !joined.has_value()) {
+                    return fail(joined.get_error());
+                }
             }
             if (textGoes) {
                 read_shown(context, ids);
@@ -602,9 +614,10 @@ namespace conjure::editor::filing {
           history &saved,
           bool undo,
           bool first,
-          std::shared_ptr<entity_links> *links
+          std::shared_ptr<entity_links> *links,
+          const draft_rejoin &rejoin = {}
         ) {
-            core::result<void> done = run_files(invocation, saved, undo, first, links);
+            core::result<void> done = run_files(invocation, saved, undo, first, links, rejoin);
             if (!done.has_value() && !invocation.errorDetails.root()["unchanged"].is_valid()) {
                 support::tell_history(invocation, true);    // it failed before its first write
             }
@@ -790,7 +803,8 @@ namespace conjure::editor::filing {
     core::result<command_outcome> execute(
       command_invocation &invocation,
       command_outcome outcome,
-      std::shared_ptr<history> saved
+      std::shared_ptr<history> saved,
+      const draft_rejoin &rejoin
     ) {
         editor_context &context = invocation.context;
         if (outcome.label.empty()) {
@@ -846,7 +860,9 @@ namespace conjure::editor::filing {
         }
 
         std::shared_ptr<entity_links> links = {};
-        const core::result<void> done = run(invocation, whole.has_value() ? *whole : *saved, false, true, &links);
+        const core::result<void> done = run(
+          invocation, whole.has_value() ? *whole : *saved, false, true, &links, rejoin
+        );
         if (!done.has_value()) {
             expire_sides(*saved);
             return done.get_error();
@@ -955,8 +971,9 @@ namespace conjure::editor::filing {
                 );
             }
             // The question about unsaved changes names the parts this scene handed over, and no others.
-            std::erase_if(saved->handed, [&found](const handed_part &part) {
-                return std::ranges::find(found.handed, part.guid) == found.handed.end();
+            const std::set<core::uuid> handed(found.handed.begin(), found.handed.end());
+            std::erase_if(saved->handed, [&](const handed_part &part) {
+                return !handed.contains(part.guid);
             });
             for (const file &entry : saved->files) {
                 if (entry.is == role::APPLIED || entry.is == role::GENERATED_PREFAB) {

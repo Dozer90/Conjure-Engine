@@ -9,6 +9,7 @@
 #include "editor/ui/asset_pictures.h"
 #include "editor/ui/folder_picker.h"
 #include "editor/ui/clip_kinds.h"
+#include "editor/ui/script_attachment.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/panels/asset_drop.h"
 #include "editor/ui/panels/asset_folders.h"
@@ -1884,7 +1885,9 @@ namespace conjure::editor::ui {
         // The shared tile payload stays a single id for reference fields and folder moves.
         if (const auto drag = kit::dragged_tile()) {
             const bool multiple = mMove->picked.size() > 1 && mMove->picked.contains(*drag);
-            context.set_asset_drag(core::uuid::parse(*drag).value_or(core::uuid{}), multiple);
+            const auto file = core::uuid::parse(*drag).value_or(core::uuid{});
+            context.set_asset_drag(file, multiple);
+            remember_script_drag(context, file);
         }
         if (keys && deletePressed && mMove->can_delete()) {
             delete_selected(context);
@@ -2779,6 +2782,12 @@ namespace conjure::editor::ui {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         } else if (entry.tileIcon == TEXTURE_TILE_ICON || entry.tileIcon == "tile.environment") {
             mPropertiesRequest = properties_request{entry.uuid, true, true};
+        } else if (entry.model) {
+            mPropertiesRequest = properties_request{.uuid = entry.uuid, .open = true, .model = true};
+#endif
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        } else if (entry.tileIcon == SOUND_TILE_ICON) {
+            mPropertiesRequest = properties_request{.uuid = entry.uuid, .open = true, .sound = true};
 #endif
         } else {
             (void) open_asset(context, entry.path, entry.uuid);

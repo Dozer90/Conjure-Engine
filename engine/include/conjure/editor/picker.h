@@ -57,6 +57,7 @@ namespace conjure::editor {
         math::vec3 normal = math::vec3(0.0f, 1.0f, 0.0f);
         f32 distance = 0.0f;
         bool hit = false;
+        std::optional<u32> materialSlot = {};       // of the mesh part hit; none where no triangle was tested
 
         /// <summary>
         /// {hit, guid, point, normal, distance} as view.pick returns it.

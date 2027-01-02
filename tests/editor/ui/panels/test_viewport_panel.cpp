@@ -46,6 +46,7 @@
 #include "conjure/editor/kit/layout.h"
 #include "conjure/editor/kit/paint.h"
 #include "conjure/editor/kit/record.h"
+#include "conjure/editor/kit/views.h"
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/picker.h"
 #include "conjure/editor/play_controller.h"
@@ -827,14 +828,16 @@ namespace {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     // The two pictures side by side on the null device. The first frame gives the Scene panel its rectangle.
     struct selection_pictures {
-        editor_test::picture_editor editor = {};
+        editor_test::picture_editor editor;
         imgui_frame_scope scope{math::vec2(1000.0f, 600.0f)};
         editor_test::ui_kit uiKit;
         viewport_panel panel = {};
         game_panel game = {};
         std::string camera = {};
 
-        selection_pictures() {
+        selection_pictures() : selection_pictures(std::filesystem::path{}) {}
+
+        explicit selection_pictures(const std::filesystem::path &project) : editor(project) {
             editor.use_window_renderer(true);
             // Keep the game camera's own pick box well outside the selection drag.
             camera = editor.add_camera("Main", core::json::document::object(), math::vec3(50.0f, 0.0f, 10.0f));
@@ -866,11 +869,18 @@ namespace {
             return entity;
         }
 
-        void draw() {
+        void draw(std::string_view payload = {}) {
             editor_context &context = editor.context();
             // The application begins ImGui's frame before updating the panels. The Select tool already has
             // this frame's pointer when the Scene panel queues the view.
             scope.begin_frame();
+            if (!payload.empty()) {
+                REQUIRE(ImGui::BeginDragDropSource(
+                  ImGuiDragDropFlags_SourceExtern | ImGuiDragDropFlags_SourceNoPreviewTooltip
+                ));
+                (void) ImGui::SetDragDropPayload(kit::GRID_DRAG_PAYLOAD.data(), payload.data(), payload.size());
+                ImGui::EndDragDropSource();
+            }
             panel.update(context);
             game.update(context);
             {
@@ -2807,6 +2817,117 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         }
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("viewport_panel - a script attaches at a Scene hit and ignores empty space") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto hit = add_centred_sprite(editor);
+        (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://scripts/Flight.cs");
+        REQUIRE(id.has_value());
+        context.selection().set(guids_of(hit));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100, 650));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const auto steps = context.undo().size();
+        const auto centre = picture_of(panel).centre();
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), centre + math::vec2(310, 180));
+        CHECK(context.undo().size() == steps);
+        CHECK(context.script_request() == nullptr);
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), centre);
+        CHECK(context.undo().size() == steps + 1);
+        CHECK(context.selection().primary().to_string() == hit);
+        const auto value = editor.ok("component.get", core::json::object({{"entity", hit}, {"path", "script"}}));
+        CHECK(value.root()["value"]["scripts"][0]["class"].as_string() == "Game.Flight");
+    }
+#endif
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("viewport_panel - a material goes on the part of the model under the pointer (#548)") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto wide = testing::sign_mesh();
+        auto narrow = testing::sign_mesh(false);
+        assets::asset_slot wideSlot = {};
+        assets::asset_slot narrowSlot = {};
+        const auto add = [&](const char *name, f32 height, assets::asset_slot &slot, renderer::mesh_asset &mesh) {
+            const auto guid = editor.create_entity(name);
+            (void) editor.ok("entity.set_transform", core::json::object({
+              {"entity", guid}, {"position", core::json::array({0.0f, height, 0.0f})},
+            }));
+            testing::show_mesh(editor, guid, slot, mesh);
+            return guid;
+        };
+        const auto sign = add("Sign", 0.0f, wideSlot, wide);
+        const auto twin = add("Twin", 30.0f, wideSlot, wide);
+        const auto plate = add("Plate", 60.0f, narrowSlot, narrow);
+        // A lamp before the sign has a mark and a box to click, and no surface.
+        const auto lamp = editor.create_entity("Lamp");
+        (void) editor.ok("component.add", core::json::object({{"entity", lamp}, {"type", "light"}}));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", lamp}, {"position", core::json::array({-1.0f, 0.0f, 2.0f})},
+        }));
+        const auto stone = editor.ok("asset.create_material", core::json::object({{"path", "materials/stone"}}));
+        const std::string id(stone.root()["uuid"].as_string());
+        (void) editor.ok("view.set_camera", core::json::object({
+          {"position", core::json::array({0, 0, 10})}, {"target", core::json::array({0, 0, 0})},
+        }));
+        editor.pump(2);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100, 650));
+        editor_test::ui_kit uiKit;
+        bool together = false;
+        SUBCASE("something else is selected") {
+            context.selection().set(guids_of(plate));
+        }
+        SUBCASE("the object is one of the selected ones") {
+            together = true;
+            (void) editor.ok("selection.set", core::json::object({
+              {"entities", core::json::array({plate, sign, twin})},
+            }));
+        }
+        draw_pinned(editor, panel, scope);
+        draw_pinned(editor, panel, scope);
+        const auto selected = context.selection().primary();
+        const auto steps = context.undo().size();
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto entities = context.world().entity_count();
+        const auto centre = picture_of(panel).centre();
+        const f32 metre = 1.0f / context.camera().world_units_per_pixel(panel.rect_size().y);
+        const auto drop = [&](math::vec2 metres) {
+            editor_ui_test::drop_asset(editor, panel, scope, id, centre + metre * math::vec2(metres.x, -metres.y));
+        };
+        const auto holds = [&](const std::string &guid, u32 slot) {
+            return testing::held_by(editor, guid, std::format("mesh_renderer.materials[{}]", slot)) == id;
+        };
+        const editor_test::info_log_scope lines;
+        drop({0.0f, 2.5f});                         // nothing there, and nothing to place
+        CHECK(context.undo().size() == steps);
+        CHECK(editor.log().count(core::log_level::WARN) == 0);
+        drop({-1.0f, 0.0f});                        // the left part, through the lamp's mark
+        CHECK(holds(sign, 2));
+        CHECK_FALSE(holds(sign, 0));
+        CHECK(holds(twin, 2) == together);
+        CHECK_FALSE(holds(plate, 0));
+        CHECK(context.undo().size() == steps + 1);
+        CHECK(editor.log().contains("is on 2 of the 3 selected objects") == together);
+        drop({1.0f, 0.0f});
+        CHECK(holds(sign, 0));
+        CHECK(holds(twin, 0) == together);
+        CHECK(holds(plate, 0) == together);
+        CHECK(context.undo().size() == steps + 2);
+        drop({1.0f, 0.0f});                         // it has it already
+        CHECK(context.undo().size() == steps + 2);
+        CHECK(context.selection().primary() == selected);
+        CHECK(context.world().entity_count() == entities);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::capture_snapshot(editor) == before);
+    }
+#endif
+
     TEST_CASE("viewport_panel - a screen sprite is never a surface for a prefab drop") {
         editor_test::headless_editor editor = {};
         const std::string prefab = placement_prefab(editor);
@@ -4099,6 +4220,35 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         scope.set_mouse(centre, false);
         draw_pinned(editor, panel, scope);
         CHECK(panel.pick_count() == 1);
+        REQUIRE(editor.context().selection().size() == 1);
+        CHECK(editor.context().selection().primary().to_string() == guid);
+    }
+
+    TEST_CASE("viewport_panel - Ctrl with a press on a handle drags it and keeps the selection (#547)") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = add_centred_sprite(editor);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        draw_pinned(editor, panel, scope);
+        const math::vec2 centre = panel.rect_min() + panel.rect_size() * 0.5f;
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+        for (int frame = 0; frame < 3; ++frame) {
+            scope.set_mouse(centre, false);
+            draw_pinned(editor, panel, scope);
+        }
+        REQUIRE(panel.gizmo().is_over());
+        for (const math::vec2 &along : {math::vec2(0.0f), math::vec2(30.0f, 0.0f)}) {
+            scope.set_mouse(centre + along, true);
+            draw_pinned(editor, panel, scope);
+        }
+        CHECK(panel.gizmo().is_dragging());
+        scope.set_mouse(centre + math::vec2(30.0f, 0.0f), false);
+        draw_pinned(editor, panel, scope);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+        draw_pinned(editor, panel, scope);
+        CHECK(panel.pick_count() == 0);
         REQUIRE(editor.context().selection().size() == 1);
         CHECK(editor.context().selection().primary().to_string() == guid);
     }
@@ -9132,6 +9282,86 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+    TEST_CASE("viewport_panel - a script outlines the hit shape or every selected shape until release") {
+        testing::temp_directory directory("script_shapes");
+        editor_test::write_project(directory.path(), "Shapes");
+        CONJURE_REQUIRE_OK(directory.write_text("assets/Flight.cs", "class Flight : Conjure.ScriptBehaviour {}"));
+        selection_pictures test(directory.path());
+        auto &context = test.editor.context();
+        auto &database = CONJURE_REQUIRE_NOT_NULL(context.asset_database());
+        CONJURE_REQUIRE_OK(database.scan());
+        const auto id = database.find_by_path("assets://Flight.cs");
+        REQUIRE(id.has_value());
+        const auto target = test.add("Target", "sprite");
+        const auto other = test.add("Other", "sprite");
+        (void) test.editor.ok("entity.set_transform", core::json::object({
+          {"entity", other}, {"position", core::json::array({2.0f, 0.0f, 0.0f})},
+        }));
+        context.selection().set(guids_of(other));
+        test.frame();
+        test.frame();
+        const auto centre = picture_of(test.panel).centre();
+        const auto hover = [&](math::vec2 point) {
+            test.scope.set_mouse(point, true);
+            test.draw(id->to_string());
+            test.editor.end_frame();
+        };
+        const auto colour = [](kit::colour_token key) {
+            const auto &tone = token(key);
+            return core::rgba8{tone.r, tone.g, tone.b, 255};
+        };
+        // As with a drag from Assets, the press starts outside Scene and cannot start a selection box.
+        hover(math::vec2(700.0f, 200.0f));
+        hover(centre);
+        const auto single = test.request();
+        REQUIRE(single != nullptr);
+        REQUIRE(single->members.size() == 1);
+        CHECK(single->members.front().entityId == test.entity_of(target).index);
+        CHECK(single->colour == colour(kit::colour_token::DROP_LINE));
+        CHECK(test.panel.outline_count() == 0);
+        CHECK(context.selection().primary().to_string() == other);
+        hover(math::vec2(700.0f, 200.0f));
+        const auto away = test.request();
+        REQUIRE(away != nullptr);
+        REQUIRE(away->members.size() == 1);
+        CHECK(away->members.front().entityId == test.entity_of(other).index);
+        CHECK(away->colour == colour(kit::colour_token::ACCENT));
+        (void) test.editor.ok("selection.set", core::json::object({
+          {"entities", core::json::array({target, other})},
+        }));
+        hover(centre);
+        const auto together = test.request();
+        REQUIRE(together != nullptr);
+        CHECK(together->members.size() == 2);
+        CHECK(together->colour == colour(kit::colour_token::DROP_LINE));
+        CHECK(test.panel.outline_count() == 0);
+
+        // A missing mesh mirror cannot contribute to the mask. Only that member gets a box.
+        const auto cube = test.add("Crate", "mesh_renderer");
+        const auto ids = overlay_pick_components(context.scene());
+        auto *mesh = static_cast<renderer::mesh_renderer_component *>(
+          context.world().get_raw(test.entity_of(cube), ids.mesh, true)
+        );
+        REQUIRE(mesh != nullptr);
+        mesh->mesh = assets::asset_ref<renderer::mesh_asset>(core::uuid::generate());
+        (void) test.editor.ok("entity.set_transform", core::json::object({
+          {"entity", cube}, {"position", core::json::array({-2.0f, 0.0f, 0.0f})},
+        }));
+        (void) test.editor.ok("selection.set", core::json::object({
+          {"entities", core::json::array({target, other, cube})},
+        }));
+        hover(centre);
+        REQUIRE(test.request() != nullptr);
+        CHECK(test.request()->members.size() == 2);
+        CHECK(test.panel.outline_count() == 1);
+        test.scope.set_mouse(centre, false);
+        test.frame();
+        const auto released = test.request();
+        REQUIRE(released != nullptr);
+        CHECK(released->members.size() == 2);
+        CHECK(released->colour == colour(kit::colour_token::ACCENT));
+    }
 
     TEST_CASE("viewport_panel - only the Scene picture outlines selected subtrees and keeps undrawn boxes") {
         selection_pictures test = {};

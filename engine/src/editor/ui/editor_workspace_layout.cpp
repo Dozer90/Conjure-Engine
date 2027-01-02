@@ -125,7 +125,7 @@ namespace conjure::editor::ui {
             const std::array<std::span<const char *const>, 5> regions = {
                 CENTRE_PANELS, LEFT_PANELS, RIGHT_PANELS, BOTTOM_LEFT_PANELS, BOTTOM_RIGHT_PANELS,
             };
-            const auto home = panel.starts_with(asset_properties_panel::PICTURE_PREFIX) ?
+            const auto home = asset_properties_panel::file_tab(panel) ?
               std::string_view(CENTRE_PANELS.front()) : panel;
             for (const auto region : regions) {
                 if (std::ranges::find(region, home) == region.end()) {
@@ -985,7 +985,7 @@ namespace conjure::editor::ui {
         }
         // Asked before the panel draws: it may open another one, which moves the list 'entry' is in.
         if (mPrefabScreen && entry.name != "assets" && entry.name != "console" &&
-          !entry.name.starts_with(asset_properties_panel::PICTURE_PREFIX)) {
+          !asset_properties_panel::file_tab(entry.name)) {
             if (!entry.panel->is_open()) {
                 return;
             }
@@ -1004,7 +1004,7 @@ namespace conjure::editor::ui {
 
         auto *preferences = entry.name == preferences_panel::REGISTRY_NAME ?
           dynamic_cast<preferences_panel *>(entry.panel.get()) : nullptr;
-        if (entry.name.starts_with(asset_properties_panel::PICTURE_PREFIX) && entry.panel->is_open()) {
+        if (asset_properties_panel::file_tab(entry.name) && entry.panel->is_open()) {
             auto &panel = *entry.panel;
             const auto *properties = dynamic_cast<const asset_properties_panel *>(&panel);
             const auto *database = context.asset_database();

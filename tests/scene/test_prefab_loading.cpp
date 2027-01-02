@@ -602,8 +602,8 @@ TEST_SUITE("scene/prefab_loading") {
         REQUIRE(plain.tree != nullptr);
         CHECK(plain.tree->archive == plain.archive);
         REQUIRE(plain.tree->table.size() == 2);
-        CHECK(plain.tree->table[0].path.ids == std::vector<core::uuid>{hubId});
-        CHECK(plain.tree->table[1].path.ids == std::vector<core::uuid>{spokeId});
+        CHECK(plain.tree->table[0].path == scene::prefab_path{{hubId}});
+        CHECK(plain.tree->table[1].path == scene::prefab_path{{spokeId}});
         CHECK(plain.tree->table[0].owner == NO_ENTRY);
         CHECK_FALSE(link_at(fixture, *plain.archive, 0).has_value());
 

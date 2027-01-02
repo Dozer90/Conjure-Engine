@@ -9,6 +9,7 @@
 #include "editor/ui/light_handles.h"
 #include "editor/ui/panels/entity_menu.h"
 #include "editor/ui/panels/inspector_selection.h"
+#include "editor/ui/panels/model_preview.h"
 #include "editor/ui/scene_picture.h"
 #include "editor/ui/ui_common.h"
 
@@ -76,11 +77,29 @@ namespace conjure::editor::ui {
         }
     }
 
+    picture_claim prefab_screen::claim_picture(const editor_context &context, bool movingModel) const {
+        // Update precedes begin. A switch to a child, or back to its parent, must
+        // show that document before a model can take the next extraction.
+        const auto *view = context.viewed_prefab();
+        if (!view || mPages.empty() || mPages.back()->token != view->token || mFirstPicture) {
+            return picture_claim::RESERVE;
+        }
+        const bool dragging = !movingModel && (kit::mouse_dragging(kit::mouse_button::LEFT) ||
+          kit::mouse_dragging(kit::mouse_button::MIDDLE) || kit::mouse_dragging(kit::mouse_button::RIGHT));
+        if (dragging || context.is_dragging() || context.scene_flying() || mViewport.mBox ||
+          mViewport.mCameraDrag != viewport_panel::camera_drag::NONE || mViewport.mGizmo.is_dragging() ||
+          (mViewport.mLightHandles && mViewport.mLightHandles->is_dragging())) {
+            return picture_claim::RESERVE;
+        }
+        return mDrawn ? picture_claim::SHARE : picture_claim::NONE;
+    }
+
     bool prefab_screen::begin(editor_context &context) {
         auto &view = *context.viewed_prefab();
         const bool changed = mPages.empty() || !mPages.back() || mPages.back()->token != view.token;
         if (changed) {
             release(context);
+            mFirstPicture = true;
         }
         mPages.resize(context.prefab_depth());
         auto &current = mPages.back();
@@ -572,6 +591,7 @@ namespace conjure::editor::ui {
 
     void prefab_screen::draw_scene(editor_context &context, prefab_view &view, hierarchy_cache &cache) {
         mDrawn = true;
+        mFirstPicture = false;
         const auto &tokens = kit::require_kit().tokens();
         auto &panel = mViewport;
         auto &eye = view.camera;
@@ -628,7 +648,7 @@ namespace conjure::editor::ui {
                 camera.outline = mOutline;
             }
         }
-        if (panel.mPicture->render(context.renderer(), camera)) {
+        if (!panel.mHoldPicture && panel.mPicture->render(context.renderer(), camera)) {
             context.submit_prefab_view();
         }
 #endif

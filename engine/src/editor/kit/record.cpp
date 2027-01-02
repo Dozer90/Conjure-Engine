@@ -46,11 +46,12 @@ namespace conjure::editor::kit {
         return static_cast<u32>(mItems.size() - 1);
     }
 
-    void frame_record::append_text(u32 index, std::string_view text) {
+    void frame_record::append_text(u32 index, std::string_view text, bool whole) {
         if (index >= mItems.size() || text.empty()) {
             return;
         }
         record_item &item = mItems[index];
+        item.textWhole = whole && (item.textLength == 0 || item.textWhole);
         const bool atEnd = item.textOffset + item.textLength == mStrings.size();
         if (!atEnd) {
             // Another item recorded text since: this item's text moves to the end so it stays one run. Widgets draw

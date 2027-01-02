@@ -48,6 +48,7 @@ set(CONJURE_BENCHMARK_SOURCES
     bench_core.cpp
     bench_ecs.cpp
     bench_headless_engine.cpp
+    bench_prefab.cpp
     bench_scene.cpp
     bench_support.cpp
     bench_support.h
@@ -71,6 +72,10 @@ set(CONJURE_BENCHMARK_SCENARIOS
     scene.transform_propagation_10k_sparse
     scene.snapshot_capture_restore_10k
     scene.load_10k
+    scene.prefab_apply_1k
+    scene.prefab_apply_10k
+    scene.prefab_follow_1k
+    scene.prefab_follow_10k
     assets.first_scan_100
     engine.headless_engine_construct
 )

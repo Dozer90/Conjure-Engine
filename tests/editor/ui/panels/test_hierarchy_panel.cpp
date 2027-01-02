@@ -10,6 +10,9 @@
 #include "ui/draw_test_support.h"
 #include "ui/panel_test_support.h"
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "editor/core/document_scripts.h"
+#endif
 #include "editor/core/prefab_view.h"
 #include "editor/kit/edit_session.h"
 #include "editor/ui/panels/asset_placement.h"
@@ -46,6 +49,7 @@
 #include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "box_test_support.h"
     #include "conjure/renderer/components.h"
 #endif
 
@@ -878,7 +882,147 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         CHECK(editor.context().undo().size() == entries);
     }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("hierarchy_panel - script drops fill a mixed selection once or just the unselected row") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto first = editor.create_entity("First");
+        const auto second = editor.create_entity("Second");
+        const auto third = editor.create_entity("Third");
+        const auto fourth = editor.create_entity("Fourth");
+        (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://scripts/Flight.cs");
+        REQUIRE(id.has_value());
+        (void) editor.ok("script.attach", core::json::object({{"entity", first}, {"className", "Game.Flight"}}));
+        (void) editor.ok("selection.set", core::json::object({
+          {"entities", core::json::array({first, second, third})},
+        }));
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100, 650));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto primary = context.selection().primary();
+        const auto steps = context.undo().size();
+        const auto before = editor_test::capture_snapshot(editor);
+        auto point = row_point("First");
+        bool mixed = false;
+        bool outside = false;
+        SUBCASE("the hit row has it already") {
+            mixed = true;
+        }
+        SUBCASE("an unselected row") {
+            point = row_point("Fourth");
+            outside = true;
+        }
+        SUBCASE("the space below the rows") {
+            const auto &tree = CONJURE_REQUIRE_NOT_NULL(tree_window());
+            point.y = tree.Pos.y + tree.Size.y - 20.0f;
+        }
+        const editor_test::info_log_scope lines;
+        editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), point, math::vec2(400, 600));
+        CHECK(context.script_request() == nullptr);
+        CHECK(context.selection().size() == 3);
+        CHECK(context.selection().primary() == primary);
+        CHECK(editor.log().contains("Attached Game.Flight to 2. 1 already had it.") == mixed);
+        const auto has = [&](const std::string &object) {
+            return editor::access::has_script(context, entity_of(editor, object),
+              scripting::script_name_hash("Game.Flight"));
+        };
+        CHECK(has(first));
+        CHECK(has(second) == mixed);
+        CHECK(has(third) == mixed);
+        CHECK(has(fourth) == outside);
+        REQUIRE(context.undo().size() == steps + (mixed || outside ? 1 : 0));
+        if (mixed || outside) {
+            const auto after = editor_test::capture_snapshot(editor);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::capture_snapshot(editor) == before);
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::capture_snapshot(editor) == after);
+        }
+    }
+
+    TEST_CASE("hierarchy_panel - a dropped script uses only the open prefab and its Undo") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        const auto root = editor.create_entity("Runner");
+        const auto source = editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "Runner"}}));
+        (void) editor.ok("script.create", core::json::object({{"name", "Flight"}}));
+        const auto id = CONJURE_REQUIRE_NOT_NULL(context.asset_database()).find_by_path("assets://scripts/Flight.cs");
+        REQUIRE(id.has_value());
+        const auto steps = context.undo().size();
+        CONJURE_REQUIRE_OK(context.open_prefab(core::uuid::parse(source.root()["uuid"].as_string()).value()));
+        auto &view = CONJURE_REQUIRE_NOT_NULL(context.viewed_prefab());
+        const auto flight = scripting::script_name_hash("Game.Flight");
+        {
+            const prefab_target target(context, view.address());
+            REQUIRE(static_cast<bool>(target));
+            hierarchy_panel panel = {};
+            imgui_frame_scope scope(math::vec2(1100, 650));
+            editor_test::ui_kit uiKit;
+            frames(editor, panel, scope, 2);
+            editor_ui_test::drop_asset(editor, panel, scope, id->to_string(), row_point("Runner"),
+              math::vec2(400, 600));
+            REQUIRE(view.history.size() == 1);
+            CHECK(editor::access::has_script(context, view.root, flight));
+        }
+        {
+            const prefab_target target(context, view.address());
+            CONJURE_REQUIRE_OK(context.dispatcher().execute({"history.undo", core::json::document::object()}));
+            CHECK_FALSE(editor::access::has_script(context, view.root, flight));
+        }
+        context.leave_prefab();
+        CHECK(context.undo().size() == steps);
+        CHECK_FALSE(editor::access::has_script(context, entity_of(editor, root), flight));
+    }
+#endif
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("hierarchy_panel - a material on a row goes on every part, and only on what can hold one (#548)") {
+        editor_test::headless_editor editor = {};
+        auto &context = editor.context();
+        auto mesh = testing::sign_mesh();
+        assets::asset_slot slot = {};
+        const auto sign = editor.create_entity("Sign");
+        testing::show_mesh(editor, sign, slot, mesh);
+        const auto rope = editor.create_entity("Rope");
+        (void) editor.ok("component.add", core::json::object({{"entity", rope}, {"type", "line"}}));
+        (void) editor.create_entity("Empty");
+        const auto stone = editor.ok("asset.create_material", core::json::object({{"path", "materials/stone"}}));
+        const std::string id(stone.root()["uuid"].as_string());
+        hierarchy_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1100, 650));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const auto steps = context.undo().size();
+        const auto before = editor_test::capture_snapshot(editor);
+        const auto entities = context.world().entity_count();
+        const auto drop = [&](math::vec2 point) {
+            editor_ui_test::drop_asset(editor, panel, scope, id, point, math::vec2(400, 600));
+        };
+        drop(row_point("Sign"));
+        for (u32 index = 0; index < 4; ++index) {
+            CAPTURE(index);
+            // The sign draws with the slots 0 and 2.
+            const auto path = std::format("mesh_renderer.materials[{}]", index);
+            CHECK((testing::held_by(editor, sign, path) == id) == (index % 2 == 0));
+        }
+        CHECK(context.undo().size() == steps + 1);
+        drop(row_point("Rope"));
+        CHECK(testing::held_by(editor, rope, "line.material") == id);
+        CHECK(context.undo().size() == steps + 2);
+        // No model: the Console says why nothing happened. Below the rows there is nothing to say.
+        drop(row_point("Empty"));
+        CHECK(editor.log().contains("'Empty' has no model of its own"));
+        const auto &tree = CONJURE_REQUIRE_NOT_NULL(tree_window());
+        drop(math::vec2(row_point("Sign").x, tree.Pos.y + tree.Size.y - 20.0f));
+        CHECK(context.undo().size() == steps + 2);
+        CHECK(context.world().entity_count() == entities);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::capture_snapshot(editor) == before);
+    }
+
     TEST_CASE("hierarchy_panel - a sheet on a row selects one natural first cell in Edit or Play") {
         editor_test::headless_editor editor = {};
         auto &context = editor.context();
