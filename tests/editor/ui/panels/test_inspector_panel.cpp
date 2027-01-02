@@ -3581,6 +3581,57 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         }
     }
 
+    TEST_CASE("inspector_panel - a tooltip in Changes adds to what its cell shows, and never repeats it") {
+        editor_test::headless_editor editor = {};
+        const auto root = editor.create_entity("Car");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/car"}}));
+        move_to(editor, root, 1.2345678f, 0.0f, 0.0f);
+        (void) editor.ok("entity.create", core::json::object({{"name", "Mirror"}, {"parent", root}}));
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({root})}}));
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::CHANGES_PREFAB_KEY)).id);
+        draw(editor, panel, scope);
+        // What the tooltip says over the part of the window that shows 'text': "" for none.
+        const auto hint_over = [&](std::string_view text) {
+            CAPTURE(text);
+            const auto items = record().items();
+            const auto found = std::ranges::find_if(items, [&](const auto &item) {
+                return text_of(item).ends_with(text);
+            });
+            REQUIRE(found != std::ranges::end(items));
+            const auto at = found->bounds.centre();
+            scope.set_mouse({std::floor(at.x), std::floor(at.y)}, false);
+            for (i32 i = 0; i < 60; ++i) {
+                draw(editor, panel, scope);
+            }
+            std::string hint = {};
+            for (const ImGuiWindow *window : ImGui::GetCurrentContext()->Windows) {
+                if ((window->Flags & ImGuiWindowFlags_Tooltip) == 0 || !window->Active) {
+                    continue;
+                }
+                const ImRect whole = window->Rect();
+                for (const auto &item : record().items()) {
+                    const auto middle = item.bounds.centre();
+                    if (item.role == kit::type_role::CAPTION && whole.Contains(ImVec2(middle.x, middle.y))) {
+                        hint = text_of(item);
+                    }
+                }
+            }
+            scope.set_mouse({-10.0f, -10.0f}, false);
+            draw(editor, panel, scope);
+            return hint;
+        };
+        CHECK(hint_over("[1.235, 0, 0] m") == "Exact value: [1.2345678, 0, 0] m");
+        CHECK(hint_over("[0, 0, 0] m").empty());
+        CHECK(hint_over("Mirror") == "Car / Mirror");
+        CHECK(hint_over("Added").empty());
+        CHECK(hint_over(" / Car") == "assets/prefabs/car.prefab.json");
+    }
+
     TEST_CASE("inspector_panel - Changes scrolls a thousand additions with the actions outside the list") {
         editor_test::headless_editor editor = {};
         const auto root = editor.create_entity("Car");

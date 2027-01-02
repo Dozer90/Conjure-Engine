@@ -2107,6 +2107,36 @@ namespace conjure::editor::kit {
         }
     }
 
+    namespace {
+        constexpr std::string_view PROMPT_CLOSE_KEY = "prompt_close";
+        constexpr metric PROMPT_CLOSE_ICON = metric::ICON_TINY;
+
+        /// <summary>
+        /// The button that closes a prompt, in the middle of the height of 'title'. Its cross, rather than the square
+        /// around it, ends where the title's line does. Neither the layout nor the size of the window knows of it.
+        /// </summary>
+        [[nodiscard]] bool prompt_close(const rect &title, const token_set &tokens) {
+            const layout_guard guard;
+            const f32 before = layout_reach();
+            const math::vec2 size = size_of(icon_button_size::HEADER, tokens);
+            const f32 over = std::floor((size.x - tokens.px(PROMPT_CLOSE_ICON)) * 0.5f);
+            const math::vec2 corner(title.max.x - size.x + over, centre_in(title.min.y, title.height(), size.y));
+            const icon_button_props props = {
+              .icon = "window.close",
+              .label = "Close",
+              .size = icon_button_size::HEADER,
+              .iconSize = PROMPT_CLOSE_ICON,
+            };
+            const bool pressed = icon_button(PROMPT_CLOSE_KEY, props, rect::at(corner, size));
+            keep_natural_reach(before, title.min.x, 0.0f);
+            return pressed;
+        }
+    }
+
+    f32 prompt_close_room(const token_set &tokens) {
+        return size_of(icon_button_size::HEADER, tokens).x + tokens.px(metric::GAP_ROW);
+    }
+
     math::vec2 measure(const dialog_buttons &buttons, const text_metrics &metrics, const token_set &tokens) {
         f32 width = 0.0f;
         usize count = 0;
@@ -2189,6 +2219,7 @@ namespace conjure::editor::kit {
         const rect area = window_rect(window);
         const f32 bandHeight = std::max(0.0f, window.TitleBarHeight - line);
         const rect band{area.min, math::vec2(area.max.x, area.min.y + bandHeight)};
+        mTitle = rect{math::vec2(area.min.x + padding, band.min.y), math::vec2(area.max.x - padding, band.max.y)};
         if (window.BeginCount == 1) {
             ImDrawList &list = *window.DrawList;
             list.PushClipRect(ImVec2(area.min.x, area.min.y), ImVec2(area.max.x, area.max.y), false);
@@ -2211,7 +2242,8 @@ namespace conjure::editor::kit {
                 const f32 width = metrics.measure(type_role::HEADING, props.title).x;
                 const math::vec2 corner(area.min.x + padding, area.min.y);
                 const rect title = rect::at(corner, math::vec2(width, bandHeight));
-                widget_scope scope(key, title, detail::frame_options(widget_kind::DIALOG));
+                const rect whole = rect::at(corner, math::vec2(width + prompt_close_room(tokens), bandHeight));
+                widget_scope scope(key, whole, detail::frame_options(widget_kind::DIALOG));
                 scope.describe(colour_token::HEAD, colour_token::LINE2, colour_token::STRONG, type_role::HEADING);
                 if (scope.visible()) {
                     scope.paint().text_in(type_role::HEADING, title, colour_token::STRONG, props.title);
@@ -2311,6 +2343,22 @@ namespace conjure::editor::kit {
             }
             keep_natural_reach(before, area.min.x, natural.x);
         }
+        // The cross in the title's line is the way out as well. Two answers without one want a decision: no cross.
+        const std::array<std::string_view, 3> others = {row.confirm, row.extra, row.alternative};
+        const bool single = std::ranges::count_if(others, [](std::string_view text) { return !text.empty(); }) == 1;
+        if ((!row.cancel.empty() || single) && !mTitle.empty()) {
+            // A title bar lies outside the clip rectangle of the body.
+            const ImRect bar = ImGui::GetCurrentWindowRead()->TitleBarRect();
+            if (!mPrompt) {
+                ImGui::PushClipRect(bar.Min, bar.Max, false);
+            }
+            if (prompt_close(mTitle, tokens) && choice == dialog_choice::NONE) {
+                choice = dialog_choice::CANCEL;
+            }
+            if (!mPrompt) {
+                ImGui::PopClipRect();
+            }
+        }
         if (choice != dialog_choice::NONE) {
             return choice;
         }
@@ -2344,8 +2392,9 @@ namespace conjure::editor::kit {
 
     namespace {
         // A heading larger than the normal semibold face, after an optional icon. It is drawn through the kit's
-        // typography, including its fallback fonts, and its lines wrap at that same magnification.
-        void prompt_title(
+        // typography, including its fallback fonts, and its lines wrap at that same magnification. It leaves room for
+        // the button that closes the prompt, and returns its first line with that room.
+        rect prompt_title(
           kit_context &kit,
           std::string_view key,
           std::string_view text,
@@ -2359,15 +2408,17 @@ namespace conjure::editor::kit {
             const f32 height = popup_px(PROMPT_TITLE_HEIGHT, tokens);
             const f32 side = popup_px(18.0f, tokens);
             const f32 lead = icon.empty() ? 0.0f : side + popup_px(8.0f, tokens);
-            const f32 width = std::max(1.0f, available_width() - lead);
+            const f32 line = std::max(1.0f, available_width());
+            const f32 width = std::max(1.0f, line - lead - prompt_close_room(tokens));
             usize count = 0;
             detail::for_each_wrapped_line(text, width / SCALE, metrics, ROLE, [&](std::string_view) { ++count; });
-            const math::vec2 size(lead + width, height * static_cast<f32>(std::max(usize{1}, count)));
+            const math::vec2 size(line, height * static_cast<f32>(std::max(usize{1}, count)));
             widget_scope scope(key, size, detail::frame_options(widget_kind::DIALOG));
             scope.describe(colour_token::CLEAR, colour_token::CLEAR, colour_token::STRONG, ROLE);
-            kit.record().append_text(scope.record_index(), text);
+            kit.record().append_text(scope.record_index(), text, true);
+            const rect first = rect::at(scope.bounds().min, math::vec2(line, height));
             if (!scope.visible() || scope.paint().draw_list() == nullptr) {
-                return;
+                return first;
             }
             ImDrawList &list = *scope.paint().draw_list();
             const painter paint(list, kit);
@@ -2376,16 +2427,17 @@ namespace conjure::editor::kit {
                 paint.icon(icon, {at.x, at.y + (height - side) * 0.5f}, side, colour);
             }
             at.x += lead;
-            detail::for_each_wrapped_line(text, width / SCALE, metrics, ROLE, [&](std::string_view line) {
-                const int first = list.VtxBuffer.Size;
-                paint.text(ROLE, at, colour_token::STRONG, line);
-                for (int i = first; i < list.VtxBuffer.Size; ++i) {
+            detail::for_each_wrapped_line(text, width / SCALE, metrics, ROLE, [&](std::string_view words) {
+                const int start = list.VtxBuffer.Size;
+                paint.text(ROLE, at, colour_token::STRONG, words);
+                for (int i = start; i < list.VtxBuffer.Size; ++i) {
                     ImVec2 &point = list.VtxBuffer[i].pos;
                     point.x = at.x + (point.x - at.x) * SCALE;
                     point.y = at.y + (point.y - at.y) * SCALE;
                 }
                 at.y += height;
             });
+            return first;
         }
 
         void prompt_gap(f32 gap, const token_set &tokens) {
@@ -2400,11 +2452,22 @@ namespace conjure::editor::kit {
 
     void modal_dialog::title(std::string_view text, std::string_view icon, colour_token colour, bool guarded) {
         mWarning = guarded;
-        prompt_title(*mKit, mPromptKey, text, icon, colour);
+        mTitle = prompt_title(*mKit, mPromptKey, text, icon, colour);
     }
 
-    void prompt_heading(std::string_view key, std::string_view text) {
-        prompt_title(require_kit(), key, text);
+    rect modal_dialog::title_row(f32 height) {
+        const math::vec2 size(std::max(1.0f, available_width()), height);
+        const widget_scope scope(mPromptKey, size, detail::frame_options(widget_kind::DIALOG));
+        mTitle = scope.bounds();
+        rect row = mTitle;
+        row.max.x = std::max(row.min.x, row.max.x - prompt_close_room(mKit->tokens()));
+        return row;
+    }
+
+    bool prompt_heading(std::string_view key, std::string_view text, bool closable) {
+        kit_context &kit = require_kit();
+        const rect title = prompt_title(kit, key, text);
+        return closable && prompt_close(title, kit.tokens());
     }
 
     void modal_dialog::form_row(std::string_view name) {
@@ -2460,13 +2523,33 @@ namespace conjure::editor::kit {
         return detail::tooltip_due(ImGuiHoveredFlags_None);
     }
 
+    namespace {
+        /// <summary>
+        /// Whether the widget submitted last shows this very text, all of it in view.
+        /// </summary>
+        [[nodiscard]] bool shows_whole(const frame_record &record, std::string_view text) {
+            const ImGuiLastItemData &last = ImGui::GetCurrentContext()->LastItemData;
+            const math::vec2 corner(last.Rect.Min.x, last.Rect.Min.y);
+            const rect bounds = {corner, math::vec2(last.Rect.Max.x, last.Rect.Max.y)};
+            const auto items = record.items();
+            for (usize i = items.size(); i-- > 0;) {
+                const record_item &item = items[i];
+                if (last.ID != 0 ? item.id == last.ID : item.bounds == bounds) {
+                    return item.textWhole && record.text_of(item) == text &&
+                      ImGui::GetCurrentWindowRead()->ClipRect.Contains(last.Rect);
+                }
+            }
+            return false;
+        }
+    }
+
     bool tooltip(std::string_view text) {
         if (text.empty() || current() == nullptr || ImGui::GetCurrentContext() == nullptr) {
             return false;
         }
         // The tooltip rule (the delay and the stationary pointer, the keyboard's deliberate dwell, nothing right after
         // a popup closed), also for a disabled widget, which says why it cannot be used.
-        if (!detail::tooltip_due(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        if (!detail::tooltip_due(ImGuiHoveredFlags_AllowWhenDisabled) || shows_whole(current()->record(), text)) {
             return false;
         }
         show_tooltip(text);

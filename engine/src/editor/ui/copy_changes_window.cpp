@@ -207,36 +207,48 @@ namespace conjure::editor::ui {
         if (result.has_value()) {
             mShown = std::move(result).value();
             mApplyAll = mShown.may_apply_all();
+            constexpr std::string_view ASSETS = "assets://";
+            mPlace = mShown.file.starts_with(ASSETS) ? "assets/" + mShown.file.substr(ASSETS.size()) : mShown.file;
+            // A tooltip says more than its cell, which rounds.
+            const auto exact = [](std::string &whole, const std::string &shown) {
+                whole = whole.empty() || whole == shown ? "" : "Exact value: " + whole;
+            };
+            for (auto &row : mShown.rows) {
+                exact(row.beforeWhole, row.before);
+                exact(row.afterWhole, row.after);
+            }
         } else {
             mProblem = result.get_error().message();
         }
     }
 
-    void copy_changes_window::header(editor_context &context) {
-        const f32 scale = kit::require_kit().tokens().scale;
-        const f32 width = kit::available_width();
-        const f32 selector = std::min(width * 0.48f, 250.0f * scale);
-        const auto size = math::vec2(width, 26.0f * scale);
-        kit::widget_scope frame(WINDOW, size, kit::detail::frame_options(kit::widget_kind::DIALOG));
+    // The title reads on into the dropdown: "Changes to", and the copy.
+    void copy_changes_window::header(editor_context &context, kit::modal_dialog &dialog) {
+        const auto &widgets = kit::require_kit();
+        const auto &tokens = widgets.tokens();
+        const auto area = dialog.title_row(26.0f * tokens.scale);
         const kit::layout_guard guard;
-        const auto area = frame.bounds();
+        const kit::label_props title = {"Changes to", type_role::PAGE_TITLE, colour_token::STRONG};
         auto heading = area;
-        heading.max.x -= selector + 8.0f * scale;
-        const std::string title = mShown.source.empty() ? "Changes" : "Changes to " + mShown.source;
-        kit::label({title, type_role::PAGE_TITLE, colour_token::STRONG}, heading);
-        (void) kit::tooltip(mShown.file);
-        auto pick = area;
-        pick.min.x = pick.max.x - selector;
+        heading.max.x = std::min(area.max.x, area.min.x + kit::measure(title, widgets.metrics(), tokens).x);
+        kit::label(title, heading);
         const auto &item = mChoices[mIndex];
-        if (kit::dropdown("copy", {
-              .value = item.name,
-              .look = kit::dropdown_look::FIELD,
-              .open = kit::is_popup_open("copies"),
-              .icon = "entity.prefab"
-            }, pick)) {
+        const kit::dropdown_props copy = {
+          .value = item.name,
+          .look = kit::dropdown_look::FIELD,
+          .open = kit::is_popup_open("copies"),
+          .icon = "entity.prefab"
+        };
+        auto pick = area;
+        pick.min.x = std::min(area.max.x, heading.max.x + 10.0f * tokens.scale);
+        const f32 natural = std::max(200.0f * tokens.scale, kit::measure(copy, widgets.metrics(), tokens).x);
+        pick.max.x = std::min(area.max.x, pick.min.x + natural);
+        if (kit::dropdown("copy", copy, pick)) {
             kit::open_popup("copies");
         }
-        (void) kit::tooltip(item.name);
+        if (!kit::tooltip(item.name)) {
+            (void) kit::tooltip(mPlace);
+        }
         if (kit::is_popup_open("copies")) {
             std::vector<kit::list_row> rows = {};
             rows.reserve(mChoices.size());
@@ -446,7 +458,7 @@ namespace conjure::editor::ui {
             return false;
         }
 
-        header(context);
+        header(context, dialog);
         const auto *draft = context.editing_prefab();
         const bool locked = draft && (!draft->writable || draft->fromModel || draft->conflict || draft->separate);
         const bool enabled = !locked && mProblem.empty() && !mCommand.waiting();
@@ -461,10 +473,10 @@ namespace conjure::editor::ui {
             table(enabled, picked, apply);
             if (mShown.writable) {
                 kit::label({std::format("Apply changes {} for every copy.", mShown.source), type_role::TITLE});
-                (void) kit::tooltip(std::format("{}\n{}", mShown.file, mShown.apply_hint()));
+                (void) kit::tooltip(std::format("{}\n{}", mPlace, mShown.apply_hint()));
             } else {
                 kit::label({"This prefab is read-only. You can still revert changes on this copy."});
-                (void) kit::tooltip(mShown.file);
+                (void) kit::tooltip(mPlace);
             }
         }
         if (const auto answer = mCommand.take(); answer && (!answer->ok || answer->asked)) {

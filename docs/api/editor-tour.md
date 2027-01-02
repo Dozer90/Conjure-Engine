@@ -424,14 +424,15 @@ a value. You can paste or reset an item on several objects together when their l
 #### Compare a Copy With Its Prefab
 
 Stop Play, select the copy's root in the Hierarchy, and click **Changes...** in the Inspector.
-With several copies selected, choose one at the top right. Only the displayed copy supplies
-changes, even when you choose **Apply All**.
+The title names the copy: **Changes to**, and a list. With several copies selected, choose another one there.
+Only the displayed copy supplies changes, even when you choose **Apply All**.
 
-1. Compare **Prefab** with **This Copy**. Hover over a file name to see its path
-   or on a move to see how the object changed places in the Hierarchy.
+1. Compare **Prefab** with **This Copy**. Hover over a file name to see its path,
+   over a rounded number to see its exact value,
+   or over a move to see how the object changed places in the Hierarchy.
 2. To keep the prefab's value, click **Revert** on that row. To make the copy's value
    the new default for every copy, click **Apply**. Other copies keep their own overrides.
-3. Click **Close** or press Esc to leave. Changes you made already stand.
+3. Click **Close** or the **X** at the top right, or press Esc, to leave. Changes you made already stand.
 
 Click a list's name to expand both values. Apply and Revert act on the whole list.
 A link to an object outside the copy stays local. You can't apply that link to the prefab.
@@ -1777,6 +1778,9 @@ For example, a pin on an entity destroyed during play is skipped. Pins are clear
 An item that cannot be used right now is greyed. A menu whose items are all greyed has a greyed title. Items whose
 names end in "..." open a dialog first. The dialogs from these menus that need a file or folder check the path before
 anything happens.
+
+The **X** at the top right of a dialog does what its **Cancel** or **Close** button does. A dialog without an **X**
+needs one of its answers first.
 
 **File > Open project...** opens your system's file window, as **Open Project...** on the start screen does. Choose the
 project's `.cnjr` file there and it opens, after the editor asked about unsaved changes. When it cannot be opened, a

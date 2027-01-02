@@ -688,9 +688,16 @@ namespace conjure::editor::kit {
     inline constexpr f32 PROMPT_TITLE_HEIGHT = 20.0f;
 
     /// <summary>
-    /// A heading inside a prompt-style panel, drawn the same way as a prompt's title.
+    /// The room at the right end of a prompt's title that the button which closes the prompt takes, with the gap
+    /// before it, at the tokens' scale. What a prompt draws beside its title ends before it. Pure.
     /// </summary>
-    CONJURE_API void prompt_heading(std::string_view key, std::string_view text);
+    [[nodiscard]] CONJURE_API f32 prompt_close_room(const token_set &tokens);
+
+    /// <summary>
+    /// A heading inside a prompt-style panel, drawn the same way as a prompt's title. 'closable' puts the button that
+    /// closes a prompt at its right end. Returns whether that was pressed.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool prompt_heading(std::string_view key, std::string_view text, bool closable);
 
     /// <summary>
     /// Starts a labelled prompt row. Only the first row keeps the normal gap above it.
@@ -775,6 +782,7 @@ namespace conjure::editor::kit {
             layout_host *mHost = nullptr;
             u32 mId = 0;
             f32 mBodyTop = 0.0f;            // where the body starts, below the title row
+            rect mTitle = {};               // the title's first line, which the button that closes the dialog ends
             bool mOpen = false;
             bool mAppearing = false;
             bool mTopmostBefore = true;     // nothing was open above it when the last frame ended
@@ -830,6 +838,9 @@ namespace conjure::editor::kit {
             /// instead, Enter or Escape that a field being edited takes ends the edit (Enter commits it and then
             /// confirms; Escape only cancels the edit), and the key that opened the dialog or closed a popup above it
             /// does nothing more. NONE when nothing happened.
+            /// A row with a way out (its cancel button, or the only button it has) also puts a button with a cross at
+            /// the right end of the title. It reports CANCEL, as Escape does. A dialog that needs one of several
+            /// answers has none.
             /// The dialog stays open: the caller closes it once it acted on the choice.
             /// </summary>
             [[nodiscard]] dialog_choice buttons(const dialog_buttons &row);
@@ -839,6 +850,12 @@ namespace conjure::editor::kit {
             /// any button but the one that closes the dialog; Space and a click press the others.
             /// </summary>
             void title(std::string_view text, std::string_view icon, colour_token colour, bool guarded = false);
+
+            /// <summary>
+            /// A title row 'height' tall that the caller fills itself, in place of title(): its rectangle, up to the
+            /// button that closes the dialog.
+            /// </summary>
+            [[nodiscard]] rect title_row(f32 height);
 
             /// <summary>
             /// A labelled row. The next field takes the rest of the line.
@@ -863,8 +880,9 @@ namespace conjure::editor::kit {
     /// <summary>
     /// Shows 'text' in a tooltip while the pointer rests on the widget submitted last (ImGui's last item), also when
     /// it is disabled: a CAPTION label on the POPUP surface inside a POPUP_LINE edge (show_tooltip). Nothing for an
-    /// empty text, without a current kit context, or while the widget is not hovered. Returns whether the tooltip was
-    /// shown this frame.
+    /// empty text, without a current kit context, or while the widget is not hovered. Nothing either for the very text
+    /// the widget shows, unless that is cut: a tooltip adds something. Returns whether the tooltip was shown this
+    /// frame.
     /// </summary>
     CONJURE_API bool tooltip(std::string_view text);
 

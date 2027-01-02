@@ -10,6 +10,10 @@
 #include <string>
 #include <vector>
 
+namespace conjure::editor::kit {
+    class modal_dialog;
+}
+
 namespace conjure::editor::ui {
     // The controller is local to one Inspector. Choosing a different root here never
     // changes the selection, or any scene or prefab state.
@@ -31,6 +35,7 @@ namespace conjure::editor::ui {
             std::vector<choice> mChoices = {};
             usize mIndex = 0;
             changes::comparison mShown = {};
+            std::string mPlace = {};            // where the prefab's file is, as a person says it: "assets/..."
             std::string mProblem = {};
             std::string mRefusal = {};
             std::string mApplied = {};
@@ -58,7 +63,7 @@ namespace conjure::editor::ui {
         private:
             void read_selection(editor_context &context);
             void refresh(editor_context &context);
-            void header(editor_context &context);
+            void header(editor_context &context, kit::modal_dialog &dialog);
             void lay_out(f32 width);
             void table(bool enabled, const changes::line *&picked, bool &apply);
             void perform(editor_context &context, bool apply, const changes::line *only);

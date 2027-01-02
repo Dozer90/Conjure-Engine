@@ -124,6 +124,7 @@ namespace conjure::editor::ui {
             bool mRunning = false;                      // an export runs: this dialog's, or with mFollows a client's
             bool mFollows = false;
             bool mWaiting = false;                      // mStatus says what the person has to do for the export to end
+            bool mLeaving = false;                      // the cross in the title was pressed in this frame
             bool mFailed = false;                       // the last export ended in an error: mStatus says which
             bool mStopped = false;                      // somebody cancelled the export whose steps show
             bool mRefused = false;                      // the person's own export did not start: another one runs

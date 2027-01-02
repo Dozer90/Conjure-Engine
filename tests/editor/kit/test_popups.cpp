@@ -2409,6 +2409,93 @@ TEST_SUITE("editor/kit/popups") {
         }
     }
 
+    TEST_CASE("modal_dialog - the cross in the title cancels, and is missing where one of several answers is needed") {
+        struct wanted {
+            std::string_view name = {};
+            dialog_buttons row = {};
+            bool cross = false;
+        };
+        const std::array<wanted, 4> rows = {{
+            {"with Cancel", {.confirm = "Save", .alternative = "Discard", .cancel = "Cancel"}, true},
+            {"a red answer", {.confirm = "Delete", .cancel = "Cancel", .destructive = true}, true},
+            {"only OK", {.confirm = "OK"}, true},
+            {"two answers", {.confirm = "Keep", .alternative = "Discard"}, false},
+        }};
+        for (const bool prompt : {true, false}) {
+            CAPTURE(prompt);
+            for (const auto &item : rows) {
+                CAPTURE(item.name);
+                kit_test::kit_test_frame frame;
+                std::vector<dialog_choice> answers = {};
+                const std::function<void()> body = [&] {
+                    if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
+                        open_popup("question");
+                    }
+                    modal_dialog dialog("question", {.title = "A Question", .prompt = prompt});
+                    if (!dialog.open()) {
+                        return;
+                    }
+                    if (prompt) {
+                        dialog.title("A Question", {}, colour_token::STRONG);
+                    }
+                    label({.text = "Which one?"});
+                    if (const auto answer = dialog.buttons(item.row); answer != dialog_choice::NONE) {
+                        answers.push_back(answer);
+                    }
+                };
+                open_dialog(frame, body);
+                const auto *cross = find(frame, "prompt_close");
+                REQUIRE((cross != nullptr) == item.cross);
+                if (!item.cross) {
+                    continue;
+                }
+                const auto *title = find(frame, "question");
+                const auto *window = popup_window(kit_id("question"));
+                REQUIRE(title != nullptr);
+                REQUIRE(window != nullptr);
+                CHECK(cross->has(item_state_flags::VISIBLE));
+                CHECK(std::abs(cross->bounds.centre().y - title->bounds.centre().y) <= 1.0f);
+                CHECK(cross->bounds.max.x < window->Pos.x + window->Size.x);
+                CHECK(cross->bounds.max.x > window->Pos.x + window->Size.x - 24.0f);
+                click(frame, cross->bounds.centre(), body);
+                REQUIRE(answers.size() == 1);
+                CHECK(answers[0] == dialog_choice::CANCEL);
+            }
+        }
+    }
+
+    TEST_CASE("modal_dialog - the cross leaves the size of a dialog and the place of its keyboard as they were") {
+        for (const bool cross : {true, false}) {
+            CAPTURE(cross);
+            kit_test::kit_test_frame frame;
+            enable_keyboard();
+            const std::function<void()> body = [&] {
+                if (button("open", {.label = "Open"}, rect::at(math::vec2(20, 20), math::vec2(100, 26)))) {
+                    open_popup("question");
+                }
+                modal_dialog dialog("question");
+                if (!dialog.open()) {
+                    return;
+                }
+                dialog.title("A Question", {}, colour_token::STRONG);
+                (void) dialog.buttons({
+                  .confirm = "Keep", .alternative = cross ? "" : "Discard", .cancel = cross ? "Cancel" : "",
+                  .focusConfirm = true
+                });
+            };
+            open_dialog(frame, body);
+            REQUIRE((find(frame, "prompt_close") != nullptr) == cross);
+            const auto *window = popup_window(kit_id("question"));
+            const auto *confirm = find(frame, "confirm");
+            REQUIRE(window != nullptr);
+            REQUIRE(confirm != nullptr);
+            CHECK(window->Size.x == 420.0f);
+            CHECK(window->Size.y == 16.0f + PROMPT_TITLE_HEIGHT + 16.0f + 26.0f + 16.0f);
+            CHECK_FALSE(window->ScrollbarX);
+            CHECK(ImGui::GetCurrentContext()->NavId == confirm->id);
+        }
+    }
+
     TEST_CASE("modal_dialog - a fourth button stands second, and one alone at the left leaves no hole in the row") {
         for (const bool left : {false, true}) {
             CAPTURE(left);
@@ -3016,6 +3103,48 @@ TEST_SUITE("editor/kit/popups") {
         CHECK_FALSE(shown);
         CHECK(label_with(frame, HINT) == nullptr);
         frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("tooltip - never repeats the text its widget shows, unless that is cut or only recorded") {
+        static constexpr std::string_view NAME = "main / Level / Car";
+        struct wanted {
+            std::string_view name = {};
+            std::function<void(const rect &)> draw = {};
+            f32 width = 0.0f;
+            std::string_view text = {};
+            bool shown = false;
+        };
+        const auto text = [](const rect &area) { label({.text = NAME}, area); };
+        const auto pressed = [](const rect &area) { (void) button("widget", {.label = NAME}, area); };
+        const auto icon = [](const rect &area) {
+            (void) icon_button("widget", {.icon = "window.close", .label = NAME}, area);
+        };
+        const std::array<wanted, 7> cases = {{
+            {"a whole label", text, 300.0f, NAME, false},
+            {"a cut label", text, 60.0f, NAME, true},
+            {"a label with something to add", text, 300.0f, "assets/prefabs/Car.pfab", true},
+            {"a whole button", pressed, 300.0f, NAME, false},
+            {"a cut button", pressed, 60.0f, NAME, true},
+            {"the name of an icon", icon, 28.0f, NAME, true},
+            {"a label with a longer text", text, 300.0f, "main / Level / Car (2)", true},
+        }};
+        for (const auto &item : cases) {
+            CAPTURE(item.name);
+            kit_test::kit_test_frame frame;
+            const fixed_text_metrics metrics;
+            frame.kit().set_metrics(&metrics);
+            bool shown = false;
+            const rect area = rect::at(math::vec2(20.0f, 20.0f), math::vec2(item.width, 26.0f));
+            const std::function<void()> body = [&] {
+                item.draw(area);
+                shown = tooltip(item.text);
+            };
+            frame.set_mouse(area.centre(), false);
+            frames(frame, body, 60);
+            CHECK(shown == item.shown);
+            CHECK((tooltip_window() != nullptr) == item.shown);
+            frame.kit().set_metrics(nullptr);
+        }
     }
 
     TEST_CASE("tooltip - a disabled widget shows its tooltip too, which says why it cannot be used") {

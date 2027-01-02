@@ -440,7 +440,9 @@ TEST_SUITE("editor/ui/panels/sprite_sheet_window") {
             return above.max.y > below.min.y;
         }) == rows.end());
         CHECK(view.at("confirm").bounds.max.x < view.at("cancel").bounds.min.x);
-        CHECK(CONJURE_REQUIRE_NOT_NULL(view.said("146 × 74 px")).bounds.max.y < view.at("cut").bounds.min.y);
+        const auto &size = CONJURE_REQUIRE_NOT_NULL(view.said("146 × 74 px"));
+        CHECK(size.bounds.max.y < view.at("cut").bounds.min.y);
+        CHECK(size.bounds.max.x < view.at("prompt_close").bounds.min.x);
     }
 
     TEST_CASE("sprite_sheet_window - a click or the arrows select a frame and Name names it") {
