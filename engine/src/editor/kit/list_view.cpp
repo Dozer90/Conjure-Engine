@@ -165,6 +165,7 @@ namespace conjure::editor::kit {
         if (mFrame == nullptr || !mFrame->clipping || mProps.look != list_look::LOG || index >= mProps.rows) {
             return false;
         }
+        mLineActivated = false;
         kit_context &kit = *mFrame->kit;
         const rect bounds = detail::next_row(*mFrame);
         // A new line arriving during the press can move a different group under the pointer.
@@ -253,6 +254,12 @@ namespace conjure::editor::kit {
             paint.text_in(type_role::LOG, message, text, count);
             message.min.x = std::min(message.max.x, message.min.x + width + 7.0f * scale);
         }
+        if (!line.note.empty()) {
+            const f32 width = std::min(kit.metrics().measure(type_role::BODY, line.note).x, message.width());
+            const rect area{math::vec2(message.max.x - width, message.min.y), message.max};
+            paint.text_in(type_role::BODY, area, ink(colour_token::STRONG), line.note);
+            message.max.x = std::max(message.min.x, area.min.x - kit.tokens().px(metric::GAP_LOG));
+        }
         // A log line is one line (the clipper's rows are even): a message of several shows its first, ending in an
         // ellipsis, drawn without recording it, so the record and the tooltip keep the message whole.
         const bool several = line.message.find_first_of("\r\n") != std::string_view::npos;
@@ -268,8 +275,11 @@ namespace conjure::editor::kit {
             (several || kit.metrics().measure(type_role::LOG, line.message).x > message.width() + CUT_TOLERANCE)) {
             (void) tooltip(line.message);
         }
-        // Once for a double click: its second release does not tell again.
-        return line.pressable && item.pressed() && ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] == 1;
+        // Once for a double click: its second release does not tell again, line_activated() does.
+        const bool pressed = line.pressable && item.pressed();
+        const int clicks = pressed ? ImGui::GetIO().MouseClickedLastCount[ImGuiMouseButton_Left] : 0;
+        mLineActivated = clicks == 2;
+        return clicks == 1;
     }
 
     bool list_view::entry(usize index, const history_entry &entry) {

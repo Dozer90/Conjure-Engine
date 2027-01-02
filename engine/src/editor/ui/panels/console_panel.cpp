@@ -1,5 +1,6 @@
 #include "conjure/editor/ui/panels/console_panel.h"
 
+#include "editor/core/message_target.h"
 #include "editor/kit/edit_session.h"
 #include "editor/kit/widget_look.h"
 #include "editor/ui/ui_common.h"
@@ -406,6 +407,10 @@ namespace conjure::editor::ui {
           .persistScope = "log:console",
           .rowShift = grouped ? mGroups->shift(mMatches[mMatchStart], offset, mNewestSeqShown) : std::nullopt,
         };
+        if (mSelected.sequence != 0 && !kit::text_input_active() &&
+            kit::shortcut(platform::key::C, platform::key_modifier_flags::CONTROL)) {
+            kit::set_clipboard_text(mSelectedText);
+        }
         groups::anchor top = {};
         groups::group *toggle = nullptr;
         kit::list_view lines(LINES_KEY, props);
@@ -429,20 +434,35 @@ namespace conjure::editor::ui {
                     mLine.level = core::log_level::INFO;
                 }
                 const usize count = row.heading != nullptr ? row.heading->size() : 0;
+                // Keep a press with its group even as more copies arrive under a held pointer.
+                const row_id id = {row.heading != nullptr ? row.heading->key->seq : row.seq, row.detail};
+                const bool selected = id == mSelected;
                 const kit::log_line line = {
                   .time = std::string_view(mTimeText.data(), timeLength),
                   .category = mLine.category,
                   .message = mLine.text,
                   .level = mLine.level,
-                  .pressable = count > 1,
-                  // Keep a press with its group even as more copies arrive under a held pointer.
-                  .sequence = row.heading != nullptr ? row.heading->key->seq : row.seq,
+                  .pressable = true,
+                  .sequence = id.sequence,
                   .occurrences = count,
                   .expanded = count > 1 && row.heading->expanded,
                   .occurrence = row.detail,
+                  .selected = selected,
+                  .note = selected ? mNote : std::string_view(),
                 };
-                if (lines.line(index, line)) {
+                const bool pressed = lines.line(index, line);
+                if (pressed) {
+                    mSelected = id;
+                    mSelectedText = mLine.text;
+                    mNote = {};
+                }
+                // The second click of a double click takes back what the first did to a group.
+                const bool activated = lines.line_activated() && selected;
+                if (count > 1 && (pressed || activated)) {
                     toggle = row.heading;
+                }
+                if (activated) {
+                    follow_line(context);
                 }
                 ++mLinesDrawn;
             }
@@ -702,6 +722,19 @@ namespace conjure::editor::ui {
         }
     }
 
+    void console_panel::follow_line(editor_context &context) {
+        message_target target = find_message_target(context, mLine.text, mLine.subject);
+        mNote = target.missing;
+        if (target.path.empty() && context.viewed_prefab() != nullptr) {
+            // An open prefab covers the scene, and its own objects are not the scene's.
+            mNote = target.found() ? "Choose Back to see it" : std::string_view();
+            return;
+        }
+        if (target.found()) {
+            mGoal = console_goal{target.object, std::move(target.path)};
+        }
+    }
+
     void console_panel::refresh_matches(const console_buffer &console) {
         // A keypress needs only two reads of the ring's bounds. Writers may wrap while the panel takes new
         // lines. Read the oldest bound last, discard anything already lost and skip any further losses below.
@@ -712,6 +745,7 @@ namespace conjure::editor::ui {
             mMatches.clear();
             mMatchStart = 0;
             mNewestSeqShown = 0;
+            mSelected = {};
             return;
         }
         const bool start = mGroups == nullptr;

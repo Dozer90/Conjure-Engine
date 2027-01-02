@@ -121,8 +121,9 @@ namespace {
         return std::min(value.x, std::min(value.y, value.z));
     }
 
-    [[nodiscard]] std::string label_of(const shape_build_input &input) {
-        return input.world != nullptr ? scene::label_of(*input.world, input.entity) : std::format("{}", input.entity);
+    [[nodiscard]] core::log_label label_of(const shape_build_input &input) {
+        return input.world != nullptr ? scene::label_of(*input.world, input.entity) :
+          core::log_label{.text = std::format("{}", input.entity)};
     }
 
     /// <summary>

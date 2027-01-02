@@ -895,6 +895,7 @@ namespace conjure::editor::ui {
             void remember_open_state(std::string_view name, bool open);
             [[nodiscard]] gizmo_controller *scene_gizmo() noexcept;
             void take_persist_go_to();
+            void take_console_goal(editor_context &context);
             void front_persist_on_pin(editor_context &context);
             [[nodiscard]] bool saved_open_state(std::string_view name, bool &outOpen) const noexcept;
 

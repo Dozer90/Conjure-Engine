@@ -552,7 +552,7 @@ namespace conjure::editor::kit {
             {"dragStarted", "The tile whose drag began."},
         }};
 
-        constexpr std::array<prop_desc, 11> LOG_LINE_PROPS = {{
+        constexpr std::array<prop_desc, 12> LOG_LINE_PROPS = {{
             {"time", STRING, "", {}, BOUND, "The time it was logged at (\"12:02:41.118\")."},
             {"category", STRING, "", {}, BOUND, "Its category."},
             {"message", STRING, "", {}, BOUND, "Its message, cut with an ellipsis."},
@@ -564,6 +564,7 @@ namespace conjure::editor::kit {
             {"occurrence", BOOL, "false", {}, FIXED, "One of those times: a time and an indented text."},
             {"diagnostic", STRING, "", {}, BOUND, "A script error's full text; the category is then its place."},
             {"selected", BOOL, "false", {}, BOUND, "It stays marked: the error Open Script opens."},
+            {"note", STRING, "", {}, BOUND, "A short remark at the line's end; the message gives way to it."},
         }};
 
         constexpr std::array<prop_desc, 4> HISTORY_ENTRY_PROPS = {{

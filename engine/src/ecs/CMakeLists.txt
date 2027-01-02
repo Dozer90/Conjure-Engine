@@ -38,6 +38,7 @@ conjure_add_module(ecs
         entity_allocator.cpp
         entity_allocator.h
         entity_archive.cpp
+        entity_labels.cpp
         log_category.cpp
         observer_table.cpp
         observer_table.h

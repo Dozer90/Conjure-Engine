@@ -87,7 +87,10 @@ void conjure::scene::detail::repair_rotations(
               "Save to keep the fix.",
               kind,
               documentName,
-              label.has_value() ? label->value.to_string() : "<unnamed>",
+              core::log_label{
+                .text = label.has_value() ? label->value.to_string() : "<unnamed>",
+                .subject = {id.value_or(core::uuid{})},
+              },
               id.has_value() ? id->to_string() : "<no guid>",
               rotation.x,
               rotation.y,
