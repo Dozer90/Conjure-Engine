@@ -13,7 +13,12 @@ kind: header
 
 <p>The Console: per-user Levels and Group duplicates, a search, Auto-scroll and Clear. Keep matching sequence numbers in arrival order. A repeat moves its group to the latest occurrence. Only arrivals, evictions and filter or grouping changes update the row index. Steady frames read the visible rows by number and allocate nothing. The tab&#x27;s badge still counts the warnings and errors since the last clear.</p>
 
+## Structs
 
+| File | Description |
+|---|---|
+| [`ui::console_goal`](console-panel/ui-console-goal.md) | What a double click on a message leads to: an object of the open scene, or a file or folder from &quot;assets&quot;. |
+| [`ui::console_panel::row_id`](console-panel/ui-console-panel-row-id.md) | A row of the list: a message&#x27;s own, or one occurrence under a group&#x27;s headline. |
 
 ## Classes
 
@@ -67,7 +72,6 @@ struct groups;
 <a id="extension-points"></a>
 <a id="functions"></a>
 <a id="internals-and-algorithms"></a>
-<a id="structs"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>

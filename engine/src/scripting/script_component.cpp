@@ -146,7 +146,7 @@ u64 conjure::scripting::stored_script_hash(const core::json::value &item) {
     return item["hash"].is_number() ? item["hash"].as_u64() : (name.empty() ? 0 : script_name_hash(name));
 }
 
-script_entry_id script_store::add_entry(u32 handle, script_entry entry) {
+script_entry_id script_store::add_entry(u32 handle, script_entry entry, const ecs::world *world) {
     script_set *set = find(handle);
     if (set == nullptr) {
         return {};
@@ -158,7 +158,8 @@ script_entry_id script_store::add_entry(u32 handle, script_entry entry) {
         CONJURE_LOG_WARN(
           LOG_SCRIPTING,
           "entity {} already carries {} scripts; script {:#018x} not added",
-          set->owner,
+          world != nullptr ? ecs::message_label(*world, set->owner) :
+            core::log_label{.text = std::format("{}", set->owner)},
           MAX_SCRIPTS_PER_ENTITY,
           entry.classHash
         );

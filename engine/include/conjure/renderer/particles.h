@@ -8,6 +8,7 @@
 #include "conjure/core/random.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 
 #include <memory>
 #include <span>
@@ -110,7 +111,10 @@ namespace conjure::renderer {
             /// <summary>Local demand for calls and bursts, then for continuous emission.</summary>
             [[nodiscard]] u32 wanted(u32 requested, bool continuous) const noexcept;
 
-            /// <summary>Save this tick's pose. Admit requests first, then bursts, then births along the path.</summary>
+            /// <summary>
+            /// Save this tick's pose. Admit requests first, then bursts, then births along the path. The warning about
+            /// a full emitter names it with 'name' and leads to 'object', its scene id.
+            /// </summary>
             void emit(
               const math::transform &origin,
               u32 available,
@@ -118,7 +122,8 @@ namespace conjure::renderer {
               u32 owner,
               std::span<const particle_request> calls = {},
               core::string_id name = {},
-              bool repeatingPreview = false
+              bool repeatingPreview = false,
+              const core::uuid &object = {}
             );
 
             /// <summary>Number of particles still alive, including births on this tick.</summary>

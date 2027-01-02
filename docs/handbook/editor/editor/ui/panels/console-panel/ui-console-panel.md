@@ -61,6 +61,7 @@ class CONJURE_API console_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">m<wbr>Category<wbr>Filter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">MESSAGE_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"message"</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFocusSearch</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mGoal</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="ui-console-goal.html">console_<wbr>goal</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGrouped</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mGroups</code></td><td><code class="signature">std::unique_ptr&lt;<a href="../console-panel.html">groups</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Indexed<wbr>First</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
@@ -77,9 +78,12 @@ class CONJURE_API console_panel final : public editor_panel
 <tr><td>private</td><td><code class="signature">mMatchStart</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Message<wbr>Filter</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Newest<wbr>Seq<wbr>Shown</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mNote</code></td><td><code class="signature">std::string_view</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSaveWarned</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSearchOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSearchShown</code></td><td><code class="signature"><a href="../../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSelected</code></td><td><code class="signature"><a href="ui-console-panel-row-id.html">row_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Selected<wbr>Text</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTimeText</code></td><td><code class="signature">std::<wbr>array&lt;<wbr><span class="k">char</span>,<wbr> core::<wbr>LOG_<wbr>TIME_<wbr>LENGTH&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWide</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">NO_MATCH_KEY</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code></td><td><code class="signature"><span class="s">"no_match"</span></code></td><td></td></tr>
@@ -168,6 +172,12 @@ class CONJURE_API console_panel final : public editor_panel
 
 <p>For this panel, select this level and all higher ones.</p>
 
+#### `take_goal` {#function-take-goal}
+
+<div class="function-declaration" id="function-take-goal-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="ui-console-goal.html">console_goal</a>&gt; take_goal() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>What the last double click leads to, once. The workspace takes it after its panels drew and shows it in the Scene view and the Inspector, or in Assets.</p>
+
 ### Private
 
 #### `draw_search` {#function-draw-search}
@@ -179,6 +189,11 @@ class CONJURE_API console_panel final : public editor_panel
 #### `draw_strip` {#function-draw-strip}
 
 <div class="function-declaration" id="function-draw-strip-1"><pre><code><span class="k">void</span> draw_strip(
+    <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
+
+#### `follow_line` {#function-follow-line}
+
+<div class="function-declaration" id="function-follow-line-1"><pre><code><span class="k">void</span> follow_line(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context);</code></pre></div>
 
 #### `open_search` {#function-open-search}

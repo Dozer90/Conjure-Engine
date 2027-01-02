@@ -2,6 +2,7 @@
 
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/ecs_error.h"
+#include "conjure/ecs/entity_labels.h"
 #include "conjure/ecs/serialization.h"
 
 #include "conjure/core/api.h"
@@ -164,6 +165,7 @@ namespace conjure::ecs {
             std::atomic<u32> mUnavailableCount = 0;        // bits set in mUnavailable: the lock-free answer at 0
             core::event<const component_info &> mOnRegistered = {};
             core::event<const component_info &> mOnRedefined = {};
+            entity_labels mLabels = {};
 
         public:
             component_registry();
@@ -175,6 +177,18 @@ namespace conjure::ecs {
             component_registry &operator=(component_registry &&) = delete;
 
         public:
+            /// <summary>
+            /// How messages name the entities of the worlds with these components. Set while the components are
+            /// registered, before a world uses them.
+            /// </summary>
+            void set_labels(const entity_labels &labels) noexcept {
+                mLabels = labels;
+            }
+
+            [[nodiscard]] const entity_labels &labels() const noexcept {
+                return mLabels;
+            }
+
             /// <summary>
             /// Registers a C++ type named with CONJURE_COMPONENT. Size, alignment, TAG/TRIVIAL flags and
             /// the lifecycle hooks come from the type, the reflection description from

@@ -69,9 +69,10 @@ class CONJURE_API script_store
 
 <div class="function-declaration" id="function-add-entry-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="script-entry-id.html">script_entry_id</a> add_entry(
     <a href="../../core/types.html#symbol-u32">u32</a> handle,
-    <a href="script-entry.html">script_entry</a> entry);</code></pre></div>
+    <a href="script-entry.html">script_entry</a> entry,
+    <span class="k">const</span> <a href="../../ecs/world/world.html">ecs::world</a> *world = nullptr);</code></pre></div>
 
-<p>Appends an entry. An unknown or full set or a class already in the set returns an invalid id.</p>
+<p>Appends an entry. An unknown or full set or a class already in the set returns an invalid id. With the owner&#x27;s world, the message about a full set names the owner.</p>
 
 #### `clear` {#function-clear}
 

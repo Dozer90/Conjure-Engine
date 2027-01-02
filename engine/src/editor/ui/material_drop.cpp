@@ -15,6 +15,7 @@
 #include "conjure/core/string_id.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/world.h"
+#include "conjure/scene/entity_label.h"
 #include "conjure/scene/scene.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -144,7 +145,7 @@ namespace conjure::editor::ui {
         if (places_of(scene, hit, target.slot).empty()) {
             CONJURE_LOG_WARN(
               LOG_EDITOR, "'{}' has no model of its own, so it took no material. Drop '{}' on a part that has one.",
-              scene.name_of(hit).view(), path
+              scene::name_label_of(scene.world(), hit), path
             );
             return;
         }
