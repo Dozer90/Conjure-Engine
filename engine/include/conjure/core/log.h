@@ -3,6 +3,7 @@
 #include "conjure/core/api.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
 
 #include <atomic>
 #include <chrono>
@@ -15,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -28,6 +30,8 @@
 // Messages are formatted with std::format only when the category and global levels allow them.
 // Sinks receive fully formatted messages; the built-in sinks are console, file and callback.
 // TRACE and DEBUG calls compile out of Distribution builds.
+//
+// An argument of type log_label (scene::label_of) also tells the sinks what the message is about.
 
 namespace conjure::core {
 
@@ -99,6 +103,24 @@ namespace conjure::core {
     };
 
     /// <summary>
+    /// What a message is about, so that whoever shows it can lead there (the editor's Console). A message about a
+    /// file has none: its text names the path.
+    /// </summary>
+    struct log_subject {
+        uuid object = {};                           // the scene id of an entity: it outlives the entity's number
+
+        [[nodiscard]] bool operator==(const log_subject &) const = default;
+    };
+
+    /// <summary>
+    /// How a message names its subject, with the subject itself. Formats as its text.
+    /// </summary>
+    struct log_label {
+        std::string text = "";
+        log_subject subject = {};
+    };
+
+    /// <summary>
     /// A formatted message delivered to sinks. Views are valid only during the write call.
     /// </summary>
     struct log_message {
@@ -109,6 +131,7 @@ namespace conjure::core {
         std::thread::id threadId = {};
         const char *file = "";
         int line = 0;
+        log_subject subject = {};
     };
 
     /// <summary>
@@ -291,8 +314,43 @@ namespace conjure::core {
           log_level level,
           const char *file,
           int line,
-          std::string_view text
+          std::string_view text,
+          const log_subject &subject = {}
         );
+
+        /// <summary>
+        /// The subject of the first log_label among the arguments of a message; none without one.
+        /// </summary>
+        template <typename... Args>
+        [[nodiscard]] log_subject subject_among(const Args &...args) noexcept {
+            log_subject found = {};
+            [[maybe_unused]] const auto take = [&found](const auto &argument) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(argument)>, log_label>) {
+                    found = argument.subject;
+                    return true;
+                } else {
+                    return false;
+                }
+            };
+            static_cast<void>((take(args) || ...));
+            return found;
+        }
+
+        /// <summary>
+        /// Formats a message and delivers it with the subject its arguments name (CONJURE_LOG).
+        /// </summary>
+        template <typename... Args>
+        void write_formatted(
+          const log_category &category,
+          log_level level,
+          const char *file,
+          int line,
+          std::format_string<Args...> text,
+          Args &&...args
+        ) {
+            const log_subject subject = subject_among(args...);
+            write(category, level, file, line, std::format(text, std::forward<Args>(args)...), subject);
+        }
 
         /// <summary>
         /// Flushes every sink.
@@ -321,6 +379,13 @@ namespace conjure::core {
     extern CONJURE_API log_category LOG_CORE;
 }
 
+template <>
+struct std::formatter<conjure::core::log_label> : std::formatter<std::string_view> {
+    auto format(const conjure::core::log_label &label, std::format_context &context) const {
+        return std::formatter<std::string_view>::format(label.text, context);
+    }
+};
+
 // CONJURE_DECLARE_LOG_CATEGORY declares a category defined by the same binary (a game module, a
 // test). CONJURE_DECLARE_ENGINE_LOG_CATEGORY is for the engine modules' public log_category.h headers:
 // their categories live in conjure_shared and carry CONJURE_API so plugins can log through them.
@@ -331,7 +396,7 @@ namespace conjure::core {
 #define CONJURE_LOG(category, level, ...)                                                                   \
     do {                                                                                                    \
         if (::conjure::core::log::is_enabled(category, level)) {                                            \
-            ::conjure::core::log::write(category, level, __FILE__, __LINE__, std::format(__VA_ARGS__));     \
+            ::conjure::core::log::write_formatted(category, level, __FILE__, __LINE__, __VA_ARGS__);        \
         }                                                                                                   \
     } while (false)
 

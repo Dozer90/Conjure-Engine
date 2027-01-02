@@ -1200,6 +1200,11 @@ level or the category to resize that column; the message takes the rest.
 - **Auto-scroll** keeps the list at its newest line while you are at the bottom.
 - **Clear** empties the Console.
 
+Click a message to select it, and press Ctrl+C to copy its text.
+
+Double-click a message to go to what it is about. An object is selected and comes into view in the Scene view. A file
+or folder is shown in **Assets**. When the object or file is gone, the row says so.
+
 The Console's tab shows a badge with the number of warnings and errors since the last **Clear**.
 
 In a wide Console both search fields stay open. The **×** in **Search messages** clears just the

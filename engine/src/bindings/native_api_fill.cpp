@@ -101,7 +101,8 @@ namespace {
           LOG_BINDINGS,
           "a script wrote the Parent component of entity {}; use Transform.SetParent(parent, keepWorld, index) to "
           "parent entities (reported once per frame)",
-          marshal::to_entity(entity)
+          sActiveContext.world != nullptr ? scene::label_of(*sActiveContext.world, marshal::to_entity(entity)) :
+            core::log_label{.text = std::format("{}", marshal::to_entity(entity))}
         );
     }
 

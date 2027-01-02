@@ -874,6 +874,7 @@ namespace conjure::editor::kit {
         bool occurrence = false;    // nested timestamp and indented text only
         std::string_view diagnostic = {};   // full detail for a diagnostic row with location in category
         bool selected = false;              // persistent selection, e.g. the script Open Script will open
+        std::string_view note = {};         // a short remark at the end of the line; the message gives way to it
     };
 
     /// <summary>
@@ -980,6 +981,7 @@ namespace conjure::editor::kit {
             bool mAtBottom = false;                 // the view was at its bottom as the frame began
             bool mStepped = false;
             bool mFinished = false;
+            bool mLineActivated = false;            // LOG: the line drawn last was double clicked
 
         public:
             /// <summary>
@@ -1031,6 +1033,13 @@ namespace conjure::editor::kit {
             /// for a double click (never while disabled); false for every other line. Asserts on a HISTORY list.
             /// </summary>
             bool line(usize index, const log_line &line);
+
+            /// <summary>
+            /// True when the line drawn last was double clicked in this frame: line() told of the first click only.
+            /// </summary>
+            [[nodiscard]] bool line_activated() const noexcept {
+                return mLineActivated;
+            }
 
             /// <summary>
             /// Draws history entry 'index' of the current run (a HISTORY_ROW item keyed "row" under its index); true in
